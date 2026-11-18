@@ -34,13 +34,16 @@ import {
   TOOL_MESSAGE,
   TOOL_REPORT,
   WORKER_TOOLS,
+  WORKSPACE_UNMANAGED,
 } from "../src/constants.ts";
 import {
   byName,
+  checkSpawnEnvironment,
   FIRST_TICKET_ID,
   isToolError,
   PLUGIN_ID,
   runSteps,
+  type SpawnEnvironment,
   textOf,
 } from "./smoke-support.ts";
 
@@ -98,10 +101,13 @@ function createHost(root: string, projectPath: string): FakePluginHost {
         }),
       },
       threads: {
-        spawn: (args: { visibility?: string }) => ({
-          id: args.visibility === "hidden" ? WORKER_ID : ORCHESTRATOR_ID,
-          status: "starting",
-        }),
+        spawn: (args: { visibility?: string; environment?: SpawnEnvironment }) => {
+          checkSpawnEnvironment(args.environment);
+          return {
+            id: args.visibility === "hidden" ? WORKER_ID : ORCHESTRATOR_ID,
+            status: "starting",
+          };
+        },
         get: () => ({ id: ORCHESTRATOR_ID, archivedAt: null, deletedAt: null }),
         send: () => ({}),
         archive: () => ({}),
@@ -182,11 +188,11 @@ async function dispatchCreatesProjectAndHiddenWorker({
   ];
   assert.equal(createArgs.source.hostId, LOCAL_HOST_ID);
   const spawns = harness.sdk.callsTo("threads.spawn") as [
-    { visibility: string; environment: { workspace?: { type: string } } },
+    { visibility: string; environment: SpawnEnvironment },
   ][];
   const worker = spawns.at(-1)?.[0];
   assert.equal(worker?.visibility, "hidden");
-  assert.equal(worker?.environment.workspace?.type, "unmanaged");
+  assert.equal(worker?.environment.workspace?.type, WORKSPACE_UNMANAGED);
 }
 
 async function questionBecomesNotice({ harness }: Scenario): Promise<void> {

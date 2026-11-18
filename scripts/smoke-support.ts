@@ -32,6 +32,34 @@ function textOf(result: unknown): string {
 
 const byName = (left: string, right: string) => left.localeCompare(right);
 
+/** The workspace type bb lets a host environment use without naming a host. */
+const HOSTLESS_WORKSPACE_TYPE = "personal";
+
+/** The spawn environment fields bb validates before it creates a thread. */
+interface SpawnEnvironment {
+  type?: string;
+  hostId?: string;
+  workspace?: { type?: string };
+}
+
+/**
+ * Copies bb's spawn rule that the SDK type does not express: its schema
+ * marks `hostId` optional, but bb answers HTTP 400 when a host environment
+ * leaves it out for any workspace except the personal one. Without this the
+ * fake hosts accepted a spawn that real bb refused (ticket T-4).
+ */
+function checkSpawnEnvironment(environment: SpawnEnvironment | undefined): void {
+  if (
+    environment?.type === "host" &&
+    environment.hostId === undefined &&
+    environment.workspace?.type !== HOSTLESS_WORKSPACE_TYPE
+  ) {
+    throw new Error(
+      `HTTP 400: hostId is required unless workspace.type is ${HOSTLESS_WORKSPACE_TYPE}`,
+    );
+  }
+}
+
 /**
  * Lets pending promises run until `check` holds. Races need a call to be
  * in flight before the competing call starts, and the fake host gives no
@@ -85,11 +113,13 @@ async function runSteps(
 
 export {
   byName,
+  checkSpawnEnvironment,
   FIRST_TICKET_ID,
   isToolError,
   PLUGIN_ID,
   runSteps,
   SECOND_TICKET_ID,
+  type SpawnEnvironment,
   type Step,
   textOf,
   waitUntil,

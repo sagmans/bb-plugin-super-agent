@@ -17,6 +17,7 @@ import {
   TOOL_PROJECTS,
   TOOL_REPORT,
   WORKER_TOOLS,
+  WORKSPACE_MANAGED_WORKTREE,
 } from "../src/constants.ts";
 import {
   disposeRaces,
@@ -27,6 +28,7 @@ import {
   ORCHESTRATOR_ID,
   openStages,
   openTickets,
+  PROJECT_HOST_ID,
   type Race,
   REPLACEMENT_ORCHESTRATOR_ID,
   RUNNING_STATUS,
@@ -195,7 +197,19 @@ async function midTurnFollowUpRevivesDroppedTicket(): Promise<void> {
   );
 }
 
+/** A ticket on a git project gets its own worktree on the machine that holds the checkout. */
+async function gitProjectWorkerRunsOnItsHost(): Promise<void> {
+  const race = await startRace({ maxWorkers: ONE_SLOT });
+  const dispatched = await race.dispatch("a");
+  assert.equal(isToolError(dispatched), false, textOf(dispatched));
+  const [worker] = race.workerSpawns();
+  assert.equal(worker?.environment?.hostId, PROJECT_HOST_ID, "the worker named no host");
+  assert.equal(worker?.environment?.workspace?.type, WORKSPACE_MANAGED_WORKTREE);
+  assert.equal((await openStages(race.harness))[FIRST_TICKET_ID], "working");
+}
+
 const LIFECYCLE: Step[] = [
+  ["a git project's worker runs on the project's host", gitProjectWorkerRunsOnItsHost],
   ["a replacement orchestrator gets its tools at once", replacedOrchestratorGetsItsTools],
   ["project text reaches the orchestrator only quoted", projectTextIsQuoted],
   [

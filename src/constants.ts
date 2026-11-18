@@ -30,6 +30,14 @@ export const NAV_PANEL_ICON = "Sparkles";
 export const ROLE_ORCHESTRATOR = "orchestrator";
 export const ROLE_WORKER = "worker";
 
+/**
+ * Worker workspace types bb accepts: a managed worktree isolates parallel
+ * tickets on a git project; an unmanaged workspace runs in the folder of a
+ * project with no git branch to branch from.
+ */
+export const WORKSPACE_MANAGED_WORKTREE = "managed-worktree";
+export const WORKSPACE_UNMANAGED = "unmanaged";
+
 /** Tool names; they must be unique across every installed plugin. */
 export const TOOL_DISPATCH = "super_agent_dispatch";
 export const TOOL_TICKETS = "super_agent_tickets";

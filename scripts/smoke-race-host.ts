@@ -13,7 +13,7 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import plugin, { type TicketView } from "../server.ts";
 import { THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
-import { PLUGIN_ID } from "./smoke-support.ts";
+import { checkSpawnEnvironment, PLUGIN_ID, type SpawnEnvironment } from "./smoke-support.ts";
 
 const ORCHESTRATOR_ID = "thr_race_orchestrator";
 /** The thread that replaces an orchestrator bb no longer has. */
@@ -24,8 +24,11 @@ const WORKER_ID_PREFIX = "thr_race_worker_";
 const PROJECT_ID = "proj_race";
 const PROJECT_NAME = "race";
 const PERSONAL_PROJECT_ID = "proj_race_personal";
-/** A remote makes workers use managed worktrees, so no folder lookups are needed. */
+/** A remote makes workers use managed worktrees, so the races cover the spawn that must name a host. */
 const PROJECT_REMOTE = "https://example.invalid/race.git";
+/** The machine holding the project's checkout; a worker must run there. */
+const PROJECT_HOST_ID = "host_race";
+const PROJECT_PATH = "/race";
 /** Worker limits: one slot forces queueing; spare slots let every dispatch start. */
 const ONE_SLOT = 1;
 const SPARE_SLOTS = 3;
@@ -43,6 +46,7 @@ const liveHarnesses = new Set<FakePluginHarness>();
 
 interface SpawnArgs {
   visibility?: string;
+  environment?: SpawnEnvironment;
   title?: string;
   prompt?: string;
 }
@@ -109,7 +113,7 @@ async function startRace({
     name: projectName,
     kind: "standard",
     gitRemoteUrl: PROJECT_REMOTE,
-    sources: [],
+    sources: [{ type: "local_path", hostId: PROJECT_HOST_ID, path: PROJECT_PATH, isDefault: true }],
   };
   const { bb, harness } = createFakePluginHost({
     pluginId: PLUGIN_ID,
@@ -121,6 +125,7 @@ async function startRace({
       },
       threads: {
         spawn: (args: SpawnArgs) => {
+          checkSpawnEnvironment(args.environment);
           if (args.visibility !== "hidden") {
             orchestrators += 1;
             return orchestrators === 1
@@ -223,6 +228,7 @@ export {
   openStages,
   openTickets,
   orchestratorMessages,
+  PROJECT_HOST_ID,
   type Race,
   REPLACEMENT_ORCHESTRATOR_ID,
   RUNNING_STATUS,
