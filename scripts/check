@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# One fail-closed entry point, so a manual run and the pre-push hook check
+# exactly the same things in the same order.
+set -euo pipefail
+readonly local_timeout=180
+readonly network_timeout=300
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+# shellcheck source=.githooks/lib/helpers.sh
+. "$root/.githooks/lib/helpers.sh"
+# Only disposable at_sha worktrees lack dependencies; a clone's own
+# node_modules is never replaced.
+if [[ ! -d node_modules ]]; then
+  run_step 'locked dependencies' "$network_timeout" npm ci --ignore-scripts
+fi
+run_step 'format and lint' "$local_timeout" npm run lint
+run_step 'typecheck' "$local_timeout" npm run typecheck
+run_step 'build' "$local_timeout" npm run build
+run_step 'smoke scenario' "$local_timeout" npm run smoke
+run_step 'dependency audit' "$network_timeout" npm run audit
+run_step 'shell analysis' "$local_timeout" shellcheck -x scripts/check .githooks/pre-commit.d/* .githooks/pre-push.d/*
+run_step 'shell format' "$local_timeout" shfmt -d -i 2 scripts/check .githooks/pre-commit.d .githooks/pre-push.d
+run_step 'static analysis' "$local_timeout" semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src scripts
+run_step 'markdown' "$local_timeout" markdownlint-cli2 --config .githooks/lib/markdownlint.jsonc README.md PLUGIN_OVERVIEW.md
+printf 'All project checks passed.\n'

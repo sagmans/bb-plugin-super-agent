@@ -1,0 +1,138 @@
+/**
+ * Every fixed value the plugin relies on lives here, so limits, names and
+ * defaults can be tuned in one place and the backend and page stay in step.
+ */
+
+/** Storage key for the whole plugin state; the suffix lets a later schema migrate. */
+export const STATE_KV_KEY = "state.v1";
+
+/** Realtime channel the page listens on, so ticket lists never go stale. */
+export const TICKETS_CHANGED_CHANNEL = "tickets-changed";
+
+/** Title of the single orchestrator thread, shown in the chat header and the sidebar. */
+export const ORCHESTRATOR_TITLE = "Super Agent";
+
+/** First message that brings the orchestrator thread to life. */
+export const ORCHESTRATOR_BOOT_PROMPT =
+  "You are now running as the Super Agent. Reply with one short line that says you are ready for tasks.";
+
+/** Route segment of the plugin page under `/plugins/<pluginId>/`. */
+export const NAV_PANEL_PATH = "chat";
+/** Sidebar entry of the page; the icon matches the one in package.json. */
+export const NAV_PANEL_ID = "super-agent";
+export const NAV_PANEL_ICON = "Sparkles";
+
+/**
+ * Thread metadata roles. Metadata is untrusted (any client can write it), so
+ * it only selects which tools a session sees; every tool call re-checks the
+ * caller against server-side state.
+ */
+export const ROLE_ORCHESTRATOR = "orchestrator";
+export const ROLE_WORKER = "worker";
+
+/** Tool names; they must be unique across every installed plugin. */
+export const TOOL_DISPATCH = "super_agent_dispatch";
+export const TOOL_TICKETS = "super_agent_tickets";
+export const TOOL_MESSAGE = "super_agent_message";
+export const TOOL_CLOSE = "super_agent_close";
+export const TOOL_PROJECTS = "super_agent_projects";
+export const TOOL_REPORT = "super_agent_report";
+
+export const ORCHESTRATOR_TOOLS = [
+  TOOL_DISPATCH,
+  TOOL_TICKETS,
+  TOOL_MESSAGE,
+  TOOL_CLOSE,
+  TOOL_PROJECTS,
+] as const;
+export const WORKER_TOOLS = [TOOL_REPORT] as const;
+
+/** Input bounds: keep agent-supplied text from flooding storage or prompts. */
+export const MAX_TITLE_LENGTH = 120;
+export const MAX_BRIEF_LENGTH = 20_000;
+export const MAX_MESSAGE_LENGTH = 20_000;
+export const MAX_SUMMARY_LENGTH = 4000;
+export const MAX_QUESTION_LENGTH = 1000;
+
+/** Output bounds: tool results and notices stay short so the orchestrator stays cheap. */
+export const NOTICE_EXCERPT_LENGTH = 1500;
+export const MAX_PROJECTS_LISTED = 200;
+export const MAX_CLOSED_TICKETS_LISTED = 10;
+/** Closed tickets beyond this count are dropped from storage, oldest first. */
+export const MAX_CLOSED_TICKETS_KEPT = 200;
+
+/** Concurrency defaults and hard bounds for the worker slot setting. */
+export const DEFAULT_MAX_WORKERS = 3;
+export const MIN_MAX_WORKERS = 1;
+export const MAX_MAX_WORKERS = 10;
+
+/** Folder under the home directory that holds projects the plugin creates. */
+export const DEFAULT_PROJECT_ROOT_DIRNAME = "super-agent-projects";
+
+/**
+ * New project names become folder names: lowercase slug only, so no path
+ * separators, dots or traversal can reach the filesystem. The length fits
+ * common folder-name and DNS-label limits.
+ */
+export const MAX_PROJECT_NAME_LENGTH = 63;
+export const PROJECT_NAME_PATTERN = new RegExp(
+  `^[a-z0-9][a-z0-9-]{0,${MAX_PROJECT_NAME_LENGTH - 1}}$`,
+  "u",
+);
+
+/**
+ * The SDK does not say which host is the server's own machine. A marker
+ * folder with this prefix and a random suffix is made in the project root;
+ * the one connected host that sees it is that machine. The dot keeps the
+ * short-lived marker out of normal folder listings.
+ */
+export const HOST_PROBE_DIRNAME_PREFIX = ".super-agent-host-probe-";
+/** Only hosts in this state can answer a path check. */
+export const CONNECTED_HOST_STATUS = "connected";
+
+/** Ticket ids are short and human-readable in chat, e.g. `T-12`. */
+export const TICKET_ID_PREFIX = "T-";
+export const TICKET_ID_PATTERN = new RegExp(`^${TICKET_ID_PREFIX}\\d{1,6}$`, "u");
+/** Shown to a worker whose ticket cannot be matched, so its instructions never carry unvalidated text. */
+export const UNKNOWN_TICKET_ID = "unknown";
+
+/** `bb super-agent` CLI surface; the usage text is shared so help and errors agree. */
+export const CLI_NAME = "super-agent";
+export const CLI_COMMAND_STATUS = "status";
+export const CLI_JSON_FLAG = "--json";
+export const CLI_STATUS_USAGE = `bb ${CLI_NAME} ${CLI_COMMAND_STATUS} [${CLI_JSON_FLAG}]`;
+
+/**
+ * Marks plugin notices in the orchestrator chat. The full tag carries a
+ * random key made once per install and known only to the plugin and the
+ * orchestrator's instructions, so a worker cannot write a line that passes
+ * as a notice.
+ */
+export const NOTICE_TAG_LABEL = "super-agent notice";
+/** Random bytes in the notice key; 8 bytes make a guess impractical. */
+export const NOTICE_KEY_BYTES = 8;
+/**
+ * Stands in for the notice label or key inside worker text, so a worker (or
+ * a repository it read) cannot make its report look like a plugin notice.
+ */
+export const NOTICE_TAG_REDACTED = "[notice tag removed]";
+
+/**
+ * The error code bb's HTTP API gives for a missing or deleted thread. A
+ * deleted thread is never returned by a lookup, so this code is how the
+ * plugin learns a thread is gone when it missed the delete event.
+ */
+export const THREAD_NOT_FOUND_CODE = "thread_not_found";
+
+/** Summary for a turn that ended with neither a report nor a final message. */
+export const NO_FINAL_MESSAGE = "(no final message)";
+/** Summary for a worker whose thread was deleted while its ticket was open. */
+export const WORKER_DELETED_SUMMARY = "The worker thread was deleted before the ticket closed.";
+/** Summary for a turn failure that bb reported without an error message. */
+export const TURN_FAILED_SUMMARY = "The worker turn failed without an error message.";
+
+/** Short notes a notice adds after the stage, so the orchestrator knows why it changed. */
+export const NOTE_NO_REPORT = "ended its turn without a report";
+export const NOTE_TURN_FAILED = "turn failed";
+export const NOTE_WORKER_DELETED = "worker thread deleted";
+export const NOTE_LAUNCH_FAILED = "could not start";

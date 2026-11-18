@@ -1,0 +1,43 @@
+/**
+ * Release-blocking smoke scenarios for the pre-push hook: the dogfooded
+ * user journey, then the races and injection paths that review found.
+ * Each loads the real plugin into the SDK's fake host.
+ */
+
+import { registerHooks } from "node:module";
+import process from "node:process";
+
+/**
+ * The fake host imports three optional SDK peers for features this plugin
+ * never uses: better-sqlite3 (`bb.database`), cron-parser (schedules) and
+ * hono (HTTP routes). Installing them would add a native build that
+ * `.npmrc` blocks on purpose, plus packages with no use here. Each import
+ * resolves to a shim that fails closed: any use throws instead of passing
+ * silently, so a future feature that needs one cannot be smoke-tested by
+ * accident.
+ */
+const unavailable = (feature: string) =>
+  `throw new Error("${feature} is not available in the smoke scenario");`;
+const OPTIONAL_PEER_SHIMS: Record<string, string> = {
+  "better-sqlite3": `export default class Database { constructor() { ${unavailable("bb.database")} } }`,
+  "cron-parser": `export const CronExpressionParser = { parse() { ${unavailable("bb.schedules")} } };`,
+  hono: `export class Hono { constructor() { ${unavailable("bb.http routes")} } }`,
+};
+registerHooks({
+  resolve: (specifier, context, nextResolve) => {
+    const shim = OPTIONAL_PEER_SHIMS[specifier];
+    return shim === undefined
+      ? nextResolve(specifier, context)
+      : { url: `data:text/javascript,${encodeURIComponent(shim)}`, shortCircuit: true };
+  },
+});
+
+// Imported after the hook so the fake host picks up the shims.
+const { runJourney } = await import("./smoke-journey.ts");
+const { runRaces } = await import("./smoke-races.ts");
+const { runRecovery } = await import("./smoke-recovery.ts");
+
+await runJourney();
+await runRaces();
+await runRecovery();
+process.stdout.write("Smoke scenarios passed.\n");

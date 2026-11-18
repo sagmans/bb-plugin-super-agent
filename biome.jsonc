@@ -1,0 +1,97 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    // .githooks is a verbatim copy of the shared hook template, checked in
+    // its own repository; local edits are forbidden, so linting it here
+    // could only produce findings that must not be fixed.
+    "includes": ["**", "!!**/dist", "!.githooks"]
+  },
+  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      // Strictest preset; each relaxation below carries its reason.
+      "preset": "all",
+      "correctness": {
+        // Qwik, Solid and React Native rules come with the "all" preset but
+        // target other frameworks; this app is React DOM.
+        "useQwikValidLexicalScope": "off",
+        "noSolidDestructuredProps": "off",
+        "noReactNativeRawText": "off"
+      },
+      "performance": {
+        // Solid-only rule; see above.
+        "useSolidForComponent": "off"
+      },
+      "suspicious": {
+        // The app is a React bundle (bb renders plugin pages with React), so
+        // React-only props such as className are the correct API.
+        "noReactSpecificProps": "off",
+        // @get-bb/plugin-sdk publishes no license field, and the rule has no
+        // per-package exemption, so it is off for every dependency. The
+        // compensating control is the license check done when a dependency
+        // is vetted, before it is pinned in package.json.
+        "noUntrustedLicenses": "off"
+      },
+      "style": {
+        // Conditional JSX rendering and nullable fallbacks read clearest as
+        // ternaries; banning them forces nested if/else or IIFEs in TSX.
+        "noTernary": "off",
+        // The plugin has no i18n layer; bb plugin pages render English
+        // literals, so wrapping every string adds indirection with no user.
+        "noJsxLiterals": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      // The backend and the scripts run in bb's Node plugin host or in Node,
+      // and need node:fs, node:path and node:crypto to create project
+      // folders. The browser bundle (app.tsx, components, lib) keeps the
+      // rule, so a Node import can never reach the page.
+      "includes": ["server.ts", "src/**", "scripts/**"],
+      "linter": { "rules": { "correctness": { "noNodejsModules": "off" } } }
+    },
+    {
+      // bb loads server.ts and app.tsx through their default export; the
+      // plugin contract requires it. Every other module keeps named exports.
+      "includes": ["server.ts", "app.tsx"],
+      "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
+    },
+    {
+      // Wire names fixed by contracts outside this repo: RPC method names
+      // (snake_case, shared by server.ts and the page's typed calls) and the
+      // SDK's own `experimental_useBadge` slot key in app.tsx.
+      "includes": ["server.ts", "app.tsx"],
+      "linter": { "rules": { "style": { "useNamingConvention": "off" } } }
+    },
+    {
+      // The rule protects React Fast Refresh. bb plugin pages have no Fast
+      // Refresh (bb plugin dev rebuilds and reloads), and bb mounts the page
+      // through the default-exported app definition, not a component.
+      "includes": ["app.tsx"],
+      "linter": { "rules": { "style": { "useComponentExportOnlyModules": "off" } } }
+    },
+    {
+      // The smoke scenarios are plain scripts with their own step runner, not
+      // test-framework files, so node:assert calls are their intended checks.
+      "includes": ["scripts/**"],
+      "linter": { "rules": { "suspicious": { "noMisplacedAssertion": "off" } } }
+    },
+    {
+      // This file declares the optional SDK peers precisely because they are
+      // not installed, so "cannot be resolved" is the expected state, and it
+      // must mirror better-sqlite3's own default export for the SDK types.
+      "includes": ["scripts/optional-peers.d.ts"],
+      "linter": {
+        "rules": {
+          "correctness": { "noUnresolvedImports": "off" },
+          "style": { "noDefaultExport": "off" }
+        }
+      }
+    }
+  ],
+  "javascript": { "formatter": { "quoteStyle": "double" } },
+  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "on" } } }
+}

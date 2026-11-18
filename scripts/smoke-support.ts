@@ -1,0 +1,96 @@
+/**
+ * Helpers shared by the smoke scenarios. Kept free of runtime SDK imports,
+ * so the entry script can install the optional-peer shims before anything
+ * loads the fake host.
+ */
+
+import process from "node:process";
+import { TICKET_ID_PREFIX } from "../src/constants.ts";
+
+/** The plugin id every fake host loads the plugin under. */
+const PLUGIN_ID = "super-agent";
+/** Ticket numbers start at 1 in a fresh store. */
+const FIRST_TICKET_ID = `${TICKET_ID_PREFIX}1`;
+const SECOND_TICKET_ID = `${TICKET_ID_PREFIX}2`;
+
+/** Event-loop turns to wait for an async side effect before a step fails. */
+const MAX_WAIT_TICKS = 200;
+
+/** Tool results carry `isError` only on failure; the SDK type omits it. */
+function isToolError(result: unknown): boolean {
+  return (result as { isError?: boolean }).isError === true;
+}
+
+/** Results are a plain string or content parts; failures need the text either way. */
+function textOf(result: unknown): string {
+  if (typeof result === "string") {
+    return result;
+  }
+  const parts = (result as { content?: readonly { text?: string }[] }).content ?? [];
+  return parts.map((part) => part.text ?? "").join("\n");
+}
+
+const byName = (left: string, right: string) => left.localeCompare(right);
+
+/**
+ * Lets pending promises run until `check` holds. Races need a call to be
+ * in flight before the competing call starts, and the fake host gives no
+ * other hook to wait on.
+ */
+async function waitUntil(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
+  for (let tick = 0; tick < MAX_WAIT_TICKS; tick += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each check, and the turn after it, must finish before the next check, or the wait would let nothing run.
+    if (await check()) {
+      return;
+    }
+    await new Promise((resume) => {
+      setImmediate(resume);
+    });
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+/** Named steps run in order; the name points at the broken stage on failure. */
+type Step = [string, () => Promise<void>];
+
+/**
+ * Runs every step even after a failure, so one run shows all broken
+ * guarantees at once, then fails closed if any step failed.
+ */
+async function runSteps(
+  group: string,
+  steps: readonly Step[],
+  afterEach: () => Promise<void> = () => Promise.resolve(),
+): Promise<void> {
+  const failed: string[] = [];
+  for (const [name, run] of steps) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: steps share state and must run in order.
+      await run();
+      process.stdout.write(`ok   ${group}: ${name}\n`);
+    } catch (cause) {
+      // The assertion carries the detail; the step name says where to look.
+      process.stdout.write(`FAIL ${group}: ${name}\n     ${String(cause).split("\n")[0]}\n`);
+      failed.push(name);
+    } finally {
+      // A failed assertion skips the step's own cleanup; this keeps fake
+      // hosts from one step running into the next.
+      await afterEach();
+    }
+  }
+  if (failed.length > 0) {
+    throw new Error(`${failed.length} ${group} step(s) failed: ${failed.join("; ")}`);
+  }
+}
+
+export {
+  byName,
+  FIRST_TICKET_ID,
+  isToolError,
+  PLUGIN_ID,
+  runSteps,
+  SECOND_TICKET_ID,
+  type Step,
+  textOf,
+  waitUntil,
+};
