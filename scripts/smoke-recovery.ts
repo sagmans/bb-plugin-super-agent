@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { NOTICE_TAG_LABEL, TOOL_MESSAGE, TOOL_REPORT } from "../src/constants.ts";
+import { NOTE_TURN_FAILED, NOTICE_TAG_LABEL, TOOL_MESSAGE, TOOL_REPORT } from "../src/constants.ts";
 import {
   disposeRaces,
   endTurn,
@@ -208,7 +208,9 @@ async function oneFailureIsAnnouncedOnce(): Promise<void> {
     thread: makeThreadResponse({ id: workerId(1) }),
     error: "provider unavailable",
   });
-  const failures = orchestratorMessages(race.harness).filter((text) => text.includes("failed"));
+  const failures = orchestratorMessages(race.harness).filter((text) =>
+    text.includes(NOTE_TURN_FAILED),
+  );
   assert.equal(failures.length, 1, `expected one failure notice, got ${failures.length}`);
 }
 

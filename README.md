@@ -48,17 +48,20 @@ bb super-agent status --json
 - Tools are offered only to the orchestrator and to worker threads. Each
   call checks the calling thread against the plugin's own records, not
   against thread metadata. After the plugin records its orchestrator, a
-  thread that only claims the orchestrator role gets no tools.
+  thread that only claims the orchestrator role gets no tools. A known
+  worker never gets them.
 - A notice starts with a tag that holds a random key made for each
   install. Workers never see the key. Text that others wrote (worker
-  reports, titles, project names) reaches the orchestrator only as quoted
-  data, never as instructions. It cannot carry the tag, start a new line,
-  or hide invisible characters.
+  reports, titles, project names, paths, and remotes) reaches the
+  orchestrator only as quoted data, never as instructions. It cannot carry
+  the tag, start a new line, or hide invisible characters.
 - Ticket changes run one at a time, and each checks its own precondition.
   Parallel calls cannot start a ticket twice, pass the worker limit, or
   reopen a closed ticket. On load, and right after each worker starts,
   the plugin reads the worker's status, so it settles turn ends,
   failures, and deletes that it did not get an event for.
+- A ticket whose worker is deleted fails and drops that worker. Your next
+  message to it starts a new worker.
 - Tool inputs have length limits. A new project name must be a lowercase
   slug, and its folder must be directly inside `newProjectRoot`.
 - A new project is registered only on the host that can see the folder
@@ -95,5 +98,13 @@ recovery and injection cases:
 - a worker deleted while the plugin was down;
 - a failed send;
 - worker text that tries to look like a plugin notice.
+
+Then it runs the thread lifecycle cases:
+
+- a replaced orchestrator gets its tools at once;
+- project text is quoted;
+- a follow-up to a deleted worker fails the ticket, then restarts it;
+- a reload fails a waiting ticket whose worker is gone;
+- a follow-up during a turn keeps the worker's report.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

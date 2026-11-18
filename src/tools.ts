@@ -76,10 +76,13 @@ function registerProjectsTool({ bb, store }: ToolContext): void {
       if (projects.length === 0) {
         return "No projects yet. Use newProjectName.";
       }
+      // Names, paths and remotes come from repositories and their owners,
+      // not from the plugin, so each reaches the orchestrator as quoted data.
+      const key = store.noticeKey;
       return projects
         .map(
           (project) =>
-            `${project.id} | ${project.name} | ${project.path ?? "-"} | ${project.gitRemoteUrl ?? "no remote"}`,
+            `${project.id} | ${asData(project.name, key)} | ${asData(project.path, key)} | ${asData(project.gitRemoteUrl, key)}`,
         )
         .join("\n");
     },
@@ -116,7 +119,8 @@ function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: Too
         brief: withoutKey(brief, store.noticeKey),
         project,
       });
-      const where = project.created ? `new project ${project.name}` : `project ${project.name}`;
+      const name = asData(project.name, store.noticeKey);
+      const where = project.created ? `new project ${name}` : `project ${name}`;
       const stage = ticket.stage === "queued" ? "queued (all worker slots busy)" : ticket.stage;
       return `${ticket.id} ${stage} in ${where}. End your turn; a notice arrives when the worker needs the user.`;
     },
@@ -219,11 +223,15 @@ function registerToolSelection({ bb, store }: ToolContext): void {
   bb.agents.configure((context) => {
     const { role, ticketId: metadataTicket } = context.pluginMetadata;
     const known = store.orchestratorThreadId;
-    // Metadata counts only before the orchestrator is recorded: its first
-    // turn can start before spawn returns. Afterwards, a thread that merely
-    // claims the role gets nothing, so it never sees the keyed instructions.
+    // Metadata counts only while no orchestrator is recorded (first install,
+    // or a replacement): its first turn can start before spawn returns.
+    // Otherwise a thread that merely claims the role gets nothing, and a
+    // known worker never does, so neither sees the keyed instructions.
     const isOrchestrator =
-      context.thread.id === known || (known === null && role === ROLE_ORCHESTRATOR);
+      context.thread.id === known ||
+      (known === null &&
+        role === ROLE_ORCHESTRATOR &&
+        store.openTicketByWorker(context.thread.id) === undefined);
     if (isOrchestrator) {
       return {
         tools: [...ORCHESTRATOR_TOOLS],

@@ -2,8 +2,9 @@
  * The ticket rules: every change to a ticket, written as an I/O-free
  * function on a draft of the state. The store runs each of them inside one
  * serialized write against the latest state, and owns only finding,
- * saving and announcing. A rule here can be read without knowing how state
- * is stored.
+ * saving and announcing. Every guard and every `touch` lives here too, so
+ * a rule can be read, and a new one written, without knowing how state is
+ * stored.
  */
 
 import { MAX_CLOSED_TICKETS_KEPT, NO_FINAL_MESSAGE, TICKET_ID_PREFIX } from "./constants.ts";
@@ -35,7 +36,10 @@ type FollowUp =
   | { kind: "queued"; ticket: Ticket }
   | { kind: "deliver"; ticket: Ticket; workerThreadId: string; undo: FollowUpUndo };
 
-const isOpen = (ticket: Ticket) => ticket.stage !== "done";
+/** The stage of a closed ticket; nothing changes a ticket after it. */
+const CLOSED_STAGE = "done";
+
+const isOpen = (ticket: Ticket) => ticket.stage !== CLOSED_STAGE;
 
 /** One ordering for "recent", so listing and pruning agree on which closed tickets are newest. */
 const byUpdatedAt = (left: Ticket, right: Ticket) => left.updatedAt - right.updatedAt;
@@ -93,10 +97,20 @@ function requeueUnstarted(state: PluginState): void {
   }
 }
 
+/**
+ * Links a spawned worker, even to a ticket closed while the spawn ran: the
+ * caller then sees the closed stage and releases the worker.
+ */
+function attachWorker(ticket: Ticket, threadId: string): void {
+  ticket.workerThreadId = threadId;
+  touch(ticket);
+}
+
 /** A worker started a turn: it holds a slot until the turn ends. */
 function markWorking(ticket: Ticket): void {
   ticket.stage = "working";
   ticket.pendingStage = null;
+  touch(ticket);
 }
 
 /** Stores a report; the stage it asks for applies only when the turn ends. */
@@ -104,7 +118,11 @@ function recordReport(ticket: Ticket, report: Report): void {
   ticket.summary = report.summary;
   ticket.question = report.state === "question" ? report.question : null;
   ticket.pendingStage = REPORT_STAGE[report.state];
+  touch(ticket);
 }
+
+/** Only a working ticket settles, so a duplicate or late turn end cannot overwrite a newer stage. */
+const isSettling = (ticket: Ticket) => ticket.stage === "working";
 
 /**
  * A worker turn ended on a working ticket: apply its report, or, without
@@ -117,32 +135,59 @@ function settleTurn(ticket: Ticket, lastAssistantText: string | null): boolean {
   ticket.pendingStage = null;
   if (!reported) {
     ticket.summary = excerpt(lastAssistantText ?? NO_FINAL_MESSAGE);
+    // A question kept from an earlier report was answered by the follow-up
+    // that started this turn.
+    ticket.question = null;
   }
+  touch(ticket);
   return reported;
 }
 
 /**
- * The one failure rule for launches, failed turns and deleted workers. The
- * ticket must already be not failed (the store checks), so one failure
- * seen by both a live event and a status lookup is announced once.
+ * Only a ticket not yet failed may fail, so one failure seen by both a
+ * live event and a status lookup is announced once.
  */
+const canFail = (ticket: Ticket) => ticket.stage !== "failed";
+
+/** The one failure rule for launches and failed turns; callers match `canFail` first. */
 function failTicket(ticket: Ticket, summary: string): void {
   ticket.stage = "failed";
   ticket.pendingStage = null;
   ticket.summary = excerpt(summary);
+  touch(ticket);
+}
+
+/**
+ * The worker thread is gone. The ticket drops it, so the next follow-up
+ * starts a new worker instead of sending to a thread that no longer
+ * exists. This holds even for a ticket that had already failed. Returns
+ * whether the ticket failed just now, which is when the user must hear of it.
+ */
+function loseWorker(ticket: Ticket, summary: string): boolean {
+  const newlyFailed = canFail(ticket);
+  if (newlyFailed) {
+    failTicket(ticket, summary);
+  }
+  ticket.workerThreadId = null;
+  touch(ticket);
+  return newlyFailed;
 }
 
 function closeTicket(ticket: Ticket): void {
-  ticket.stage = "done";
+  ticket.stage = CLOSED_STAGE;
   ticket.question = null;
   ticket.pendingStage = null;
+  touch(ticket);
 }
 
 /**
  * Applies a user follow-up. A ticket without a worker folds it into its
  * brief (and a failed launch is queued again); a ticket with a worker is
  * marked working before the message is sent, so the turn it starts cannot
- * end before the slot is taken.
+ * end before the slot is taken. A message that lands mid-turn keeps what
+ * the worker already reported in that turn, so the turn end still applies
+ * it, unless the report would close the ticket: the user's message says
+ * the work is still wanted.
  */
 function applyFollowUp(ticket: Ticket | undefined, text: string): FollowUp {
   if (ticket === undefined) {
@@ -167,9 +212,11 @@ function applyFollowUp(ticket: Ticket | undefined, text: string): FollowUp {
     question: ticket.question,
     pendingStage: ticket.pendingStage,
   };
+  if (ticket.stage !== "working" || ticket.pendingStage === CLOSED_STAGE) {
+    ticket.question = null;
+    ticket.pendingStage = null;
+  }
   ticket.stage = "working";
-  ticket.question = null;
-  ticket.pendingStage = null;
   touch(ticket);
   return {
     kind: "deliver",
@@ -192,6 +239,7 @@ function revertFollowUp(ticket: Ticket, undo: FollowUpUndo): void {
   ticket.stage = undo.stage;
   ticket.question = undo.question;
   ticket.pendingStage = undo.pendingStage;
+  touch(ticket);
 }
 
 /** Keeps storage bounded: only the newest closed tickets survive. */
@@ -213,7 +261,9 @@ function pruneClosed(state: PluginState): void {
 export {
   addTicket,
   applyFollowUp,
+  attachWorker,
   byUpdatedAt,
+  canFail,
   canRevert,
   claimNext,
   closeTicket,
@@ -221,6 +271,8 @@ export {
   type FollowUpUndo,
   failTicket,
   isOpen,
+  isSettling,
+  loseWorker,
   markWorking,
   pruneClosed,
   type Report,
@@ -228,5 +280,4 @@ export {
   requeueUnstarted,
   revertFollowUp,
   settleTurn,
-  touch,
 };

@@ -16,6 +16,10 @@ import { THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
 import { PLUGIN_ID } from "./smoke-support.ts";
 
 const ORCHESTRATOR_ID = "thr_race_orchestrator";
+/** The thread that replaces an orchestrator bb no longer has. */
+const REPLACEMENT_ORCHESTRATOR_ID = "thr_race_orchestrator_2";
+/** Every orchestrator thread a step can create, so lookups and sends route by id, not by name. */
+const ORCHESTRATOR_IDS = new Set([ORCHESTRATOR_ID, REPLACEMENT_ORCHESTRATOR_ID]);
 const WORKER_ID_PREFIX = "thr_race_worker_";
 const PROJECT_ID = "proj_race";
 const PROJECT_NAME = "race";
@@ -55,6 +59,12 @@ interface RaceOptions {
   workerStatus?: () => string;
   /** Answers sends to worker threads; a step can make it fail or hold it open. */
   sendToWorker?: () => Promise<unknown>;
+  /** Status the orchestrator thread reports on lookup; read per call, like `workerStatus`. */
+  orchestratorStatus?: () => string;
+  /** Answers each orchestrator spawn after the first; a step can hold it open. */
+  respawnOrchestrator?: () => Promise<Spawned>;
+  /** Name of the standard project, so a step can plant hostile text in it. */
+  projectName?: string;
 }
 
 interface Race {
@@ -68,50 +78,66 @@ const startedWorker: Spawner = (_spawn, id) => Promise.resolve({ id, status: "st
 
 const workerId = (index: number) => `${WORKER_ID_PREFIX}${index}`;
 
+/** The error bb answers with for a thread it no longer has. */
+function threadGoneError(): Error {
+  return Object.assign(new Error("HTTP 404: Thread not found"), { code: THREAD_NOT_FOUND_CODE });
+}
+
+/** A thread lookup as bb answers it for the given status. */
+function lookup(threadId: string, status: string) {
+  if (status === GONE_STATUS) {
+    return Promise.reject(threadGoneError());
+  }
+  return Promise.resolve({ id: threadId, status, archivedAt: null, deletedAt: null });
+}
+
 /** A fresh plugin with its orchestrator already created, as after the page first opens. */
 async function startRace({
   maxWorkers,
   spawnWorker = startedWorker,
   workerStatus = () => RUNNING_STATUS,
   sendToWorker = () => Promise.resolve({}),
+  orchestratorStatus = () => TURN_ENDED_STATUS,
+  respawnOrchestrator = () =>
+    Promise.resolve({ id: REPLACEMENT_ORCHESTRATOR_ID, status: TURN_ENDED_STATUS }),
+  projectName = PROJECT_NAME,
 }: RaceOptions): Promise<Race> {
   let workers = 0;
+  let orchestrators = 0;
+  const project = {
+    id: PROJECT_ID,
+    name: projectName,
+    kind: "standard",
+    gitRemoteUrl: PROJECT_REMOTE,
+    sources: [],
+  };
   const { bb, harness } = createFakePluginHost({
     pluginId: PLUGIN_ID,
     settings: { maxConcurrentWorkers: maxWorkers },
     sdk: {
       projects: {
-        list: () => [{ id: PERSONAL_PROJECT_ID, kind: "personal", sources: [] }],
-        get: () => ({
-          id: PROJECT_ID,
-          name: PROJECT_NAME,
-          kind: "standard",
-          gitRemoteUrl: PROJECT_REMOTE,
-          sources: [],
-        }),
+        list: () => [{ id: PERSONAL_PROJECT_ID, kind: "personal", sources: [] }, project],
+        get: () => project,
       },
       threads: {
         spawn: (args: SpawnArgs) => {
           if (args.visibility !== "hidden") {
-            return { id: ORCHESTRATOR_ID, status: "idle" };
+            orchestrators += 1;
+            return orchestrators === 1
+              ? { id: ORCHESTRATOR_ID, status: TURN_ENDED_STATUS }
+              : respawnOrchestrator();
           }
           workers += 1;
           return spawnWorker(args, workerId(workers));
         },
-        get: (args: { threadId: string }) => {
-          const status = args.threadId === ORCHESTRATOR_ID ? TURN_ENDED_STATUS : workerStatus();
-          if (status === GONE_STATUS) {
-            return Promise.reject(
-              Object.assign(new Error("HTTP 404: Thread not found"), {
-                code: THREAD_NOT_FOUND_CODE,
-              }),
-            );
-          }
-          return { id: args.threadId, status, archivedAt: null, deletedAt: null };
-        },
+        get: (args: { threadId: string }) =>
+          lookup(
+            args.threadId,
+            ORCHESTRATOR_IDS.has(args.threadId) ? orchestratorStatus() : workerStatus(),
+          ),
         output: () => ({ output: WORKER_FINAL_WORDS }),
         send: (args: { threadId: string }) =>
-          args.threadId === ORCHESTRATOR_ID ? {} : sendToWorker(),
+          ORCHESTRATOR_IDS.has(args.threadId) ? {} : sendToWorker(),
         archive: () => ({}),
         stop: () => ({}),
       },
@@ -135,7 +161,7 @@ async function startRace({
   };
 }
 
-/** Reloads the plugin as bb does after a settings change; the new host is tracked too. */
+/** Reloads the plugin as bb does after a restart or an update; the new host is tracked too. */
 async function reload(race: Race): Promise<FakePluginHarness> {
   const { harness } = await race.harness.lifecycle.reload(plugin);
   liveHarnesses.add(harness);
@@ -198,13 +224,14 @@ export {
   openTickets,
   orchestratorMessages,
   type Race,
+  REPLACEMENT_ORCHESTRATOR_ID,
   RUNNING_STATUS,
   reload,
   SPARE_SLOTS,
   type Spawned,
-  type Spawner,
   startRace,
   TURN_ENDED_STATUS,
+  threadGoneError,
   WORKER_FINAL_WORDS,
   workerId,
 };

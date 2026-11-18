@@ -9,7 +9,8 @@
  * from ticket-transitions.ts on a draft of the latest state. That makes
  * every transition atomic: concurrent events, tool calls and drains cannot
  * claim the same ticket twice or revive a closed one. This file only
- * picks which ticket a rule applies to, then saves and announces.
+ * picks which ticket a rule applies to, then saves and announces; every
+ * guard and change is a rule in ticket-transitions.ts.
  */
 
 import { STATE_KV_KEY } from "./constants.ts";
@@ -18,7 +19,9 @@ import { TicketStateError } from "./ticket-state-error.ts";
 import {
   addTicket,
   applyFollowUp,
+  attachWorker,
   byUpdatedAt,
+  canFail,
   canRevert,
   claimNext,
   closeTicket,
@@ -26,6 +29,8 @@ import {
   type FollowUpUndo,
   failTicket,
   isOpen,
+  isSettling,
+  loseWorker,
   markWorking,
   pruneClosed,
   type Report,
@@ -33,7 +38,6 @@ import {
   requeueUnstarted,
   revertFollowUp,
   settleTurn,
-  touch,
 } from "./ticket-transitions.ts";
 import { newNoticeKey } from "./untrusted.ts";
 
@@ -46,6 +50,12 @@ function freshState(): PluginState {
     noticeKey: newNoticeKey(),
     tickets: [],
   };
+}
+
+/** A changed ticket, as saved, with what its rule returned. */
+interface Changed<R> {
+  ticket: Ticket;
+  result: R;
 }
 
 /** The narrow storage surface the store needs; matches `bb.storage.kv`. */
@@ -121,6 +131,11 @@ class TicketStore {
     return this.state.tickets.filter((ticket) => ticket.stage === "working");
   }
 
+  /** Open tickets linked to a worker thread, whatever their stage; each one's thread may be gone. */
+  ticketsWithWorkers(): readonly Ticket[] {
+    return this.openTickets().filter((ticket) => ticket.workerThreadId !== null);
+  }
+
   async setOrchestrator(threadId: string | null): Promise<void> {
     await this.mutate((state) => {
       state.orchestratorThreadId = threadId;
@@ -139,28 +154,22 @@ class TicketStore {
     });
   }
 
-  /**
-   * Links a spawned worker to its ticket, even one closed while the spawn
-   * ran: the caller sees the closed stage and releases the worker.
-   */
-  attachWorker(id: string, threadId: string): Promise<Ticket | undefined> {
-    return this.mutate((state) => {
-      const ticket = state.tickets.find((candidate) => candidate.id === id);
-      if (ticket === undefined) {
-        return;
-      }
-      ticket.workerThreadId = threadId;
-      touch(ticket);
-      return structuredClone(ticket);
-    });
+  /** See `attachWorker`: the ticket may be closed, so this does not require an open one. */
+  async attachWorker(id: string, threadId: string): Promise<Ticket | undefined> {
+    const changed = await this.changeTicket(
+      (state) => state.tickets.find((ticket) => ticket.id === id),
+      (ticket) => attachWorker(ticket, threadId),
+    );
+    return changed?.ticket;
   }
 
   /** A worker could not start; the ticket keeps no worker, so a follow-up can retry it. */
-  failLaunch(id: string, summary: string): Promise<Ticket | undefined> {
-    return this.changeOpen(
-      (ticket) => ticket.id === id && ticket.stage !== "failed",
+  async failLaunch(id: string, summary: string): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === id && canFail(ticket),
       (ticket) => failTicket(ticket, summary),
     );
+    return changed?.ticket;
   }
 
   /** Undefined: the ticket closed before the report arrived. */
@@ -172,33 +181,35 @@ class TicketStore {
     await this.changeOpen((ticket) => ticket.workerThreadId === threadId, markWorking);
   }
 
-  /**
-   * A worker turn ended. Only a working ticket settles, so a duplicate or
-   * late event cannot overwrite a newer stage. Undefined: nothing settled.
-   */
-  settleTurn(
+  /** A worker turn ended; see `settleTurn`. Undefined: nothing settled. */
+  async settleTurn(
     threadId: string,
     lastAssistantText: string | null,
   ): Promise<{ ticket: Ticket; reported: boolean } | undefined> {
-    return this.mutate((state) => {
-      const ticket = findOpen(
-        state,
-        (candidate) => candidate.workerThreadId === threadId && candidate.stage === "working",
-      );
-      if (ticket === undefined) {
-        return;
-      }
-      const reported = settleTurn(ticket, lastAssistantText);
-      touch(ticket);
-      return { ticket: structuredClone(ticket), reported };
-    });
+    const changed = await this.changeOpen(
+      (ticket) => ticket.workerThreadId === threadId && isSettling(ticket),
+      (ticket) => settleTurn(ticket, lastAssistantText),
+    );
+    return changed && { ticket: changed.ticket, reported: changed.result };
   }
 
-  /** A worker's turn failed, or its thread is gone. Undefined: already failed, or not found. */
-  failByWorker(threadId: string, summary: string): Promise<Ticket | undefined> {
-    return this.changeOpen(
-      (ticket) => ticket.workerThreadId === threadId && ticket.stage !== "failed",
+  /** A worker's turn failed. Undefined: already failed, or no open ticket has this worker. */
+  async failByWorker(threadId: string, summary: string): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.workerThreadId === threadId && canFail(ticket),
       (ticket) => failTicket(ticket, summary),
+    );
+    return changed?.ticket;
+  }
+
+  /**
+   * A worker thread is gone; see `loseWorker`. `result` says whether the
+   * ticket failed just now. Undefined: no open ticket had this worker.
+   */
+  loseWorker(threadId: string, summary: string): Promise<Changed<boolean> | undefined> {
+    return this.changeOpen(
+      (ticket) => ticket.workerThreadId === threadId,
+      (ticket) => loseWorker(ticket, summary),
     );
   }
 
@@ -228,27 +239,35 @@ class TicketStore {
     await this.mutate(requeueUnstarted);
   }
 
-  private change(id: string, apply: (ticket: Ticket) => void): Promise<Ticket | undefined> {
-    return this.changeOpen((ticket) => ticket.id === id, apply);
+  private async change(id: string, rule: (ticket: Ticket) => void): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen((ticket) => ticket.id === id, rule);
+    return changed?.ticket;
   }
 
   /**
    * Changes one open ticket. Closed tickets never change again, and the
-   * check runs on the latest state inside the write, never on an earlier
-   * snapshot. Returns the changed ticket, or undefined when none matched.
+   * match runs on the latest state inside the write, never on an earlier
+   * snapshot.
    */
-  private changeOpen(
+  private changeOpen<R>(
     match: (ticket: Ticket) => boolean,
-    apply: (ticket: Ticket) => void,
-  ): Promise<Ticket | undefined> {
+    rule: (ticket: Ticket) => R,
+  ): Promise<Changed<R> | undefined> {
+    return this.changeTicket((state) => findOpen(state, match), rule);
+  }
+
+  /** Runs one rule on the ticket `find` picks; undefined when it picks none. */
+  private changeTicket<R>(
+    find: (state: PluginState) => Ticket | undefined,
+    rule: (ticket: Ticket) => R,
+  ): Promise<Changed<R> | undefined> {
     return this.mutate((state) => {
-      const ticket = findOpen(state, match);
+      const ticket = find(state);
       if (ticket === undefined) {
         return;
       }
-      apply(ticket);
-      touch(ticket);
-      return structuredClone(ticket);
+      const result = rule(ticket);
+      return { ticket: structuredClone(ticket), result };
     });
   }
 

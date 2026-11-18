@@ -19,11 +19,15 @@ const INVISIBLE_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const DASHES = /\p{Pd}/gu;
 /** JSON.stringify leaves these line breaks raw, so a model could read them as a new line. */
 const RAW_LINE_BREAKS = /[\u0085\u2028\u2029]/gu;
-const ESCAPED_LINE_BREAK: Record<string, string> = {
-  "\u0085": "\\u0085",
-  "\u2028": "\\u2028",
-  "\u2029": "\\u2029",
-};
+/** Hex digits in a JSON `\uXXXX` escape. */
+const UNICODE_ESCAPE_DIGITS = 4;
+const HEX_RADIX = 16;
+
+/** The JSON escape for one character, so the quoted value keeps it as visible text. */
+function unicodeEscape(character: string): string {
+  const code = character.codePointAt(0) ?? 0;
+  return `\\u${code.toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, "0")}`;
+}
 
 /** A new install key; persisted by the store so notices survive reloads. */
 function newNoticeKey(): string {
@@ -45,8 +49,9 @@ function escapeForRegExp(text: string): string {
  * variant of the label cannot slip through; the key is removed too, in
  * case the orchestrator ever echoed it into a brief.
  */
-function asData(text: string | null, key: string): string {
-  if (text === null) {
+function asData(text: string | null | undefined, key: string): string {
+  // bb leaves some optional fields out instead of sending null.
+  if (text === null || text === undefined) {
     return "null";
   }
   const forbidden = new RegExp(
@@ -58,10 +63,7 @@ function asData(text: string | null, key: string): string {
     .replaceAll(INVISIBLE_CHARACTERS, "")
     .replaceAll(DASHES, "-")
     .replaceAll(forbidden, NOTICE_TAG_REDACTED);
-  return JSON.stringify(clean).replaceAll(
-    RAW_LINE_BREAKS,
-    (match) => ESCAPED_LINE_BREAK[match] ?? match,
-  );
+  return JSON.stringify(clean).replaceAll(RAW_LINE_BREAKS, unicodeEscape);
 }
 
 /**

@@ -36,8 +36,10 @@ registerHooks({
 const { runJourney } = await import("./smoke-journey.ts");
 const { runRaces } = await import("./smoke-races.ts");
 const { runRecovery } = await import("./smoke-recovery.ts");
+const { runLifecycle } = await import("./smoke-lifecycle.ts");
 
 await runJourney();
 await runRaces();
 await runRecovery();
+await runLifecycle();
 process.stdout.write("Smoke scenarios passed.\n");

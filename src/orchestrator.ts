@@ -6,13 +6,13 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { isThreadGone } from "./bb-errors.ts";
 import { ORCHESTRATOR_BOOT_PROMPT, ORCHESTRATOR_TITLE, ROLE_ORCHESTRATOR } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { asData, noticeTag } from "./untrusted.ts";
-import { isThreadGone } from "./workers.ts";
 
 class Orchestrator {
   private readonly bb: BbPluginApi;
@@ -107,6 +107,12 @@ class Orchestrator {
           withFields("orchestrator thread is gone; replacing it", { threadId: known }),
         );
       }
+    }
+    if (known !== null) {
+      // The new thread's first turn can start before spawn returns. With no
+      // orchestrator recorded, its role metadata gets it the tools and
+      // instructions, as on a first install; the old id would get it nothing.
+      await this.store.setOrchestrator(null);
     }
     const projects = await this.bb.sdk.projects.list({ includePersonal: true });
     const personal = projects.find((project) => project.kind === "personal");

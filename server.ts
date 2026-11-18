@@ -22,6 +22,7 @@ import {
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
 import { Supervisor } from "./src/supervisor.ts";
+import { SupervisorError } from "./src/supervisor-error.ts";
 import { PERSON_STAGES, TICKET_STAGES } from "./src/ticket-model.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
@@ -161,11 +162,16 @@ function registerRpc(
     // The contract expects a promise; the data is already in memory.
     tickets_list: () => Promise.resolve({ tickets: openTicketViews(store) }),
     ticket_close: async ({ ticketId }) => {
-      if (store.ticket(ticketId) === undefined) {
-        return { closed: false };
+      try {
+        await supervisor.close(ticketId);
+        return { closed: true };
+      } catch (cause) {
+        // An unknown ticket is a stale page, not a server fault.
+        if (cause instanceof SupervisorError) {
+          return { closed: false };
+        }
+        throw cause;
       }
-      await supervisor.close(ticketId);
-      return { closed: true };
     },
   });
 }

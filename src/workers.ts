@@ -4,24 +4,10 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { THREAD_NOT_FOUND_CODE } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { defaultSource } from "./projects.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
-
-/**
- * Whether a thread call failed because the thread is gone. The SDK does not
- * export its HTTP error class, so this reads the error's `code` field,
- * never its message text.
- */
-function isThreadGone(cause: unknown): boolean {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    (cause as { code?: unknown }).code === THREAD_NOT_FOUND_CODE
-  );
-}
 
 /**
  * Git projects get an isolated worktree so parallel tickets cannot collide.
@@ -62,4 +48,4 @@ async function releaseWorker(bb: BbPluginApi, threadId: string, ticketId: string
   }
 }
 
-export { environmentFor, isThreadGone, releaseWorker };
+export { environmentFor, releaseWorker };

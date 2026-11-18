@@ -9,6 +9,7 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { isThreadGone } from "./bb-errors.ts";
 import {
   NOTE_LAUNCH_FAILED,
   NOTE_NO_REPORT,
@@ -24,8 +25,9 @@ import type { ResolvedProject } from "./projects.ts";
 import { workerBrief } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
+import { isSettling } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
-import { environmentFor, isThreadGone, releaseWorker } from "./workers.ts";
+import { environmentFor, releaseWorker } from "./workers.ts";
 
 class Supervisor {
   private readonly bb: BbPluginApi;
@@ -94,8 +96,8 @@ class Supervisor {
         break;
     }
     try {
-      // A person's message takes the extra slot dsh allows, so it is never
-      // held back by the concurrency limit.
+      // A person's message is never held back by the worker limit:
+      // `applyFollowUp` marks the ticket working without a slot check.
       await this.bb.sdk.threads.send({
         threadId: outcome.workerThreadId,
         mode: "auto",
@@ -103,6 +105,9 @@ class Supervisor {
       });
     } catch (cause) {
       await this.store.revertFollowUp(ticketId, outcome.undo);
+      if (isThreadGone(cause)) {
+        throw await this.workerGoneOnSend(ticketId, outcome.workerThreadId, cause);
+      }
       throw new SupervisorError(`Could not deliver the message to ticket ${ticketId}.`, { cause });
     }
     const latest = this.store.ticket(ticketId);
@@ -142,28 +147,44 @@ class Supervisor {
     await this.drainQueue();
   }
 
-  onWorkerFailed(threadId: string, error: string | null): Promise<void> {
-    return this.failWorker(threadId, error ?? TURN_FAILED_SUMMARY, NOTE_TURN_FAILED);
-  }
-
-  /** A deleted orchestrator is replaced on the next page load; a deleted worker fails its ticket. */
-  async onThreadDeleted(threadId: string): Promise<void> {
-    await this.orchestrator.onDeleted(threadId);
-    await this.failWorker(threadId, WORKER_DELETED_SUMMARY, NOTE_WORKER_DELETED);
+  async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
+    const failed = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
+    if (failed === undefined) {
+      return;
+    }
+    await this.orchestrator.notify(failed, NOTE_TURN_FAILED);
+    await this.drainQueue();
   }
 
   /**
-   * Catches up on events missed while the plugin was not loaded (restart,
-   * reload after a settings change): launches that never got a worker go
-   * back to the queue, finished or broken workers settle, and the queue
-   * drains. Without this, stuck tickets would hold worker slots forever.
+   * A deleted orchestrator is replaced on the next page load. A deleted
+   * worker's ticket fails (announced once) and drops the worker, so the
+   * next follow-up starts a new one.
+   */
+  async onThreadDeleted(threadId: string): Promise<void> {
+    await this.orchestrator.onDeleted(threadId);
+    const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
+    if (lost === undefined) {
+      return;
+    }
+    if (lost.result) {
+      await this.orchestrator.notify(lost.ticket, NOTE_WORKER_DELETED);
+    }
+    await this.drainQueue();
+  }
+
+  /**
+   * Catches up on events missed while the plugin was not loaded (a restart
+   * or an update): launches that never got a worker go back to the queue,
+   * finished or broken workers settle, workers deleted meanwhile fail
+   * their tickets, and the queue drains. Every open ticket with a worker is
+   * checked, not only working ones, because a ticket that waits on the user
+   * would otherwise keep a deleted worker forever.
    */
   async reconcile(): Promise<void> {
     await this.store.requeueUnstarted();
-    const running = this.store
-      .workingTickets()
-      .flatMap((ticket) => (ticket.workerThreadId === null ? [] : [ticket.workerThreadId]));
-    await Promise.all(running.map((threadId) => this.reconcileWorker(threadId)));
+    const linked = this.store.ticketsWithWorkers().flatMap((ticket) => ticket.workerThreadId ?? []);
+    await Promise.all(linked.map((threadId) => this.reconcileWorker(threadId)));
     await this.drainQueue();
   }
 
@@ -172,17 +193,20 @@ class Supervisor {
    * could not match: ones sent while the plugin was down, and ones sent
    * between spawn and `attachWorker`. A new thread is `pending` or
    * `starting` before its first turn, so `idle` means a turn has ended.
-   * The store settles only working tickets, so a live event that already
-   * settled the turn makes this a no-op.
+   * Only a working ticket settles or fails here, so a live event that
+   * already settled the turn makes this a no-op, and a ticket that waits on
+   * the user reacts only to its worker being deleted.
    */
   private async reconcileWorker(threadId: string): Promise<void> {
     try {
       const thread = await this.bb.sdk.threads.get({ threadId });
+      const ticket = this.store.openTicketByWorker(threadId);
+      const working = ticket !== undefined && isSettling(ticket);
       if (thread.deletedAt !== null) {
         await this.onThreadDeleted(threadId);
-      } else if (thread.status === "idle") {
+      } else if (working && thread.status === "idle") {
         await this.onWorkerIdle(threadId, await this.finalWords(threadId));
-      } else if (thread.status === "error") {
+      } else if (working && thread.status === "error") {
         await this.onWorkerFailed(threadId, null);
       }
     } catch (cause) {
@@ -210,13 +234,23 @@ class Supervisor {
     }
   }
 
-  private async failWorker(threadId: string, summary: string, note: string): Promise<void> {
-    const failed = await this.store.failByWorker(threadId, summary);
-    if (failed === undefined) {
-      return;
-    }
-    await this.orchestrator.notify(failed, note);
+  /**
+   * A send found the worker deleted. A ticket that waits on the user gets
+   * no status lookup, so this may be the first sign of it. The tool error
+   * already tells the orchestrator, so no notice is sent as well.
+   */
+  private async workerGoneOnSend(
+    ticketId: string,
+    threadId: string,
+    cause: unknown,
+  ): Promise<SupervisorError> {
+    const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
     await this.drainQueue();
+    const outcome =
+      lost === undefined
+        ? "and the ticket is closed"
+        : "so the ticket failed. Send the message again to restart it with a new worker";
+    return new SupervisorError(`The worker of ticket ${ticketId} is gone, ${outcome}.`, { cause });
   }
 
   /** Spawns the worker for a ticket that already holds a slot. */
