@@ -1,7 +1,8 @@
 /**
  * Concurrency races found in review. They prove the worker limit holds
- * under parallel calls, a closed ticket stays closed, and no hidden worker
- * keeps running for a closed ticket, whichever call lands first.
+ * under parallel calls, a closed ticket stays closed, no worker keeps
+ * running for a closed ticket, and a resumed ticket keeps exactly one
+ * worker, whichever call lands first.
  */
 
 import assert from "node:assert/strict";
@@ -13,29 +14,40 @@ import {
   held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
-  openStages,
   type Race,
   SPARE_SLOTS,
   type Spawned,
   startRace,
   workerId,
 } from "./smoke-race-host.ts";
+import { openStages, orchestratorMessages, threadCalls } from "./smoke-race-queries.ts";
 import {
   byName,
   FIRST_TICKET_ID,
   isToolError,
+  pause,
   runSteps,
   SECOND_TICKET_ID,
   type Step,
   textOf,
   waitUntil,
 } from "./smoke-support.ts";
+import { ANSWER, DELIVERY, followUp, reportAndEndTurn } from "./smoke-ticket-steps.ts";
+
+const SPAWN_FAILURE = "the host refused the workspace";
+/** Short, so a message that waits on a busy ticket is refused within a test run. */
+const SHORT_LOCK_WAIT_MS = 25;
+/**
+ * Real time in which every call that can run has run, and a message that
+ * waits on a busy ticket has given up: several times `SHORT_LOCK_WAIT_MS`.
+ */
+const SETTLE_MS = 200;
+/** What the user reads when a ticket is still busy with an earlier message. */
+const BUSY_REFUSAL = "is busy with an earlier request";
 
 /** How often a worker thread was archived, which is how the plugin releases it. */
 function releases(race: Race, threadId: string): number {
-  return (race.harness.sdk.callsTo("threads.archive") as [{ threadId: string }][]).filter(
-    ([args]) => args.threadId === threadId,
-  ).length;
+  return threadCalls(race.harness, "threads.archive", threadId);
 }
 
 async function parallelDispatchesLaunchEachTicketOnce(): Promise<void> {
@@ -85,13 +97,14 @@ async function closeDuringSpawnReleasesTheWorker(): Promise<void> {
   assert.ok(releases(race, workerId(1)) > 0, "the worker of a closed ticket kept running");
 }
 
-async function closeDuringFollowUpReleasesTheWorkerAgain(): Promise<void> {
+async function closeWaitsForTheSendInFlight(): Promise<void> {
   const send = held<unknown>();
   const race = await startRace({ maxWorkers: ONE_SLOT, sendToWorker: () => send.promise });
   await race.dispatch("a");
   await race.harness.callAgentTool(
     TOOL_REPORT,
-    { state: "ready", summary: "Draft done." },
+    // A delivery keeps the ticket open for review, so the close below races an open ticket.
+    { state: "ready", summary: "Draft done.", delivery: DELIVERY },
     { threadId: workerId(1) },
   );
   await endTurn(race.harness, workerId(1));
@@ -105,15 +118,141 @@ async function closeDuringFollowUpReleasesTheWorkerAgain(): Promise<void> {
       ([args]) => args.threadId === workerId(1),
     ).length;
   await waitUntil(() => workerSends() === 1, "the follow-up send");
-  await race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID });
-  const releasedByClose = releases(race, workerId(1));
+  // The close waits for the send that is in flight before it releases the
+  // worker, so it cannot finish before the send does.
+  const closing = race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID });
+  await waitUntil(
+    async () => Object.keys(await openStages(race.harness)).length === 0,
+    "the close",
+  );
+  // The ticket reads as closed before the release is due; the pause gives
+  // a release that does not wait every chance to run.
+  await pause(SETTLE_MS);
+  assert.equal(releases(race, workerId(1)), 0, "the release ran while the send was in flight");
   send.finish({});
   const result = await messaging;
+  await closing;
   assert.equal(isToolError(result), false, textOf(result));
   assert.ok(
-    releases(race, workerId(1)) > releasedByClose,
+    releases(race, workerId(1)) > 0,
     "the follow-up woke the worker of a closed ticket and nothing stopped it",
   );
+}
+
+/**
+ * A ticket closes itself, and the user's next message arrives before the
+ * plugin released the worker. The release must then leave the worker
+ * alone: the message has already resumed the ticket.
+ */
+async function lateReleaseKeepsTheResumedWorker(): Promise<void> {
+  const notice = held<unknown>();
+  const race = await startRace({ maxWorkers: ONE_SLOT, sendToOrchestrator: () => notice.promise });
+  await race.dispatch("a");
+  await race.harness.callAgentTool(
+    TOOL_REPORT,
+    { state: "ready", summary: ANSWER },
+    { threadId: workerId(1) },
+  );
+  const ending = endTurn(race.harness, workerId(1));
+  await waitUntil(() => orchestratorMessages(race.harness).length === 1, "the notice");
+  const resumed = await followUp(race, "And what is 43?");
+  assert.equal(isToolError(resumed), false, textOf(resumed));
+  notice.finish({});
+  await ending;
+  assert.equal(releases(race, workerId(1)), 0, "the late release stopped the resumed worker");
+  assert.equal((await openStages(race.harness))[FIRST_TICKET_ID], "working");
+}
+
+/**
+ * The user closes a ticket whose worker is still being spawned, then
+ * writes to it again, which starts a second worker. `firstSpawn` answers
+ * the spawn that is still open; `dispatching` ends when it has answered.
+ */
+async function resumedDuringSpawn(firstSpawn: Promise<Spawned>) {
+  const race = await startRace({
+    maxWorkers: ONE_SLOT,
+    spawnWorker: (_args, id) =>
+      id === workerId(1) ? firstSpawn : Promise.resolve({ id, status: "starting" }),
+  });
+  const dispatching = race.dispatch("a");
+  await waitUntil(() => race.workerSpawns().length === 1, "the first worker spawn");
+  await race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID });
+  const resumed = await followUp(race, "Do it after all.");
+  assert.equal(isToolError(resumed), false, textOf(resumed));
+  assert.equal(race.workerSpawns().length, 2, "the resume did not start a new worker");
+  return { race, dispatching };
+}
+
+/** When the first spawn returns, its worker must be released, not linked over the second one. */
+async function closeAndResumeDuringSpawnKeepsOneWorker(): Promise<void> {
+  const spawn = held<Spawned>();
+  const { race, dispatching } = await resumedDuringSpawn(spawn.promise);
+  spawn.finish({ id: workerId(1), status: "starting" });
+  await dispatching;
+  assert.ok(releases(race, workerId(1)) > 0, "the first worker kept running with no ticket");
+  assert.equal(releases(race, workerId(2)), 0, "the ticket's own worker was released");
+  const next = await followUp(race, "Use tabs.");
+  assert.equal(isToolError(next), false, textOf(next));
+  assert.equal(
+    threadCalls(race.harness, "threads.send", workerId(2)),
+    1,
+    "the ticket is not linked to the worker that runs it",
+  );
+}
+
+/**
+ * When the first spawn fails instead, the failure belongs to a launch the
+ * ticket no longer has: the ticket keeps working with its second worker,
+ * and the user hears nothing.
+ */
+async function failedStaleSpawnKeepsTheResumedTicket(): Promise<void> {
+  const spawn = held<Spawned>();
+  const { race, dispatching } = await resumedDuringSpawn(
+    spawn.promise.then(() => {
+      throw new Error(SPAWN_FAILURE);
+    }),
+  );
+  const notices = orchestratorMessages(race.harness).length;
+  spawn.finish({ id: workerId(1), status: "starting" });
+  await dispatching;
+  assert.equal(
+    (await openStages(race.harness))[FIRST_TICKET_ID],
+    "working",
+    "a launch the ticket no longer has failed the ticket",
+  );
+  assert.equal(
+    orchestratorMessages(race.harness).length,
+    notices,
+    "a launch the ticket no longer has took the user's attention",
+  );
+}
+
+/**
+ * A message that waited too long for a busy ticket is refused. It must
+ * stay in the way all the same: the message after it waits for the first
+ * one too, and never runs beside the send that is still in flight.
+ */
+async function busyTicketRefusesEveryLaterMessage(): Promise<void> {
+  const send = held<unknown>();
+  const race = await startRace({
+    maxWorkers: ONE_SLOT,
+    sendToWorker: () => send.promise,
+    workerLockWaitMs: SHORT_LOCK_WAIT_MS,
+  });
+  await race.dispatch("a");
+  await reportAndEndTurn(race, { state: "ready", summary: "Draft done.", delivery: DELIVERY });
+  const sends = () => threadCalls(race.harness, "threads.send", workerId(1));
+  const first = followUp(race, "Also update the docs.");
+  await waitUntil(() => sends() === 1, "the first follow-up send");
+  const second = await followUp(race, "And the changelog.");
+  assert.equal(isToolError(second), true, "a message to a busy ticket was not refused");
+  assert.ok(textOf(second).includes(BUSY_REFUSAL), textOf(second));
+  const third = followUp(race, "And the tests.");
+  await pause(SETTLE_MS);
+  assert.equal(sends(), 1, "a later message ran beside the send in flight");
+  send.finish({});
+  assert.equal(isToolError(await third), true, "the third message was not refused");
+  assert.equal(isToolError(await first), false, "the first message did not get through");
 }
 
 const RACES: Step[] = [
@@ -121,10 +260,17 @@ const RACES: Step[] = [
   ["parallel dispatches keep the worker limit", parallelDispatchesKeepTheLimit],
   ["a close racing a turn end stays closed", closeRacingTurnEndStaysClosed],
   ["a close during spawn releases the worker", closeDuringSpawnReleasesTheWorker],
+  ["a close waits for the send in flight, then releases the worker", closeWaitsForTheSendInFlight],
+  ["a late release keeps the worker of a resumed ticket", lateReleaseKeepsTheResumedWorker],
   [
-    "a close during a follow-up releases the worker again",
-    closeDuringFollowUpReleasesTheWorkerAgain,
+    "a close and a resume during spawn keep exactly one worker",
+    closeAndResumeDuringSpawnKeepsOneWorker,
   ],
+  [
+    "a stale spawn that fails leaves the resumed ticket working",
+    failedStaleSpawnKeepsTheResumedTicket,
+  ],
+  ["a busy ticket refuses every later message", busyTicketRefusesEveryLaterMessage],
 ];
 
 function runRaces(): Promise<void> {

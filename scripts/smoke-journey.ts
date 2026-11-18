@@ -143,7 +143,7 @@ async function toolsFollowRoles({ harness }: Scenario): Promise<void> {
 async function nonOrchestratorCannotDispatch({ harness }: Scenario): Promise<void> {
   const result = await harness.callAgentTool(
     TOOL_DISPATCH,
-    { title: "x", brief: "x", newProjectName: NEW_PROJECT_NAME },
+    { title: "x", request: "x", newProjectName: NEW_PROJECT_NAME },
     { threadId: OTHER_THREAD_ID },
   );
   assert.equal(isToolError(result), true);
@@ -159,7 +159,7 @@ async function traversalNameIsRefused({ harness, root }: Scenario): Promise<void
   const refused = await harness
     .callAgentTool(
       TOOL_DISPATCH,
-      { title: "x", brief: "x", newProjectName: TRAVERSAL_NAME },
+      { title: "x", request: "x", newProjectName: TRAVERSAL_NAME },
       { threadId: ORCHESTRATOR_ID },
     )
     .then(isToolError, () => true);
@@ -176,7 +176,7 @@ async function dispatchCreatesProjectAndHiddenWorker({
     TOOL_DISPATCH,
     {
       title: "Write notes",
-      brief: "Ask which language, then write it.",
+      request: "Ask which language, then write it.",
       newProjectName: NEW_PROJECT_NAME,
     },
     { threadId: ORCHESTRATOR_ID },

@@ -15,9 +15,14 @@ only when a worker needs you.
 
 ## How it works
 
-Each task becomes a ticket. A worker reports once at the end of each turn
-(ready, question, blocked, failed). The plugin then posts a short notice in
-the Super Agent chat. A limit (3 by default) controls how many workers run
-at the same time; extra tickets wait in a queue.
+Each task becomes a ticket that holds your own words. The Super Agent adds
+no requirements. A worker reports once at the end of each turn (ready,
+question, blocked, failed, dropped). The plugin then posts a short notice
+in the Super Agent chat. A result with nothing to review closes its ticket,
+and a ticket that needed no work ends without a notice. A later message
+about a closed ticket resumes it, with the same worker when that worker
+can still run. A limit (3 by
+default) controls how many workers run at the same time; extra tickets
+wait in a queue.
 
 Everything stays on your bb server. The plugin needs no account or API key.

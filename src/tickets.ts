@@ -30,6 +30,7 @@ import {
   failTicket,
   isOpen,
   isSettling,
+  isUnchangedSince,
   loseWorker,
   markWorking,
   pruneClosed,
@@ -154,19 +155,28 @@ class TicketStore {
     });
   }
 
-  /** See `attachWorker`: the ticket may be closed, so this does not require an open one. */
-  async attachWorker(id: string, threadId: string): Promise<Ticket | undefined> {
-    const changed = await this.changeTicket(
-      (state) => state.tickets.find((ticket) => ticket.id === id),
+  /**
+   * Links the worker a launch spawned for the ticket it claimed. Undefined:
+   * the ticket changed while the spawn ran (see `isUnchangedSince`), so the
+   * worker is not linked and the caller must release it.
+   */
+  async attachWorker(claimed: Ticket, threadId: string): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === claimed.id && isUnchangedSince(ticket, claimed),
       (ticket) => attachWorker(ticket, threadId),
     );
     return changed?.ticket;
   }
 
-  /** A worker could not start; the ticket keeps no worker, so a follow-up can retry it. */
-  async failLaunch(id: string, summary: string): Promise<Ticket | undefined> {
+  /**
+   * The launch of a claimed ticket could not start its worker; the ticket
+   * keeps no worker, so a follow-up can retry it. Undefined: the ticket
+   * changed while the spawn ran (see `isUnchangedSince`), so this failure
+   * is not the ticket's and nothing is recorded.
+   */
+  async failLaunch(claimed: Ticket, summary: string): Promise<Ticket | undefined> {
     const changed = await this.changeOpen(
-      (ticket) => ticket.id === id && canFail(ticket),
+      (ticket) => ticket.id === claimed.id && isUnchangedSince(ticket, claimed) && canFail(ticket),
       (ticket) => failTicket(ticket, summary),
     );
     return changed?.ticket;
@@ -204,11 +214,12 @@ class TicketStore {
 
   /**
    * A worker thread is gone; see `loseWorker`. `result` says whether the
-   * ticket failed just now. Undefined: no open ticket had this worker.
+   * ticket failed just now. Undefined: no ticket had this worker. A closed
+   * ticket is matched too, so its later resume starts a new worker.
    */
   loseWorker(threadId: string, summary: string): Promise<Changed<boolean> | undefined> {
-    return this.changeOpen(
-      (ticket) => ticket.workerThreadId === threadId,
+    return this.changeTicket(
+      (state) => state.tickets.find((ticket) => ticket.workerThreadId === threadId),
       (ticket) => loseWorker(ticket, summary),
     );
   }
@@ -245,9 +256,9 @@ class TicketStore {
   }
 
   /**
-   * Changes one open ticket. Closed tickets never change again, and the
-   * match runs on the latest state inside the write, never on an earlier
-   * snapshot.
+   * Changes one open ticket. Events and reports never change a closed
+   * ticket (only a follow-up resumes one), and the match runs on the latest
+   * state inside the write, never on an earlier snapshot.
    */
   private changeOpen<R>(
     match: (ticket: Ticket) => boolean,

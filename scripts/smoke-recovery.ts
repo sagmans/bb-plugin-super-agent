@@ -16,9 +16,6 @@ import {
   held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
-  openStages,
-  openTickets,
-  orchestratorMessages,
   RUNNING_STATUS,
   reload,
   type Spawned,
@@ -27,6 +24,7 @@ import {
   WORKER_FINAL_WORDS,
   workerId,
 } from "./smoke-race-host.ts";
+import { openStages, openTickets, orchestratorMessages } from "./smoke-race-queries.ts";
 import {
   FIRST_TICKET_ID,
   isToolError,
@@ -38,8 +36,8 @@ import {
 } from "./smoke-support.ts";
 
 const WORKER_QUESTION = "Which database should the cache use?";
-/** Lines in one notice: the plugin's own line, then title, project, summary and question. */
-const NOTICE_LINES = 5;
+/** Lines in one notice: the plugin's own line, then title, project, summary, delivery and question. */
+const NOTICE_LINES = 6;
 /**
  * Forms of the notice label a hostile repository could plant: plain, upper
  * case, fullwidth letters, a zero-width joiner, a look-alike hyphen, and a

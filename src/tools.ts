@@ -12,10 +12,13 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
-  MAX_BRIEF_LENGTH,
   MAX_CLOSED_TICKETS_LISTED,
+  MAX_DELIVERY_LENGTH,
   MAX_MESSAGE_LENGTH,
+  MAX_NOTE_LENGTH,
+  MAX_NOTE_WORDS,
   MAX_QUESTION_LENGTH,
+  MAX_REQUEST_LENGTH,
   MAX_SUMMARY_LENGTH,
   MAX_TITLE_LENGTH,
   ORCHESTRATOR_TOOLS,
@@ -30,6 +33,7 @@ import {
   TOOL_REPORT,
   TOOL_TICKETS,
   UNKNOWN_TICKET_ID,
+  WORD_SEPARATOR_PATTERN,
   WORKER_TOOLS,
 } from "./constants.ts";
 import {
@@ -42,12 +46,28 @@ import {
 } from "./projects.ts";
 import { orchestratorInstructions, workerInstructions } from "./prompts.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { REPORT_STATES, type Ticket } from "./ticket-model.ts";
+import { excerpt, REPORT_STATES, type Ticket } from "./ticket-model.ts";
+import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { ok, refuse, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, noticeTag, withoutKey } from "./untrusted.ts";
 
 const ticketIdSchema = z.string().regex(TICKET_ID_PATTERN, "Ticket ids look like T-12.");
+
+/**
+ * The routing note. The word cap is the host-side half of "the router adds
+ * no requirements": a note this short cannot hold a plan or a rewritten
+ * request, whatever the orchestrator was told.
+ */
+const noteSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_NOTE_LENGTH)
+  .refine(
+    (note) => note.split(WORD_SEPARATOR_PATTERN).length <= MAX_NOTE_WORDS,
+    `Keep the note to ${MAX_NOTE_WORDS} words: routing facts only, no requirements or plans.`,
+  );
 
 /** What every tool needs, bundled so each registration stays a small function. */
 interface ToolContext {
@@ -58,10 +78,30 @@ interface ToolContext {
   newProjectSettings: () => NewProjectSettings;
 }
 
-/** One line per ticket; text others wrote is quoted as data, as in notices. */
+/**
+ * One line per ticket; text others wrote is quoted as data, as in notices.
+ * A closed ticket shows how it ended, so the orchestrator can tell an
+ * accepted result from stopped work when the user comes back to it. An
+ * open ticket never shows an outcome: a report sets it before the turn
+ * ends, and the user's next message can still keep the ticket open.
+ * The summary and delivery show only between turns (see
+ * `hasCurrentResult`); they are how the user still gets a result whose
+ * notice was lost, above all for a ticket that closed itself.
+ */
 function ticketLine(ticket: Ticket, key: string): string {
+  const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
+  const stage = `${ticket.stage}${ended}`;
   const question = ticket.question === null ? "" : ` | question: ${asData(ticket.question, key)}`;
-  return `${ticket.id} [${ticket.stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${question}`;
+  const result = hasCurrentResult(ticket) ? resultFields(ticket, key) : "";
+  return `${ticket.id} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${question}${result}`;
+}
+
+/** The summary and delivery of a ticket, as quoted data; the summary is cut to notice length. */
+function resultFields(ticket: Ticket, key: string): string {
+  const summary =
+    ticket.summary === null ? "" : ` | summary: ${asData(excerpt(ticket.summary), key)}`;
+  const delivery = ticket.delivery === null ? "" : ` | delivery: ${asData(ticket.delivery, key)}`;
+  return `${summary}${delivery}`;
 }
 
 function registerProjectsTool({ bb, store }: ToolContext): void {
@@ -93,11 +133,12 @@ function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: Too
   registerOrchestratorTool(bb, store, {
     name: TOOL_DISPATCH,
     description:
-      "Hand one task to a new worker thread and return at once. Give exactly one of projectId (existing project) or newProjectName (lowercase slug for a new project).",
+      "Hand one task to a new worker thread and return at once. request holds the user's own words, unchanged; note is optional routing context. Give exactly one of projectId (existing project) or newProjectName (lowercase slug for a new project).",
     presentation: { label: { pending: "Dispatching ticket", completed: "Dispatched ticket" } },
     parameters: z.object({
       title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
-      brief: z.string().trim().min(1).max(MAX_BRIEF_LENGTH),
+      request: z.string().trim().min(1).max(MAX_REQUEST_LENGTH),
+      note: noteSchema.optional(),
       projectId: z.string().trim().min(1).optional(),
       newProjectName: z
         .string()
@@ -105,7 +146,7 @@ function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: Too
         .regex(PROJECT_NAME_PATTERN, "Use a lowercase slug: a-z, 0-9 and -.")
         .optional(),
     }),
-    async run({ title, brief, projectId, newProjectName }) {
+    async run({ title, request, note, projectId, newProjectName }) {
       let project: ResolvedProject;
       if (projectId !== undefined && newProjectName === undefined) {
         project = await resolveExistingProject(bb.sdk, projectId);
@@ -116,7 +157,8 @@ function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: Too
       }
       const ticket = await supervisor.dispatch({
         title: withoutKey(title, store.noticeKey),
-        brief: withoutKey(brief, store.noticeKey),
+        request: withoutKey(request, store.noticeKey),
+        note: note === undefined ? null : withoutKey(note, store.noticeKey),
         project,
       });
       const name = asData(project.name, store.noticeKey);
@@ -155,7 +197,7 @@ function registerMessageTool({ bb, store, supervisor }: ToolContext): void {
   registerOrchestratorTool(bb, store, {
     name: TOOL_MESSAGE,
     description:
-      "Pass the user's follow-up or answer to the worker of an existing ticket. It wakes the worker if it is idle, and restarts a ticket whose worker could not start.",
+      "Pass the user's follow-up or answer, in their own words, to the worker of an existing ticket. It wakes an idle worker, resumes a closed ticket, and restarts a ticket whose worker could not start.",
     presentation: { label: { pending: "Messaging worker", completed: "Messaged worker" } },
     parameters: z.object({
       ticketId: ticketIdSchema,
@@ -193,8 +235,9 @@ function registerReportTool({ bb, store }: ToolContext): void {
       state: z.enum(REPORT_STATES),
       summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
       question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
+      delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
     }),
-    async execute({ state, summary, question }, { threadId }) {
+    async execute({ state, summary, question, delivery }, { threadId }) {
       const ticket = store.openTicketByWorker(threadId);
       if (ticket === undefined) {
         return refuse("Only the worker of an open Super Agent ticket may report.");
@@ -206,11 +249,12 @@ function registerReportTool({ bb, store }: ToolContext): void {
         state,
         summary,
         question: question ?? null,
+        delivery: delivery ?? null,
       });
       if (recorded === undefined) {
         return refuse("The ticket was closed before the report was saved. End your turn.");
       }
-      return ok("Report recorded. End your turn now; the user is told when it ends.");
+      return ok("Report recorded. End your turn now.");
     },
   });
 }

@@ -26,8 +26,6 @@ import {
   held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
-  openStages,
-  openTickets,
   PROJECT_HOST_ID,
   type Race,
   REPLACEMENT_ORCHESTRATOR_ID,
@@ -40,6 +38,7 @@ import {
   threadGoneError,
   workerId,
 } from "./smoke-race-host.ts";
+import { openStages, openTickets } from "./smoke-race-queries.ts";
 import {
   byName,
   FIRST_TICKET_ID,

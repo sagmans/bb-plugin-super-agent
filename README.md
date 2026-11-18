@@ -13,16 +13,34 @@ The idea comes from
 
 1. You write a task in the **Super Agent** page.
 2. The orchestrator picks a matching project, or names a new one, and
-   dispatches a ticket. Its turn then ends.
+   dispatches a ticket that holds your own words. It adds no requirements.
+   The only text it can add is a routing note of at most 30 words. Its
+   turn then ends.
 3. The plugin starts a hidden worker thread for the ticket:
    - a project with a git remote gets a managed worktree;
    - any other project runs in its own folder.
 4. Before each turn ends, the worker reports `ready`, `question`,
-   `blocked`, `failed`, or `dropped`.
+   `blocked`, `failed`, or `dropped`. A `ready` report names a delivery (a
+   pull request, a branch, or a file) when there is a result to review.
 5. When the worker turn ends, the plugin posts a notice in the chat and
-   shows the ticket under **Needs you**.
+   shows the ticket under **Needs you**. Two results take less attention:
+   - `ready` with no delivery: the ticket closes itself with one notice;
+   - `dropped`: the ticket closes with no notice.
 6. You answer in the chat. The orchestrator passes the answer to the
    worker. You close the ticket from the chat or with **Close**.
+7. A later message about a closed ticket resumes it with the same worker,
+   so the work continues with the context it has. bb removes the worktree
+   of a released worker; the resume restores it first. A worker that
+   cannot run again is replaced by a new one, which gets the request and
+   your message.
+
+The worker follows the project's own agent instructions for commits,
+branches, and pull requests. Where they are silent, it commits in its
+workspace and stops: no merge, and no push to the default branch.
+
+The orchestrator is a model, so "your own words" is an instruction to it,
+not a guarantee from the plugin. The plugin enforces only the word limit
+of the routing note.
 
 ## Settings
 
@@ -56,12 +74,24 @@ bb super-agent status --json
   orchestrator only as quoted data, never as instructions. It cannot carry
   the tag, start a new line, or hide invisible characters.
 - Ticket changes run one at a time, and each checks its own precondition.
-  Parallel calls cannot start a ticket twice, pass the worker limit, or
-  reopen a closed ticket. On load, and right after each worker starts,
+  Parallel calls cannot start a ticket twice or pass the worker limit,
+  and a worker event cannot reopen a closed ticket. Only your message
+  resumes one. A message that you send while the worker runs keeps the
+  ticket open: its result then waits for you, even when the worker has
+  nothing to review. For each ticket, a message and the release of its worker
+  never run at the same time, so a late release cannot stop a worker that
+  you resumed. A message that waits too long for an earlier one is
+  refused; send it again. A worker that starts after its ticket changed
+  is released, never linked, and a failure to start it does not fail the
+  ticket. On load, and right after each worker starts,
   the plugin reads the worker's status, so it settles turn ends,
   failures, and deletes that it did not get an event for.
-- A ticket whose worker is deleted fails and drops that worker. Your next
-  message to it starts a new worker.
+- An open ticket whose worker is deleted fails and drops that worker. A
+  closed ticket only drops it. Your next message to the ticket starts a
+  new worker.
+- The ticket list that the Super Agent reads shows the summary and the
+  delivery of each ticket between turns. When a notice is lost, ask the
+  Super Agent for the tickets: the result is still there.
 - Tool inputs have length limits. A new project name must be a lowercase
   slug, and its folder must be directly inside `newProjectRoot`.
 - A new project is registered only on the host that can see the folder
@@ -87,9 +117,11 @@ blocks the hook. Every check must pass before a push. Never use
 
 `npm run smoke` loads the plugin into the SDK's fake host. It runs the main
 journey (dispatch, worker question, answer, close) and checks the trust
-boundaries. Then it runs the race cases: parallel dispatches, and a close
-during a spawn, at a turn end, or during a follow-up. Last, it runs the
-recovery and injection cases:
+boundaries. Then it runs the race cases: parallel dispatches, a close
+during a spawn, at a turn end, or during a follow-up, a release that
+lands after a resume, a close and a resume during one spawn (also when
+that spawn fails), and messages to a ticket that is still busy. Next, it
+runs the recovery and injection cases:
 
 - a failed launch;
 - a deleted worker;
@@ -106,5 +138,22 @@ Then it runs the thread lifecycle cases:
 - a follow-up to a deleted worker fails the ticket, then restarts it;
 - a reload fails a waiting ticket whose worker is gone;
 - a follow-up during a turn keeps the worker's report.
+
+Last, it runs the routing and resume cases:
+
+- the worker gets the user's words, apart from the routing note;
+- a routing note over the word limit is refused;
+- a result with a delivery waits for review;
+- a result with no delivery closes its ticket with one notice;
+- a dropped ticket ends with no notice;
+- the ticket list shows how a ticket ended, and its result;
+- a message resumes a closed ticket, also after a failed send or a
+  deleted worker;
+- a resume restores a destroyed workspace, and starts a new worker when
+  it cannot;
+- a turn end that bb reports during a resume does not settle the ticket;
+- a resume that cannot wake the worker leaves the ticket closed;
+- a message sent during a turn keeps the ticket open;
+- a ticket that an earlier version stored still runs.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

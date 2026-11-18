@@ -18,6 +18,7 @@ import {
   MIN_MAX_WORKERS,
   TICKET_ID_PATTERN,
   TICKETS_CHANGED_CHANNEL,
+  WORKER_LOCK_WAIT_MS,
 } from "./src/constants.ts";
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
@@ -27,7 +28,7 @@ import { PERSON_STAGES, TICKET_STAGES } from "./src/ticket-model.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
 
-/** What the page needs per ticket; the brief stays server-side to keep payloads small. */
+/** What the page needs per ticket; the request stays server-side to keep payloads small. */
 const ticketViewSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -36,6 +37,7 @@ const ticketViewSchema = z.object({
   needsPerson: z.boolean(),
   summary: z.string().nullable(),
   question: z.string().nullable(),
+  delivery: z.string().nullable(),
   workerThreadId: z.string().nullable(),
   updatedAt: z.number(),
 });
@@ -146,6 +148,7 @@ function openTicketViews(store: TicketStore): TicketView[] {
     needsPerson: PERSON_STAGES.has(ticket.stage),
     summary: ticket.summary,
     question: ticket.question,
+    delivery: ticket.delivery,
     workerThreadId: ticket.workerThreadId,
     updatedAt: ticket.updatedAt,
   }));
@@ -215,7 +218,16 @@ function registerCli(bb: BbPluginApi, store: TicketStore, maxWorkers: () => numb
   });
 }
 
-async function plugin(bb: BbPluginApi) {
+/** What a caller that builds the plugin itself may change; bb loads it with no options. */
+interface PluginOptions {
+  /** See `WORKER_LOCK_WAIT_MS`; no user setting, because only the smoke scenarios need another value. */
+  workerLockWaitMs?: number;
+}
+
+async function startPlugin(
+  bb: BbPluginApi,
+  { workerLockWaitMs = WORKER_LOCK_WAIT_MS }: PluginOptions = {},
+) {
   // bb does not reload a plugin when its settings change (seen while
   // dogfooding), so every reader asks for the current value.
   const settings = defineSettings(bb);
@@ -231,7 +243,7 @@ async function plugin(bb: BbPluginApi) {
   });
   await store.load();
   const orchestrator = new Orchestrator(bb, store);
-  const supervisor = new Supervisor(bb, store, orchestrator, maxWorkers);
+  const supervisor = new Supervisor(bb, store, orchestrator, { maxWorkers, workerLockWaitMs });
 
   registerTools(bb, store, supervisor, newProjectSettings);
   registerLifecycleEvents(bb, store, supervisor);
@@ -257,5 +269,18 @@ async function plugin(bb: BbPluginApi) {
   });
 }
 
-export { rpcContract, type TicketView };
+/** The plugin as bb loads it. */
+function plugin(bb: BbPluginApi): Promise<void> {
+  return startPlugin(bb);
+}
+
+/**
+ * The plugin with options, for the smoke scenarios: a refusal that takes
+ * minutes in real use must be reachable in a test run.
+ */
+function pluginWith(options: PluginOptions): (bb: BbPluginApi) => Promise<void> {
+  return (bb) => startPlugin(bb, options);
+}
+
+export { pluginWith, rpcContract, type TicketView };
 export default plugin;

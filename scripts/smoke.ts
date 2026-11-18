@@ -1,6 +1,7 @@
 /**
  * Release-blocking smoke scenarios for the pre-push hook: the dogfooded
- * user journey, then the races and injection paths that review found.
+ * user journey, the races and injection paths that review found, then
+ * the routing rules taken from the dsh-superagent design.
  * Each loads the real plugin into the SDK's fake host.
  */
 
@@ -37,9 +38,13 @@ const { runJourney } = await import("./smoke-journey.ts");
 const { runRaces } = await import("./smoke-races.ts");
 const { runRecovery } = await import("./smoke-recovery.ts");
 const { runLifecycle } = await import("./smoke-lifecycle.ts");
+const { runRouting } = await import("./smoke-routing.ts");
+const { runResume } = await import("./smoke-resume.ts");
 
 await runJourney();
 await runRaces();
 await runRecovery();
 await runLifecycle();
+await runRouting();
+await runResume();
 process.stdout.write("Smoke scenarios passed.\n");

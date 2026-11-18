@@ -78,6 +78,16 @@ async function waitUntil(check: () => boolean | Promise<boolean>, label: string)
   throw new Error(`Timed out waiting for ${label}`);
 }
 
+/**
+ * Lets real time pass. Only for a step that proves a timeout: nothing
+ * else in the fake host is driven by a clock.
+ */
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resume) => {
+    setTimeout(resume, milliseconds);
+  });
+}
+
 /** Named steps run in order; the name points at the broken stage on failure. */
 type Step = [string, () => Promise<void>];
 
@@ -117,6 +127,7 @@ export {
   FIRST_TICKET_ID,
   isToolError,
   PLUGIN_ID,
+  pause,
   runSteps,
   SECOND_TICKET_ID,
   type SpawnEnvironment,

@@ -39,7 +39,7 @@ type Sdk = BbPluginApi["sdk"];
 interface ResolvedProject {
   id: string;
   name: string;
-  /** True when this dispatch made a new, empty folder for the project; the worker brief says so. */
+  /** True when this dispatch made a new, empty folder for the project; the worker prompt says so. */
   created: boolean;
   /** Worktrees need git; a project without a remote is treated as a plain folder. */
   hasGitRemote: boolean;

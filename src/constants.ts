@@ -57,7 +57,18 @@ export const WORKER_TOOLS = [TOOL_REPORT] as const;
 
 /** Input bounds: keep agent-supplied text from flooding storage or prompts. */
 export const MAX_TITLE_LENGTH = 120;
-export const MAX_BRIEF_LENGTH = 20_000;
+export const MAX_REQUEST_LENGTH = 20_000;
+/**
+ * The routing note is capped in words, as in dsh-superagent, so the
+ * orchestrator cannot turn it into a rewritten request or a work plan. The
+ * character bound stops one very long "word" from passing the word cap.
+ */
+export const MAX_NOTE_WORDS = 30;
+export const MAX_NOTE_LENGTH = 400;
+/** What separates two words when the routing note is counted. */
+export const WORD_SEPARATOR_PATTERN = /\s+/u;
+/** A delivery is one reference (a URL, a branch or a path), never a report. */
+export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;
 export const MAX_SUMMARY_LENGTH = 4000;
 export const MAX_QUESTION_LENGTH = 1000;
@@ -131,6 +142,13 @@ export const NOTICE_TAG_REDACTED = "[notice tag removed]";
  * plugin learns a thread is gone when it missed the delete event.
  */
 export const THREAD_NOT_FOUND_CODE = "thread_not_found";
+/**
+ * bb thread statuses the plugin acts on. A thread is `idle` when it runs
+ * no turn: after a turn ended, and after bb restored its workspace.
+ */
+export const THREAD_STATUS_IDLE = "idle";
+/** The status of a thread whose last turn failed. */
+export const THREAD_STATUS_FAILED = "error";
 
 /** Summary for a turn that ended with neither a report nor a final message. */
 export const NO_FINAL_MESSAGE = "(no final message)";
@@ -140,7 +158,17 @@ export const WORKER_DELETED_SUMMARY = "The worker thread was deleted before the 
 export const TURN_FAILED_SUMMARY = "The worker turn failed without an error message.";
 
 /** Short notes a notice adds after the stage, so the orchestrator knows why it changed. */
+export const NOTE_COMPLETED = "the result needs no review; the ticket closed itself";
 export const NOTE_NO_REPORT = "ended its turn without a report";
 export const NOTE_TURN_FAILED = "turn failed";
 export const NOTE_WORKER_DELETED = "worker thread deleted";
 export const NOTE_LAUNCH_FAILED = "could not start";
+
+/**
+ * How long one ticket operation waits for the one before it (waking or
+ * releasing the same worker). Longer than a workspace restore, so a resume
+ * that is still restoring does not make the next caller give up.
+ */
+export const WORKER_LOCK_WAIT_MS = 120_000;
+/** How long a resume waits for bb to restore the worktree of an archived worker. */
+export const WORKSPACE_RESTORE_TIMEOUT_MS = 60_000;

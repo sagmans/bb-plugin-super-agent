@@ -47,7 +47,7 @@ function escapeForRegExp(text: string): string {
  * Quotes untrusted text as one JSON string. NFKC folds look-alike forms
  * (fullwidth brackets, ligatures) before the case-insensitive match, so a
  * variant of the label cannot slip through; the key is removed too, in
- * case the orchestrator ever echoed it into a brief.
+ * case the orchestrator ever echoed it into a request.
  */
 function asData(text: string | null | undefined, key: string): string {
   // bb leaves some optional fields out instead of sending null.

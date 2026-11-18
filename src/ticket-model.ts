@@ -34,11 +34,23 @@ const PERSON_STAGES: ReadonlySet<TicketStage> = new Set([
   "failed",
 ]);
 
+/**
+ * Why a closed ticket ended. Every closed ticket can resume on the user's
+ * next message to it; the outcome only tells the user and the orchestrator
+ * whether the work finished, was not needed, or was stopped by the user.
+ */
+const TICKET_OUTCOMES = ["completed", "dropped", "stopped"] as const;
+type TicketOutcome = (typeof TICKET_OUTCOMES)[number];
+
 /** What a worker may say about its turn; the tool schema and the prompt derive from it. */
 const REPORT_STATES = ["ready", "question", "blocked", "failed", "dropped"] as const;
 type ReportState = (typeof REPORT_STATES)[number];
 
-/** The stage each report state settles into once the worker's turn ends. */
+/**
+ * The stage each report state settles into once the worker's turn ends. A
+ * `ready` report with no delivery is the exception: nothing waits for the
+ * user, so `recordReport` closes that ticket instead.
+ */
 const REPORT_STAGE = {
   ready: "ready",
   question: "needs-answer",
@@ -47,10 +59,25 @@ const REPORT_STAGE = {
   dropped: "done",
 } as const satisfies Record<ReportState, TicketStage>;
 
-const ticketSchema = z.object({
+/**
+ * Tickets stored before the request was forwarded word for word kept the
+ * orchestrator's text under `brief`. It is the closest record of what the
+ * user asked, so it becomes the request and no stored ticket is lost.
+ */
+function migrateTicket(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || "request" in raw || !("brief" in raw)) {
+    return raw;
+  }
+  return { ...raw, request: raw.brief };
+}
+
+const ticketFieldsSchema = z.object({
   id: z.string(),
   title: z.string(),
-  brief: z.string(),
+  /** The user's own words. The worker derives every requirement from them. */
+  request: z.string(),
+  /** Routing facts from the orchestrator; context only, never a requirement. */
+  note: z.string().nullable().default(null),
   projectId: z.string(),
   projectName: z.string(),
   createdProject: z.boolean(),
@@ -60,20 +87,40 @@ const ticketSchema = z.object({
   summary: z.string().nullable(),
   question: z.string().nullable(),
   /**
+   * Where the user reviews or picks up a `ready` result. Null means the
+   * summary is the whole result, so nothing waits for the user.
+   */
+  delivery: z.string().nullable().default(null),
+  /**
+   * Set by the report that will close the ticket, or by the close itself,
+   * and cleared whenever work starts again. It has a meaning only while the
+   * stage is `done`. A ticket closed by an earlier plugin version has none.
+   */
+  outcome: z.enum(TICKET_OUTCOMES).nullable().default(null),
+  /**
    * The stage a worker's report asked for. It applies when the worker's turn
    * ends, so the ticket keeps its worker slot until the worker really stops.
    * Null means no report in the current turn.
    */
   pendingStage: z.enum(TICKET_STAGES).nullable(),
+  /**
+   * True while a message the user sent during the running turn may still
+   * wait behind it: bb can queue such a message instead of adding it to
+   * the turn. No report of that turn may close the ticket then, because
+   * the release that follows a close would drop the message together with
+   * the worker. Cleared when the turn ends.
+   */
+  keepOpen: z.boolean().default(false),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
-type Ticket = z.infer<typeof ticketSchema>;
+const ticketSchema = z.preprocess(migrateTicket, ticketFieldsSchema);
+type Ticket = z.infer<typeof ticketFieldsSchema>;
 
 /** What a dispatch supplies; the store owns ids, stages and timestamps. */
 type NewTicket = Pick<
   Ticket,
-  "title" | "brief" | "projectId" | "projectName" | "createdProject" | "useWorktree"
+  "title" | "request" | "note" | "projectId" | "projectName" | "createdProject" | "useWorktree"
 >;
 
 const stateSchema = z.object({
@@ -105,5 +152,6 @@ export {
   stateSchema,
   TICKET_STAGES,
   type Ticket,
+  type TicketOutcome,
   type TicketStage,
 };

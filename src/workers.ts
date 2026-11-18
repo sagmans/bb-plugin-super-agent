@@ -1,10 +1,17 @@
 /**
- * Where a worker thread runs and how it is let go. Kept apart from the
- * supervisor so the ticket flow reads without bb workspace details.
+ * Where a worker thread runs, how it is let go, and how it is brought back.
+ * Kept apart from the supervisor so the ticket flow reads without bb
+ * workspace details.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { WORKSPACE_MANAGED_WORKTREE, WORKSPACE_UNMANAGED } from "./constants.ts";
+import { isThreadGone } from "./bb-errors.ts";
+import {
+  THREAD_STATUS_IDLE,
+  WORKSPACE_MANAGED_WORKTREE,
+  WORKSPACE_RESTORE_TIMEOUT_MS,
+  WORKSPACE_UNMANAGED,
+} from "./constants.ts";
 import { withFields } from "./log.ts";
 import { defaultSource } from "./projects.ts";
 import { SupervisorError } from "./supervisor-error.ts";
@@ -47,4 +54,75 @@ async function releaseWorker(bb: BbPluginApi, threadId: string, ticketId: string
   }
 }
 
-export { environmentFor, releaseWorker };
+/** Takes a worker thread out of the archive; only a thread that no longer exists fails. */
+async function unarchiveWorker(bb: BbPluginApi, threadId: string, ticketId: string): Promise<void> {
+  try {
+    await bb.sdk.threads.unarchive({ threadId });
+  } catch (cause) {
+    if (isThreadGone(cause)) {
+      throw cause;
+    }
+    // A thread whose archive had failed is not archived, and bb may refuse
+    // to unarchive it. The lookup and the send that follow decide.
+    bb.log.warn(
+      withFields("worker unarchive failed", { ticketId, threadId, cause: String(cause) }),
+    );
+  }
+}
+
+/**
+ * Brings back the worker of a closed ticket that the user resumed, before
+ * the message is sent. Release archived it, and bb destroys the managed
+ * worktree of an archived thread (seen in real bb: the environment turns
+ * `destroyed` and sends fail), so the workspace is restored too. The
+ * restore call returns while the thread is still `starting`; the wait for
+ * `idle` is what makes the send that follows safe.
+ *
+ * Returns false when this worker cannot take the message, and the caller
+ * then starts a new worker: its thread is gone, or the restore failed or
+ * did not finish in time. A failed restore cannot be told from a lost
+ * workspace, so it always replaces the worker, which is released again
+ * first. A failed lookup of the thread, before the restore, is temporary:
+ * it throws, so the user can send the message again.
+ */
+async function reviveWorker(bb: BbPluginApi, threadId: string, ticketId: string): Promise<boolean> {
+  try {
+    await unarchiveWorker(bb, threadId, ticketId);
+    const thread = await bb.sdk.threads.get({ threadId });
+    if (thread.deletedAt !== null) {
+      return false;
+    }
+    if (!thread.canRestoreEnvironment) {
+      return true;
+    }
+  } catch (cause) {
+    if (isThreadGone(cause)) {
+      return false;
+    }
+    throw cause;
+  }
+  const started = Date.now();
+  try {
+    await bb.sdk.threads.restoreEnvironment({ threadId });
+    await bb.sdk.threads.wait({
+      threadId,
+      // bb starts no turn for a restore, so `idle` here means the workspace is ready.
+      status: THREAD_STATUS_IDLE,
+      timeoutMs: WORKSPACE_RESTORE_TIMEOUT_MS,
+    });
+    return true;
+  } catch (cause) {
+    bb.log.warn(
+      withFields("worker workspace restore failed; a new worker replaces it", {
+        ticketId,
+        threadId,
+        elapsedMs: Date.now() - started,
+        cause: String(cause),
+      }),
+    );
+    await releaseWorker(bb, threadId, ticketId);
+    return false;
+  }
+}
+
+export { environmentFor, releaseWorker, reviveWorker };

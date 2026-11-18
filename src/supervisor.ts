@@ -12,51 +12,65 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isThreadGone } from "./bb-errors.ts";
 import {
   NOTE_LAUNCH_FAILED,
-  NOTE_NO_REPORT,
   NOTE_TURN_FAILED,
   NOTE_WORKER_DELETED,
   ROLE_WORKER,
+  THREAD_STATUS_FAILED,
+  THREAD_STATUS_IDLE,
   TURN_FAILED_SUMMARY,
   WORKER_DELETED_SUMMARY,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { ResolvedProject } from "./projects.ts";
-import { workerBrief } from "./prompts.ts";
+import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isSettling } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
+import { endsQuietly, settledNote } from "./turn-notice.ts";
+import { WorkerControl } from "./worker-control.ts";
 import { environmentFor, releaseWorker } from "./workers.ts";
+
+/** What the plugin entry decides for the supervisor. */
+interface SupervisorSettings {
+  /** Read on each drain, because the setting can change while the plugin runs. */
+  maxWorkers: () => number;
+  /** See `WORKER_LOCK_WAIT_MS`; the smoke scenarios shorten it to reach the refusal. */
+  workerLockWaitMs: number;
+}
 
 class Supervisor {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
   private readonly orchestrator: Orchestrator;
-  /** Read on each drain, because the setting can change while the plugin runs. */
   private readonly maxWorkers: () => number;
-
+  /** Messages and releases workers, one operation at a time for each ticket. */
+  private readonly control: WorkerControl;
   constructor(
     bb: BbPluginApi,
     store: TicketStore,
     orchestrator: Orchestrator,
-    maxWorkers: () => number,
+    { maxWorkers, workerLockWaitMs }: SupervisorSettings,
   ) {
     this.bb = bb;
     this.store = store;
     this.orchestrator = orchestrator;
     this.maxWorkers = maxWorkers;
+    this.control = new WorkerControl(bb, store, workerLockWaitMs);
   }
 
   /** Records a ticket and starts it now or queues it; never waits for the worker. */
   async dispatch(args: {
     title: string;
-    brief: string;
+    request: string;
+    note: string | null;
     project: ResolvedProject;
   }): Promise<Ticket> {
     const created = await this.store.createTicket({
       title: args.title,
-      brief: args.brief,
+      request: args.request,
+      note: args.note,
       projectId: args.project.id,
       projectName: args.project.name,
       createdProject: args.project.created,
@@ -77,46 +91,22 @@ class Supervisor {
     }
   }
 
-  /** Delivers a user follow-up to the ticket's worker, or restarts a ticket that has none. */
+  /**
+   * Delivers a user follow-up to the ticket's worker, or restarts a ticket
+   * that has none. A closed ticket resumes with its own worker, so the work
+   * continues with the context it already has.
+   */
   async message(ticketId: string, text: string): Promise<Ticket> {
-    const outcome = await this.store.followUp(ticketId, text);
-    switch (outcome.kind) {
-      case "missing":
-        throw new SupervisorError(`No ticket ${ticketId}.`);
-      case "closed":
-        throw new SupervisorError(`Ticket ${ticketId} is closed. Dispatch a new ticket instead.`);
-      case "starting":
-        throw new SupervisorError(
-          `Ticket ${ticketId} is starting its worker. Send the message again in a moment.`,
-        );
-      case "queued":
-        await this.drainQueue();
-        return this.store.ticket(ticketId) ?? outcome.ticket;
-      default:
-        break;
-    }
+    let ticket: Ticket;
     try {
-      // A person's message is never held back by the worker limit:
-      // `applyFollowUp` marks the ticket working without a slot check.
-      await this.bb.sdk.threads.send({
-        threadId: outcome.workerThreadId,
-        mode: "auto",
-        input: [{ type: "text", text, mentions: [] }],
-      });
-    } catch (cause) {
-      await this.store.revertFollowUp(ticketId, outcome.undo);
-      if (isThreadGone(cause)) {
-        throw await this.workerGoneOnSend(ticketId, outcome.workerThreadId, cause);
-      }
-      throw new SupervisorError(`Could not deliver the message to ticket ${ticketId}.`, { cause });
+      ticket = await this.control.followUp(ticketId, text);
+    } finally {
+      // The follow-up may have queued the ticket, and a failed one may have
+      // freed a slot. This runs outside the ticket's lock, because a launch
+      // settles its worker through the same lock.
+      await this.drainQueue();
     }
-    const latest = this.store.ticket(ticketId);
-    if (latest?.stage === "done") {
-      // A close released the worker while the send ran; the message just
-      // woke it again, so it must be stopped once more.
-      await releaseWorker(this.bb, outcome.workerThreadId, ticketId);
-    }
-    return latest ?? outcome.ticket;
+    return this.store.ticket(ticketId) ?? ticket;
   }
 
   /** Closes a ticket and releases its worker runtime; the thread is kept for history. */
@@ -126,25 +116,34 @@ class Supervisor {
     if (ticket === undefined) {
       throw new SupervisorError(`No ticket ${ticketId}.`);
     }
-    if (closed?.workerThreadId) {
-      await releaseWorker(this.bb, closed.workerThreadId, ticketId);
-    }
-    await this.drainQueue();
+    await this.releaseAndDrain(ticketId);
     return ticket;
   }
 
   /** A worker ended its turn: settle the stage, tell the orchestrator, free the slot. */
   async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
+    if (this.control.isWaking(threadId)) {
+      // Not a turn end; see `WorkerControl.isWaking`.
+      return;
+    }
     const settled = await this.store.settleTurn(threadId, lastAssistantText);
     if (settled === undefined) {
       return;
     }
-    const { ticket, reported } = settled;
-    await this.orchestrator.notify(ticket, reported ? null : NOTE_NO_REPORT);
-    if (ticket.stage === "done" && ticket.workerThreadId !== null) {
-      await releaseWorker(this.bb, ticket.workerThreadId, ticket.id);
+    if (!endsQuietly(settled.ticket)) {
+      await this.orchestrator.notify(settled.ticket, settledNote(settled.ticket, settled.reported));
     }
-    await this.drainQueue();
+    await this.releaseAndDrain(settled.ticket.id);
+  }
+
+  /**
+   * Releases the worker of a ticket that may have closed, and starts
+   * queued tickets. The two run side by side: the slot is free as soon as
+   * the stage is saved, and the release can wait for a message that still
+   * holds the ticket's lock.
+   */
+  private async releaseAndDrain(ticketId: string): Promise<void> {
+    await Promise.all([this.control.releaseIfClosed(ticketId), this.drainQueue()]);
   }
 
   async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
@@ -204,9 +203,9 @@ class Supervisor {
       const working = ticket !== undefined && isSettling(ticket);
       if (thread.deletedAt !== null) {
         await this.onThreadDeleted(threadId);
-      } else if (working && thread.status === "idle") {
+      } else if (working && thread.status === THREAD_STATUS_IDLE) {
         await this.onWorkerIdle(threadId, await this.finalWords(threadId));
-      } else if (working && thread.status === "error") {
+      } else if (working && thread.status === THREAD_STATUS_FAILED) {
         await this.onWorkerFailed(threadId, null);
       }
     } catch (cause) {
@@ -234,25 +233,6 @@ class Supervisor {
     }
   }
 
-  /**
-   * A send found the worker deleted. A ticket that waits on the user gets
-   * no status lookup, so this may be the first sign of it. The tool error
-   * already tells the orchestrator, so no notice is sent as well.
-   */
-  private async workerGoneOnSend(
-    ticketId: string,
-    threadId: string,
-    cause: unknown,
-  ): Promise<SupervisorError> {
-    const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
-    await this.drainQueue();
-    const outcome =
-      lost === undefined
-        ? "and the ticket is closed"
-        : "so the ticket failed. Send the message again to restart it with a new worker";
-    return new SupervisorError(`The worker of ticket ${ticketId} is gone, ${outcome}.`, { cause });
-  }
-
   /** Spawns the worker for a ticket that already holds a slot. */
   private async launch(ticket: Ticket): Promise<void> {
     try {
@@ -261,7 +241,7 @@ class Supervisor {
         projectId: ticket.projectId,
         environment,
         title: `${ticket.id}: ${ticket.title}`,
-        prompt: workerBrief(ticket),
+        prompt: workerPrompt(ticket),
         visibility: "hidden",
         parentThreadId: this.store.orchestratorThreadId ?? undefined,
         // The plugin delivers its own short notices; bb's automatic parent
@@ -269,16 +249,18 @@ class Supervisor {
         parentNotifications: "off",
         pluginMetadata: { role: ROLE_WORKER, ticketId: ticket.id },
       });
-      const attached = await this.store.attachWorker(ticket.id, thread.id);
+      const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
-        withFields("worker launched", {
+        withFields(attached === undefined ? "worker discarded" : "worker launched", {
           ticketId: ticket.id,
           threadId: thread.id,
           projectId: ticket.projectId,
         }),
       );
-      if (attached === undefined || attached.stage === "done") {
-        // Closed while the spawn ran: nothing may keep working on it.
+      if (attached === undefined) {
+        // The ticket changed while the spawn ran: it closed, or it closed
+        // and a new message started another launch. This worker belongs to
+        // no ticket, so nothing may keep working in it.
         await releaseWorker(this.bb, thread.id, ticket.id);
       } else {
         // Events sent before the worker id was recorded matched no ticket.
@@ -294,7 +276,7 @@ class Supervisor {
         }),
       );
       const failed = await this.store.failLaunch(
-        ticket.id,
+        ticket,
         `Could not start the worker: ${String(cause)}`,
       );
       if (failed !== undefined) {
