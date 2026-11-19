@@ -20,7 +20,7 @@ import {
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
 import { openTicketViews, registerRpc } from "./src/rpc.ts";
-import { defineSettings, orchestratorModeOf, workerLimit, workerModeOf } from "./src/settings.ts";
+import { defineSettings, settingReaders } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
@@ -107,7 +107,7 @@ function registerCli(bb: BbPluginApi, store: TicketStore, maxWorkers: () => numb
         `Workers: ${status.working}/${status.maxConcurrentWorkers} busy`,
         ...status.tickets.map(
           (ticket) =>
-            `${ticket.id} [${ticket.stage}] ${ticket.title} (${ticket.projectName}) ${ticket.workerThreadId ?? ""}`,
+            `${ticket.id} [${ticket.stage}] ${ticket.title} (${ticket.projectName}) ${ticket.workerThreadId ?? ""}${ticket.issue === null ? "" : ` ${ticket.issue}`}`,
         ),
       ];
       return { exitCode: 0, stdout: lines.join("\n") };
@@ -133,18 +133,14 @@ async function startPlugin(
     archiveUndoGraceMs = ARCHIVE_UNDO_GRACE_MS,
   }: PluginOptions = {},
 ) {
-  // bb does not reload a plugin when its settings change (seen while
-  // dogfooding), so every reader asks for the current value.
   const settings = defineSettings(bb);
   let values = await settings.get();
-  const maxWorkers = () => workerLimit(values.maxConcurrentWorkers);
-  const workerPermissionMode = () => workerModeOf(values.workerPermissionMode);
-  const orchestratorPermissionMode = () => orchestratorModeOf(values.orchestratorPermissionMode);
-  const newProjectSettings = () => ({
-    root: values.newProjectRoot,
-    hostId: values.newProjectHostId,
-  });
-
+  const {
+    maxWorkers,
+    workerPermissionMode,
+    orchestratorPermissionMode,
+    tools: toolSettings,
+  } = settingReaders(() => values);
   const store: TicketStore = new TicketStore(bb.storage.kv, () => {
     bb.realtime.publish(TICKETS_CHANGED_CHANNEL, { open: store.openTickets().length });
   });
@@ -163,7 +159,7 @@ async function startPlugin(
   // calls; its pending archive checks are timers, which only it can drop.
   bb.onDispose(() => supervisor.dispose());
 
-  registerTools(bb, store, supervisor, newProjectSettings);
+  registerTools(bb, store, supervisor, toolSettings);
   registerLifecycleEvents(bb, store, supervisor);
   registerRpc(bb, store, orchestrator, supervisor);
   registerCli(bb, store, maxWorkers);
@@ -175,6 +171,7 @@ async function startPlugin(
         maxWorkers: maxWorkers(),
         workerPermissionMode: workerPermissionMode(),
         orchestratorPermissionMode: orchestratorPermissionMode(),
+        linearTracking: toolSettings.linearTracking(),
       }),
     );
     // A higher limit frees slots for queued tickets now, not at the next event.

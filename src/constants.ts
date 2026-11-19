@@ -124,6 +124,15 @@ export const MAX_NOTE_WORDS = 30;
 export const MAX_NOTE_LENGTH = 400;
 /** What separates two words when the routing note is counted. */
 export const WORD_SEPARATOR_PATTERN = /\s+/u;
+/**
+ * An issue identifier as Linear writes it: a short team key, a hyphen
+ * and a number. Only this form is stored, so a worker cannot put a
+ * sentence or a link where the notice and the UI show an issue. Another
+ * tracker needs its own form here.
+ */
+export const ISSUE_ID_PATTERN = /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}$/u;
+/** The identifier that the worker rules and a refused report show as the form to give. */
+export const ISSUE_ID_EXAMPLE = "ABC-123";
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
 export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;

@@ -12,6 +12,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  ISSUE_ID_EXAMPLE,
+  ISSUE_ID_PATTERN,
   MAX_CLOSED_TICKETS_LISTED,
   MAX_DELIVERY_LENGTH,
   MAX_NOTE_LENGTH,
@@ -65,13 +67,18 @@ const noteSchema = z
     `Keep the note to ${MAX_NOTE_WORDS} words: routing facts only, no requirements or plans.`,
   );
 
+/** The settings the tools read; each is read at its use, because it can change while the plugin runs. */
+interface ToolSettings {
+  newProjectSettings: () => NewProjectSettings;
+  /** Whether workers keep a Linear issue for their ticket; see the `linearTracking` setting. */
+  linearTracking: () => boolean;
+}
+
 /** What every tool needs, bundled so each registration stays a small function. */
-interface ToolContext {
+interface ToolContext extends ToolSettings {
   bb: BbPluginApi;
   store: TicketStore;
   supervisor: Supervisor;
-  /** Read on each dispatch, because the settings can change while the plugin runs. */
-  newProjectSettings: () => NewProjectSettings;
 }
 
 /**
@@ -82,14 +89,16 @@ interface ToolContext {
  * ends, and the user's next message can still keep the ticket open.
  * The summary and delivery show only between turns (see
  * `hasCurrentResult`); they are how the user still gets a result whose
- * notice was lost, above all for a ticket that closed itself.
+ * notice was lost, above all for a ticket that closed itself. The issue
+ * shows at every stage: it names the ticket's record, not one result.
  */
 function ticketLine(ticket: Ticket, key: string): string {
   const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
   const stage = `${ticket.stage}${ended}`;
+  const issue = ticket.issue === null ? "" : ` | issue: ${asData(ticket.issue, key)}`;
   const question = ticket.question === null ? "" : ` | question: ${asData(ticket.question, key)}`;
   const result = hasCurrentResult(ticket) ? resultFields(ticket, key) : "";
-  return `${ticket.id} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${question}${result}`;
+  return `${ticket.id} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${question}${result}`;
 }
 
 /** The summary and delivery of a ticket, as quoted data; the summary is cut to notice length. */
@@ -189,7 +198,7 @@ function registerTicketsTool({ bb, store }: ToolContext): void {
   });
 }
 
-function registerReportTool({ bb, store }: ToolContext): void {
+function registerReportTool({ bb, store, linearTracking }: ToolContext): void {
   bb.agents.registerTool({
     name: TOOL_REPORT,
     description:
@@ -202,8 +211,18 @@ function registerReportTool({ bb, store }: ToolContext): void {
       summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
       question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
       delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
+      issue: z
+        .string()
+        .trim()
+        .regex(
+          ISSUE_ID_PATTERN,
+          `Leave \`issue\` out, or give the identifier only, such as ${ISSUE_ID_EXAMPLE}.`,
+        )
+        .optional()
+        // Every worker sees this field, also with the tracking off, so it says when to fill it.
+        .describe("The tracker issue identifier. Leave out unless your instructions ask for it."),
     }),
-    async execute({ state, summary, question, delivery }, { threadId }) {
+    async execute({ state, summary, question, delivery, issue }, { threadId }) {
       const ticket = store.openTicketByWorker(threadId);
       if (ticket === undefined) {
         return refuse("Only the worker of an open Super Agent ticket may report.");
@@ -216,6 +235,9 @@ function registerReportTool({ bb, store }: ToolContext): void {
         summary,
         question: question ?? null,
         delivery: delivery ?? null,
+        // Recorded only while the user tracks tickets. An issue recorded
+        // before the tracking was turned off stays on its ticket.
+        issue: linearTracking() ? (issue ?? null) : null,
       });
       if (recorded === undefined) {
         return refuse("The ticket was closed before the report was saved. End your turn.");
@@ -229,7 +251,7 @@ function registerReportTool({ bb, store }: ToolContext): void {
  * Selection only: metadata decides what a session is offered. Unknown
  * threads get nothing, so other threads never see these tools.
  */
-function registerToolSelection({ bb, store }: ToolContext): void {
+function registerToolSelection({ bb, store, linearTracking }: ToolContext): void {
   bb.agents.configure((context) => {
     const { role, ticketId: metadataTicket } = context.pluginMetadata;
     const known = store.orchestratorThreadId;
@@ -259,7 +281,7 @@ function registerToolSelection({ bb, store }: ToolContext): void {
       return {
         tools: [...WORKER_TOOLS],
         skills: [],
-        instructions: workerInstructions(ticketId),
+        instructions: workerInstructions(ticketId, { linear: linearTracking() }),
       };
     }
     return { tools: [], skills: [] };
@@ -270,9 +292,9 @@ function registerTools(
   bb: BbPluginApi,
   store: TicketStore,
   supervisor: Supervisor,
-  newProjectSettings: () => NewProjectSettings,
+  settings: ToolSettings,
 ): void {
-  const context: ToolContext = { bb, store, supervisor, newProjectSettings };
+  const context: ToolContext = { bb, store, supervisor, ...settings };
   registerProjectsTool(context);
   registerDispatchTool(context);
   registerTicketsTool(context);

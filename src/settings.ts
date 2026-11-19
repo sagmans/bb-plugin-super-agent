@@ -57,8 +57,18 @@ function defineSettings(bb: BbPluginApi) {
         "bb host id to register new projects on. It must be the bb server's own machine. Empty means bb finds the server's machine itself.",
       default: "",
     },
+    linearTracking: {
+      type: "boolean",
+      label: "Track tickets in Linear",
+      description:
+        "Workers find or create a Linear issue for their ticket, keep it current, and report its identifier. The worker's harness must have Linear tools. Off: workers get no Linear rules and no issue is recorded.",
+      default: false,
+    },
   });
 }
+
+/** The settings as bb stores them: values that the user or a CLI call wrote. */
+type StoredSettings = Awaited<ReturnType<ReturnType<typeof defineSettings>["get"]>>;
 
 /** Clamps the worker limit; a non-number falls back to the default so the queue can never stall. */
 function workerLimit(configured: number): number {
@@ -85,4 +95,27 @@ const workerModeOf = (configured: unknown) =>
 const orchestratorModeOf = (configured: unknown) =>
   permissionModeOf(configured, DEFAULT_ORCHESTRATOR_PERMISSION_MODE);
 
-export { defineSettings, orchestratorModeOf, permissionModeOf, workerLimit, workerModeOf };
+/**
+ * The settings as the rest of the plugin reads them. Each reader asks for
+ * the current stored value at every use, because bb does not reload a
+ * plugin when its settings change (seen while dogfooding), and returns a
+ * safe value for whatever is stored.
+ */
+function settingReaders(stored: () => StoredSettings) {
+  return {
+    maxWorkers: () => workerLimit(stored().maxConcurrentWorkers),
+    workerPermissionMode: () => workerModeOf(stored().workerPermissionMode),
+    orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
+    /** What the agent tools read; see `ToolSettings`. */
+    tools: {
+      newProjectSettings: () => ({
+        root: stored().newProjectRoot,
+        hostId: stored().newProjectHostId,
+      }),
+      // Only a stored `true` turns the tracking on; a damaged value leaves it off.
+      linearTracking: () => stored().linearTracking === true,
+    },
+  };
+}
+
+export { defineSettings, permissionModeOf, settingReaders };

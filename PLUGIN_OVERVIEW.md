@@ -33,4 +33,6 @@ default) controls how many workers run at the same time; extra tickets
 wait in a queue. Two settings limit the bb permission mode of new workers
 (`auto` by default) and of a new Super Agent chat (`accept-edits` by
 default). A thread never starts with more access than its setting allows.
+An optional setting makes each worker keep a Linear issue for its ticket,
+with the Linear tools of its own thread; the ticket then shows the issue.
 Everything stays on your bb server. The plugin needs no account or API key.

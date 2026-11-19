@@ -30,6 +30,7 @@ const ticketViewSchema = z.object({
   summary: z.string().nullable(),
   question: z.string().nullable(),
   delivery: z.string().nullable(),
+  issue: z.string().nullable(),
   workerThreadId: z.string().nullable(),
   updatedAt: z.number(),
 });
@@ -67,6 +68,7 @@ function openTicketViews(store: TicketStore): TicketView[] {
     summary: ticket.summary,
     question: ticket.question,
     delivery: ticket.delivery,
+    issue: ticket.issue,
     workerThreadId: ticket.workerThreadId,
     updatedAt: ticket.updatedAt,
   }));

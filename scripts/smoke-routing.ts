@@ -158,34 +158,40 @@ async function droppedTicketEndsQuietly(): Promise<void> {
   assert.ok(threadCalls(race.harness, "threads.archive", workerId(1)) > 0);
 }
 
+/**
+ * State as an earlier version stored it: one failed ticket with none of
+ * the later fields. `extra` adds fields a step wants the load to judge.
+ */
+function earlierVersionState(extra: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    orchestratorThreadId: null,
+    nextSeq: 2,
+    noticeKey: STORED_NOTICE_KEY,
+    tickets: [
+      {
+        id: FIRST_TICKET_ID,
+        title: "Rename",
+        brief: STORED_BRIEF,
+        projectId: PROJECT_ID,
+        projectName: PROJECT_NAME,
+        createdProject: false,
+        useWorktree: true,
+        workerThreadId: null,
+        stage: "failed",
+        summary: "Could not start the worker.",
+        question: null,
+        pendingStage: null,
+        createdAt: 1,
+        updatedAt: 1,
+        ...extra,
+      },
+    ],
+  };
+}
+
 async function ticketFromEarlierVersionStillRuns(): Promise<void> {
-  const race = await startRace({
-    maxWorkers: ONE_SLOT,
-    storedState: {
-      version: 1,
-      orchestratorThreadId: null,
-      nextSeq: 2,
-      noticeKey: STORED_NOTICE_KEY,
-      tickets: [
-        {
-          id: FIRST_TICKET_ID,
-          title: "Rename",
-          brief: STORED_BRIEF,
-          projectId: PROJECT_ID,
-          projectName: PROJECT_NAME,
-          createdProject: false,
-          useWorktree: true,
-          workerThreadId: null,
-          stage: "failed",
-          summary: "Could not start the worker.",
-          question: null,
-          pendingStage: null,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ],
-    },
-  });
+  const race = await startRace({ maxWorkers: ONE_SLOT, storedState: earlierVersionState() });
   assert.equal((await openStages(race.harness))[FIRST_TICKET_ID], "failed");
   const retried = await followUp(race, RETRY_MESSAGE);
   assert.equal(isToolError(retried), false, textOf(retried));
@@ -210,4 +216,4 @@ function runRouting(): Promise<void> {
   return runSteps("routing", ROUTING, disposeRaces);
 }
 
-export { runRouting };
+export { earlierVersionState, runRouting };

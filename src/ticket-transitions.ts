@@ -29,6 +29,8 @@ interface Report {
    * neither has a meaning for another state.
    */
   delivery: string | null;
+  /** The tracker issue the worker named in this report; null when it named none. */
+  issue: string | null;
 }
 
 /**
@@ -61,6 +63,7 @@ function addTicket(state: PluginState, fields: NewTicket): Ticket {
     summary: null,
     question: null,
     delivery: null,
+    issue: null,
     outcome: null,
     pendingStage: null,
     keepOpen: false,
@@ -153,6 +156,8 @@ function recordReport(ticket: Ticket, report: Report): void {
   ticket.summary = report.summary;
   ticket.question = report.state === "question" ? report.question : null;
   ticket.delivery = report.state === "ready" ? report.delivery : null;
+  // A report that names no issue keeps the one a report before it named.
+  ticket.issue = report.issue ?? ticket.issue;
   ticket.outcome = outcome;
   // The outcome decides: every report that closes its ticket has one, so
   // `REPORT_STAGE` applies only to a report that never closes.

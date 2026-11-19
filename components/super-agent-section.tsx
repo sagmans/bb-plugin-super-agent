@@ -74,8 +74,12 @@ function NeedsYouRow({
           <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span>{" "}
           {ticket.title}
         </span>
-        <span className="truncate text-xs text-muted-foreground">
-          {STAGE_LABEL[ticket.stage]} · {ticket.projectName}
+        <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
+          <span className="truncate">
+            {STAGE_LABEL[ticket.stage]} · {ticket.projectName}
+          </span>
+          {/* The issue keeps its width: in one cut line a long project name hid it (seen in real bb). */}
+          {ticket.issue === null ? null : <span className="shrink-0">· {ticket.issue}</span>}
         </span>
       </button>
       {ticket.canRetry ? (

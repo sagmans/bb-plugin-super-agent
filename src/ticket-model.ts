@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import { NOTICE_EXCERPT_LENGTH, NOTICE_KEY_BYTES } from "./constants.ts";
+import { ISSUE_ID_PATTERN, NOTICE_EXCERPT_LENGTH, NOTICE_KEY_BYTES } from "./constants.ts";
 
 /** A stored key must be the hex form the plugin made, never an empty or crafted pattern. */
 const NOTICE_KEY_PATTERN = new RegExp(`^[0-9a-f]{${NOTICE_KEY_BYTES * 2}}$`, "u");
@@ -97,6 +97,14 @@ const ticketFieldsSchema = z.object({
    * summary is the whole result, so nothing waits for the user.
    */
   delivery: z.string().nullable().default(null),
+  /**
+   * The tracker issue that a worker keeps for this ticket, such as
+   * `ASG-123`; null when no worker named one. A ticket has one issue, so
+   * it stays through later turns, a retry and a resume. A stored value
+   * that is no identifier is dropped, not refused: it reaches a worker's
+   * prompt, and one bad field must not cost the user every ticket.
+   */
+  issue: z.string().regex(ISSUE_ID_PATTERN).nullable().default(null).catch(null),
   /**
    * Set by the report that will close the ticket, or by the close itself,
    * and cleared whenever work starts again. It has a meaning only while the

@@ -91,6 +91,7 @@ A worker is a regular thread of its project:
 | `orchestratorPermissionMode` | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                |
 | `newProjectRoot`             | `~/super-agent-projects` | Absolute folder for new projects.                                        |
 | `newProjectHostId`           | empty                    | bb host for new projects. Empty: the plugin finds the bb server machine. |
+| `linearTracking`             | `false`                  | Workers keep a Linear issue for their ticket. See Linear tracking.       |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5
@@ -108,6 +109,40 @@ reason and the name of the setting.
 
 A mode setting applies to threads that the plugin starts from then on. A
 thread that exists keeps its mode; change it in the thread.
+
+### Linear tracking
+
+The tracking is off by default. With it off, new workers read no Linear
+rules and the plugin records no issue.
+
+```sh
+bb plugin config super-agent set linearTracking true
+```
+
+With the tracking on, each worker gets these rules:
+
+- Find the Linear issue for the ticket, or create one in the team and
+  project of the repository. A request that names an issue uses that one.
+- Set the issue to a started status at the start, and add a comment with
+  the result when the worker reports.
+- Give the issue identifier, such as `ASG-123`, in the report.
+
+The identifier then shows in the ticket row of the sidebar section, in
+the notice, in the ticket list of the Super Agent, and in
+`bb super-agent status`. A worker that replaces an earlier one is told
+the issue of its ticket, so it does not create a second one.
+
+A worker at work keeps the rules it started with; a change of the
+setting reaches it when its session next starts. A report records an
+issue only while the tracking is on. An issue that a ticket already has
+stays on it after the tracking is turned off.
+
+The plugin does not connect to Linear itself and holds no Linear key.
+The worker does the Linear work with the tools of its own thread: bb's
+Linear plugin, or a Linear MCP server of its harness. A worker with no
+Linear tool does the work and says so in its summary. The project's own
+agent instructions about Linear win over the plugin's rules. A request
+that needs only an answer gets no issue.
 
 ## CLI
 
