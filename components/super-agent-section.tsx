@@ -1,8 +1,8 @@
 /**
- * The Super Agent's own place in the sidebar: one row that opens its
- * chat, and under it only the tickets that wait on the user. Workers are
- * regular threads in bb's thread list, so tickets that need nothing take
- * one summary line here, as the dsh-superagent panel rule asks.
+ * Compact Super Agent sidebar footer: one button to open the chat, one to
+ * open the full Triage Inbox panel, at most `SIDEBAR_MAX_NEEDS_YOU` urgent
+ * tickets (with an overflow link to the Inbox), and one quiet summary line
+ * for in-flight workers.
  */
 
 import {
@@ -26,14 +26,18 @@ import {
   rememberSectionHidden,
 } from "@/lib/section-visibility.ts";
 import {
-  closeLabel,
+  acceptLabel,
+  compareByUrgency,
   retryLabel,
   STAGE_LABEL,
+  stopLabel,
   useTicketActions,
   useTickets,
 } from "@/lib/tickets.ts";
 import {
+  INBOX_PANEL_PATH,
   ORCHESTRATOR_TITLE,
+  SIDEBAR_MAX_NEEDS_YOU,
   SIDEBAR_SECTION_HIDE_ICON,
   SIDEBAR_SECTION_ICON,
   SIDEBAR_SECTION_KEEP_ICON,
@@ -42,11 +46,62 @@ import {
 } from "../src/constants.ts";
 import type { rpcContract, TicketView } from "../src/rpc.ts";
 
-/**
- * A ticket that waits on the user. Its row opens the worker thread, where
- * the work and the same two buttons are. The buttons are here too,
- * because a ticket whose worker never started has no thread to open.
- */
+const INBOX_ICON = "Inbox";
+
+/** Accept button for ready results, or inline two-click stop confirmation for other tickets. */
+function SidebarCloseControl({
+  ticket,
+  onClose,
+}: {
+  ticket: TicketView;
+  onClose: (ticketId: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const startConfirm = useCallback(() => setConfirming(true), []);
+  const handleClose = useCallback(() => {
+    setConfirming(false);
+    onClose(ticket.id);
+  }, [onClose, ticket.id]);
+
+  if (ticket.stage === "ready") {
+    return (
+      <Button
+        size="icon"
+        variant="ghost"
+        className="size-7 shrink-0"
+        aria-label={acceptLabel(ticket.id)}
+        onClick={handleClose}
+      >
+        <Icon name={THREAD_ACTION_CLOSE_ICON} className="size-3.5" />
+      </Button>
+    );
+  }
+  if (confirming) {
+    return (
+      <Button
+        size="sm"
+        variant="destructive"
+        className="h-7 shrink-0 px-2 text-xs"
+        onClick={handleClose}
+      >
+        <span>Stop?</span>
+      </Button>
+    );
+  }
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className="size-7 shrink-0"
+      aria-label={stopLabel(ticket.id)}
+      onClick={startConfirm}
+    >
+      <Icon name={SIDEBAR_SECTION_HIDE_ICON} className="size-3.5" />
+    </Button>
+  );
+}
+
+/** One compact Needs-you row inside the sidebar footer. */
 function NeedsYouRow({
   ticket,
   onOpen,
@@ -60,7 +115,7 @@ function NeedsYouRow({
 }) {
   const handleOpen = useCallback(() => onOpen(ticket), [onOpen, ticket]);
   const handleRetry = useCallback(() => onRetry(ticket.id), [onRetry, ticket.id]);
-  const handleClose = useCallback(() => onClose(ticket.id), [onClose, ticket.id]);
+
   return (
     <li className="flex items-center gap-1">
       <button
@@ -72,14 +127,12 @@ function NeedsYouRow({
       >
         <span className="truncate text-sm">
           <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span>
-          {/* The space is in a template: with a quoted space after the id, the push hook's complexity check counted the rest of the file into this function. Run it before a change here. */}
           {` ${ticket.title}`}
         </span>
         <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
           <span className="truncate">
             {STAGE_LABEL[ticket.stage]} · {ticket.projectName}
           </span>
-          {/* The issue keeps its width: in one cut line a long project name hid it (seen in real bb). */}
           {ticket.issue === null ? null : <span className="shrink-0">· {ticket.issue}</span>}
         </span>
       </button>
@@ -94,20 +147,11 @@ function NeedsYouRow({
           <Icon name={THREAD_ACTION_RETRY_ICON} className="size-3.5" />
         </Button>
       ) : null}
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7 shrink-0"
-        aria-label={closeLabel(ticket.id)}
-        onClick={handleClose}
-      >
-        <Icon name={THREAD_ACTION_CLOSE_ICON} className="size-3.5" />
-      </Button>
+      <SidebarCloseControl ticket={ticket} onClose={onClose} />
     </li>
   );
 }
 
-/** One line for the tickets that need nothing from the user. */
 function inFlightSummary(tickets: readonly TicketView[]): string {
   const working = tickets.filter((ticket) => ticket.stage === "working").length;
   const queued = tickets.filter((ticket) => ticket.stage === "queued").length;
@@ -117,12 +161,6 @@ function inFlightSummary(tickets: readonly TicketView[]): string {
   return queued === 0 ? `${working} working` : `${working} working · ${queued} queued`;
 }
 
-/**
- * The two buttons that decide whether the section opens when bb loads.
- * Hide closes it for the next loads too; bb's own footer button closes
- * it only until the next load. A hidden section still opens on request
- * and for a failure, and only then shows the button that undoes Hide.
- */
 function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
   const [hidden, setHidden] = useState(isSectionHidden);
   const keep = useCallback(() => {
@@ -133,9 +171,6 @@ function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
     rememberSectionHidden();
     dismiss();
   }, [dismiss]);
-  // An element that takes no box of its own, not a fragment: with a
-  // fragment here, the push hook's complexity check counted the rest of
-  // the file into this function. Run it before a change here.
   return (
     <div className="contents">
       {hidden ? (
@@ -161,21 +196,63 @@ function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
     </div>
   );
 }
-/**
- * The section that bb shows above its sidebar footer. bb owns when it is
- * open and passes `dismiss` to close it; the section only reads the
- * shared ticket list and the last failed action.
- */
+
+function NeedsYouList({
+  needsYou,
+  onOpenWorker,
+  onOpenInbox,
+  onRetry,
+  onClose,
+}: {
+  needsYou: readonly TicketView[];
+  onOpenWorker: (ticket: TicketView) => void;
+  onOpenInbox: () => void;
+  onRetry: (ticketId: string) => void;
+  onClose: (ticketId: string) => void;
+}) {
+  if (needsYou.length === 0) {
+    return null;
+  }
+  const shown = needsYou.slice(0, SIDEBAR_MAX_NEEDS_YOU);
+  const overflow = needsYou.length - shown.length;
+  return (
+    <div>
+      <h2 className="px-1.5 text-xs font-medium text-muted-foreground">
+        Needs you ({needsYou.length})
+      </h2>
+      <ul className="mt-1 flex flex-col">
+        {shown.map((ticket) => (
+          <NeedsYouRow
+            key={ticket.id}
+            ticket={ticket}
+            onOpen={onOpenWorker}
+            onRetry={onRetry}
+            onClose={onClose}
+          />
+        ))}
+      </ul>
+      {overflow <= 0 ? null : (
+        <button
+          type="button"
+          onClick={onOpenInbox}
+          className="mt-1 px-1.5 text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
+          +{overflow} more in Inbox
+        </button>
+      )}
+    </div>
+  );
+}
+
 function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const { tickets, error: loadError } = useTickets();
   const actionError = useActionError();
   const { close, retry } = useTicketActions();
-  const needsYou = tickets?.filter((ticket) => ticket.needsPerson) ?? [];
+  const needsYou = (tickets?.filter((ticket) => ticket.needsPerson) ?? []).sort(compareByUrgency);
   const error = actionError ?? loadError;
-  // The server makes the thread on the first open, and again when the
-  // user deleted it, so this row always leads somewhere.
+
   const openChat = useCallback(() => {
     rpc.call("ensure_orchestrator").then(
       (result) => {
@@ -185,6 +262,7 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
       (cause: unknown) => reportActionError(`Could not open the chat: ${messageOf(cause)}`),
     );
   }, [rpc, navigate]);
+  const openInbox = useCallback(() => navigate.toPluginPanel(INBOX_PANEL_PATH), [navigate]);
   const openWorker = useCallback(
     (ticket: TicketView) => {
       if (ticket.workerThreadId !== null) {
@@ -193,6 +271,7 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
     },
     [navigate],
   );
+
   return (
     <section
       aria-label={ORCHESTRATOR_TITLE}
@@ -203,6 +282,15 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
           <Icon name={SIDEBAR_SECTION_ICON} className="size-4" />
           <span className="truncate">{ORCHESTRATOR_TITLE}</span>
         </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-7 shrink-0"
+          aria-label="Open Triage Inbox"
+          onClick={openInbox}
+        >
+          <Icon name={INBOX_ICON} className="size-3.5" />
+        </Button>
         <VisibilityButtons dismiss={dismiss} />
       </div>
       {error === null ? null : (
@@ -210,24 +298,13 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
           {error}
         </p>
       )}
-      {needsYou.length === 0 ? null : (
-        <div>
-          <h2 className="px-1.5 text-xs font-medium text-muted-foreground">
-            Needs you ({needsYou.length})
-          </h2>
-          <ul className="mt-1 flex max-h-48 flex-col overflow-y-auto">
-            {needsYou.map((ticket) => (
-              <NeedsYouRow
-                key={ticket.id}
-                ticket={ticket}
-                onOpen={openWorker}
-                onRetry={retry}
-                onClose={close}
-              />
-            ))}
-          </ul>
-        </div>
-      )}
+      <NeedsYouList
+        needsYou={needsYou}
+        onOpenWorker={openWorker}
+        onOpenInbox={openInbox}
+        onRetry={retry}
+        onClose={close}
+      />
       <p className="px-1.5 text-xs text-muted-foreground">
         {tickets === null ? "Loading the tickets…" : inFlightSummary(tickets)}
       </p>

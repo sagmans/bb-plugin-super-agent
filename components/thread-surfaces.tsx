@@ -1,0 +1,105 @@
+/**
+ * Native BB thread surfaces for Super Agent workers:
+ * - `experimental_threadRowMetadata`: compact ticket stage & tracker issue
+ *   badge directly under worker rows in bb's thread list.
+ * - `experimental_threadContextCardRow`: native context-card rows inside an
+ *   open worker thread linking back to the Triage Inbox and showing delivery
+ *   or issue details.
+ */
+
+import {
+  type ExperimentalThreadContextCardProps,
+  type ExperimentalThreadRowMetadataProps,
+  experimental_ThreadContextCardRow as ThreadContextCardRow,
+  useBbNavigate,
+} from "@get-bb/plugin-sdk/app";
+// biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
+import { useCallback, useMemo } from "react";
+import { Icon } from "@/components/ui/icon.tsx";
+import { isHttpUrl, STAGE_LABEL, useTickets } from "@/lib/tickets.ts";
+import { INBOX_PANEL_PATH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
+import type { TicketView } from "../src/rpc.ts";
+
+const DELIVERY_ICON = "FileText";
+const ISSUE_ICON = "GitBranch";
+
+type TicketByWorker = ReadonlyMap<string, TicketView>;
+
+function rowToneClass(ticket: TicketView): string {
+  if (ticket.stage === "failed" || ticket.stage === "blocked") {
+    return "text-destructive";
+  }
+  return ticket.needsPerson ? "text-foreground font-medium" : "text-muted-foreground";
+}
+
+/** Compact row badge shown under worker thread titles when Row Metadata is enabled. */
+function TicketRowMetadata({ thread, data }: ExperimentalThreadRowMetadataProps<TicketByWorker>) {
+  const ticket = data.get(thread.id);
+  if (ticket === undefined) {
+    return null;
+  }
+  const suffix = ticket.issue === null ? STAGE_LABEL[ticket.stage] : ticket.issue;
+  const tooltip = `${ticket.id} · ${STAGE_LABEL[ticket.stage]}${ticket.issue === null ? "" : ` · ${ticket.issue}`}`;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-xs ${rowToneClass(ticket)}`}
+      title={tooltip}
+    >
+      <Icon name={SIDEBAR_SECTION_ICON} className="size-3 shrink-0" />
+      <span className="font-mono">{ticket.id}</span>
+      <span>· {suffix}</span>
+    </span>
+  );
+}
+
+/** Native context-card rows shown inside an open worker thread pane. */
+function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) {
+  const { tickets } = useTickets();
+  const navigate = useBbNavigate();
+  const ticket = useMemo(
+    () => tickets?.find((candidate) => candidate.workerThreadId === threadId),
+    [tickets, threadId],
+  );
+  const openInbox = useCallback(() => {
+    navigate.toPluginPanel(INBOX_PANEL_PATH);
+  }, [navigate]);
+  const openDelivery = useCallback(() => {
+    if (ticket?.delivery !== null && ticket?.delivery !== undefined && isHttpUrl(ticket.delivery)) {
+      navigate.openUrl(ticket.delivery.trim());
+    }
+  }, [navigate, ticket?.delivery]);
+
+  if (ticket === undefined) {
+    return null;
+  }
+  const delivery = ticket.delivery?.trim() ?? null;
+  const deliveryClickable = delivery !== null && isHttpUrl(delivery);
+  return (
+    <div className="contents">
+      <ThreadContextCardRow
+        icon={SIDEBAR_SECTION_ICON}
+        label={`${ticket.id} · ${STAGE_LABEL[ticket.stage]}`}
+        trailing="Inbox"
+        title={`Open ${ticket.id} in Super Agent Triage Inbox`}
+        onClick={openInbox}
+      />
+      {ticket.issue === null ? null : (
+        <ThreadContextCardRow
+          icon={ISSUE_ICON}
+          label={`Issue ${ticket.issue}`}
+          title={`Tracked issue ${ticket.issue}`}
+        />
+      )}
+      {delivery === null ? null : (
+        <ThreadContextCardRow
+          icon={DELIVERY_ICON}
+          label={delivery}
+          title={`Delivery: ${delivery}`}
+          onClick={deliveryClickable ? openDelivery : undefined}
+        />
+      )}
+    </div>
+  );
+}
+
+export { TicketContextCardRow, TicketRowMetadata };

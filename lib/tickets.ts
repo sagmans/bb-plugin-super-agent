@@ -1,50 +1,102 @@
 /**
- * The open tickets and the two things the user can ask of one, for every
- * surface of the plugin UI. All of it goes through the plugin's RPC, so
- * the UI can do nothing that the Super Agent's own tools cannot.
+ * Shared hooks, labels, and actions for every Super Agent UI surface.
+ * All mutations go through the plugin's RPC so the UI enforces the exact
+ * same rules and bounds as the agent tools.
  */
 
-import { useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  type ExperimentalBadge,
+  type ExperimentalThreadRowMetadataDataInput,
+  useRealtime,
+  useRealtimeConnectionState,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { REALTIME_CONNECTED, TICKETS_CHANGED_CHANNEL } from "../src/constants.ts";
+import type { NoticeMode } from "../src/notice-outbox.ts";
+import type { ContextAction } from "../src/orchestrator-context.ts";
 import type { rpcContract, TicketView } from "../src/rpc.ts";
 import { clearActionError, messageOf, reportActionError } from "./action-errors.ts";
-import {
-  currentTickets,
-  requestTickets,
-  subscribeTickets,
-  type TicketsSnapshot,
-} from "./ticket-store.ts";
+import { currentInbox, type InboxSnapshot, requestInbox, subscribeInbox } from "./ticket-store.ts";
 
-/** Short, plain stage names; the UI never shows internal stage ids. */
+/** Plain stage names shown in badges and rows; never expose raw internal stage ids. */
 const STAGE_LABEL: Record<TicketView["stage"], string> = {
   queued: "Queued",
   working: "Working",
-  "needs-answer": "Needs your answer",
+  "needs-answer": "Needs answer",
   ready: "Ready for review",
   blocked: "Blocked",
   failed: "Failed",
-  done: "Done",
+  done: "Closed",
 };
 
-/**
- * The words of the two ticket buttons. The sidebar section and the thread
- * header show the same buttons, so both take their words from here.
- */
+/** Plain outcome labels for closed tickets in the Triage Inbox history view. */
+const OUTCOME_LABEL: Record<NonNullable<TicketView["outcome"]>, string> = {
+  completed: "Completed",
+  dropped: "Dropped",
+  stopped: "Stopped",
+};
+
+/** Plain labels for the configured chat notice delivery mode. */
+const NOTICE_MODE_LABEL: Record<NoticeMode, string> = {
+  batched: "Batched notices",
+  "inbox-only": "Inbox only",
+  immediate: "Immediate notices",
+};
+
+/** Urgency rank for sorting Needs-you tickets: questions first, then failures/blockers, then review. */
+const STAGE_URGENCY: Record<TicketView["stage"], number> = {
+  "needs-answer": 0,
+  failed: 1,
+  blocked: 2,
+  ready: 3,
+  working: 4,
+  queued: 5,
+  done: 6,
+};
+
+const HTTP_URL_PATTERN = /^https?:\/\/\S+$/iu;
+const MS_PER_MINUTE = 60_000;
+const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+
 const retryLabel = (ticketId: string) => `Try ${ticketId} again`;
 const closeLabel = (ticketId: string) => `Close ${ticketId}`;
+const acceptLabel = (ticketId: string) => `Accept ${ticketId}`;
+const stopLabel = (ticketId: string) => `Stop ${ticketId}`;
 
-/**
- * The shared list of open tickets, asked for again on every change signal
- * from the server. Each surface asks when it appears, because any of them
- * can be the first on screen. It asks again each time the connection
- * comes back: bb does not send the signals it could not deliver, so the
- * list would stay as it was before the connection dropped.
- */
-function useTickets(): TicketsSnapshot {
+/** True when a delivery string is a direct HTTP(S) URL suitable for `UrlLink`. */
+function isHttpUrl(value: string): boolean {
+  return HTTP_URL_PATTERN.test(value.trim());
+}
+
+/** Compact relative age label for ticket cards without pulling in a date library. */
+function formatRelativeTime(timestampMs: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestampMs) / MS_PER_MINUTE));
+  if (minutes < 1) {
+    return "just now";
+  }
+  if (minutes < MINUTES_PER_HOUR) {
+    return `${minutes}m ago`;
+  }
+  const hours = Math.floor(minutes / MINUTES_PER_HOUR);
+  if (hours < HOURS_PER_DAY) {
+    return `${hours}h ago`;
+  }
+  return `${Math.floor(hours / HOURS_PER_DAY)}d ago`;
+}
+
+/** Sorts Needs-you tickets by urgency, then newest update first. */
+function compareByUrgency(left: TicketView, right: TicketView): number {
+  const diff = STAGE_URGENCY[left.stage] - STAGE_URGENCY[right.stage];
+  return diff === 0 ? right.updatedAt - left.updatedAt : diff;
+}
+
+/** Subscribes to the shared `inbox_state` store and refreshes on realtime updates and reconnects. */
+function useInbox(): InboxSnapshot & { refresh: () => void } {
   const rpc = useRpc<typeof rpcContract>();
-  const refresh = useCallback(() => requestTickets(rpc), [rpc]);
+  const refresh = useCallback(() => requestInbox(rpc), [rpc]);
   const connected = useRealtimeConnectionState() === REALTIME_CONNECTED;
   useEffect(refresh, [refresh]);
   useEffect(() => {
@@ -53,19 +105,46 @@ function useTickets(): TicketsSnapshot {
     }
   }, [connected, refresh]);
   useRealtime(TICKETS_CHANGED_CHANNEL, refresh);
-  return useSyncExternalStore(subscribeTickets, currentTickets);
+  const snapshot = useSyncExternalStore(subscribeInbox, currentInbox);
+  return { ...snapshot, refresh };
 }
 
-/** What the user can ask of a ticket from a button. */
+/** Narrow view of open tickets for compact surfaces (sidebar footer, row badges, header buttons). */
+function useTickets(): { tickets: TicketView[] | null; error: string | null } {
+  const { inbox, error } = useInbox();
+  return { tickets: inbox?.open ?? null, error };
+}
+
+/** Navigation rail / list badge for the Triage Inbox panel; null when nothing needs the user. */
+function useTriageBadge(): ExperimentalBadge | null {
+  const { tickets } = useTickets();
+  if (tickets === null) {
+    return null;
+  }
+  const waiting = tickets.filter((ticket) => ticket.needsPerson);
+  if (waiting.length === 0) {
+    return null;
+  }
+  const urgent = waiting.some((ticket) => ticket.stage === "failed" || ticket.stage === "blocked");
+  const noun = waiting.length === 1 ? "ticket needs" : "tickets need";
+  return {
+    count: waiting.length,
+    tone: urgent ? "critical" : "warning",
+    label: `${waiting.length} Super Agent ${noun} you`,
+  };
+}
+
+/** All ticket and orchestrator actions exposed to the UI. */
 interface TicketActions {
-  close: (ticketId: string) => Promise<void>;
-  retry: (ticketId: string) => Promise<void>;
+  close: (ticketId: string) => Promise<boolean>;
+  retry: (ticketId: string) => Promise<boolean>;
+  reply: (ticketId: string, text: string) => Promise<boolean>;
+  contextAction: (action: ContextAction) => Promise<boolean>;
 }
 
 /**
- * Close and retry as calls that never reject: a failure or a refusal goes
- * to the shared error text, because bb only logs what a button throws.
- * The ticket list follows by itself: the server signals every change.
+ * RPC wrappers that surface refusals through the shared action error banner
+ * and return whether the call succeeded so inline inputs know when to clear.
  */
 function useTicketActions(): TicketActions {
   const rpc = useRpc<typeof rpcContract>();
@@ -73,11 +152,12 @@ function useTicketActions(): TicketActions {
     () => ({
       close: async (ticketId) => {
         try {
-          // `closed: false` is a ticket that is already gone; the list shows that.
           await rpc.call("ticket_close", { ticketId });
           clearActionError();
+          return true;
         } catch (cause) {
           reportActionError(`Could not close ${ticketId}: ${messageOf(cause)}`);
+          return false;
         }
       },
       retry: async (ticketId) => {
@@ -85,11 +165,42 @@ function useTicketActions(): TicketActions {
           const result = await rpc.call("ticket_retry", { ticketId });
           if (result.retried) {
             clearActionError();
-          } else {
-            reportActionError(result.reason ?? `Could not try ${ticketId} again.`);
+            return true;
           }
+          reportActionError(result.reason ?? `Could not try ${ticketId} again.`);
+          return false;
         } catch (cause) {
           reportActionError(`Could not try ${ticketId} again: ${messageOf(cause)}`);
+          return false;
+        }
+      },
+      reply: async (ticketId, text) => {
+        try {
+          const result = await rpc.call("ticket_reply", { ticketId, text });
+          if (result.delivered) {
+            clearActionError();
+            return true;
+          }
+          reportActionError(result.reason ?? `Could not reply to ${ticketId}.`);
+          return false;
+        } catch (cause) {
+          reportActionError(`Could not reply to ${ticketId}: ${messageOf(cause)}`);
+          return false;
+        }
+      },
+      contextAction: async (action) => {
+        try {
+          const result = await rpc.call("orchestrator_context_action", { action });
+          if (result.ok) {
+            clearActionError();
+            requestInbox(rpc);
+            return true;
+          }
+          reportActionError(result.reason ?? `Could not ${action} chat context.`);
+          return false;
+        } catch (cause) {
+          reportActionError(`Could not ${action} chat context: ${messageOf(cause)}`);
+          return false;
         }
       },
     }),
@@ -97,4 +208,37 @@ function useTicketActions(): TicketActions {
   );
 }
 
-export { closeLabel, retryLabel, STAGE_LABEL, type TicketActions, useTicketActions, useTickets };
+/** Shared app-wide map of open tickets by worker thread id for sidebar row metadata. */
+function useTicketRowData(
+  _input: ExperimentalThreadRowMetadataDataInput,
+): ReadonlyMap<string, TicketView> {
+  const { tickets } = useTickets();
+  return useMemo(() => {
+    const byWorker = new Map<string, TicketView>();
+    for (const ticket of tickets ?? []) {
+      if (ticket.workerThreadId !== null) {
+        byWorker.set(ticket.workerThreadId, ticket);
+      }
+    }
+    return byWorker;
+  }, [tickets]);
+}
+
+export {
+  acceptLabel,
+  closeLabel,
+  compareByUrgency,
+  formatRelativeTime,
+  isHttpUrl,
+  NOTICE_MODE_LABEL,
+  OUTCOME_LABEL,
+  retryLabel,
+  STAGE_LABEL,
+  stopLabel,
+  type TicketActions,
+  useInbox,
+  useTicketActions,
+  useTicketRowData,
+  useTickets,
+  useTriageBadge,
+};

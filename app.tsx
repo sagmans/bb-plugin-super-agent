@@ -1,18 +1,52 @@
 /**
- * The plugin's UI in bb: a Super Agent section in the sidebar, and Close
- * and Try again buttons in the header of each worker thread. There is no
- * page: the Super Agent chat and every worker are regular bb threads, so
- * bb's own thread list, chat and approval prompts serve them.
+ * The plugin's UI in bb:
+ * - Dedicated Triage Inbox `navPanel` with live Needs-you badge for 10-50 projects.
+ * - Compact sidebar footer disclosure for quick chat + top-3 urgent access.
+ * - Native worker thread surfaces: row metadata badges, context-card rows, and
+ *   Accept / Stop / Retry header actions.
+ * - Native settings section with host provider/model/permission pickers.
  */
 
-import { definePluginApp } from "@get-bb/plugin-sdk/app";
+import {
+  definePluginApp,
+  experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
+} from "@get-bb/plugin-sdk/app";
+import { ProfileSettingsSection } from "@/components/profile-settings-section.tsx";
 import { SuperAgentSection } from "@/components/super-agent-section.tsx";
+import { TicketContextCardRow, TicketRowMetadata } from "@/components/thread-surfaces.tsx";
+import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
 import { isSectionHidden } from "@/lib/section-visibility.ts";
 import { closeTicketAction, retryTicketAction } from "@/lib/thread-actions.ts";
-import { ORCHESTRATOR_TITLE, SIDEBAR_SECTION_ICON, SIDEBAR_SECTION_ID } from "./src/constants.ts";
+import { useTicketRowData, useTriageBadge } from "@/lib/tickets.ts";
+import {
+  INBOX_PANEL_ICON,
+  INBOX_PANEL_ID,
+  INBOX_PANEL_PATH,
+  INBOX_PANEL_TITLE,
+  ORCHESTRATOR_TITLE,
+  SETTINGS_SECTION_PROFILES_ID,
+  SIDEBAR_SECTION_ICON,
+  SIDEBAR_SECTION_ID,
+  THREAD_CONTEXT_CARD_ROW_ID,
+  THREAD_ROW_METADATA_ID,
+} from "./src/constants.ts";
+
+const ROW_METADATA_ORDER = 20;
+const CONTEXT_CARD_ORDER = 35;
 
 const pluginApp = definePluginApp((app) => {
+  app.slots.navPanel({
+    id: INBOX_PANEL_ID,
+    title: INBOX_PANEL_TITLE,
+    icon: INBOX_PANEL_ICON,
+    path: INBOX_PANEL_PATH,
+    component: TriageInbox,
+    headerContent: TriageHeaderActions,
+    // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this navPanel field experimental_useBadge.
+    experimental_useBadge: useTriageBadge,
+  });
+
   const section = app.experimental_sidebarFooter.register({
     kind: "disclosure",
     id: SIDEBAR_SECTION_ID,
@@ -20,21 +54,39 @@ const pluginApp = definePluginApp((app) => {
     icon: SIDEBAR_SECTION_ICON,
     component: SuperAgentSection,
   });
-  // bb forgets an open footer section at each load. The section is the
-  // Super Agent's own place in the sidebar, so it opens again unless the
-  // user hid it.
   if (!isSectionHidden()) {
     section.open();
   }
-  // A header button cannot show why its call was refused. The section
-  // can, so a failure opens it; the listener lives as long as the app.
   subscribeActionError(() => {
     if (currentActionError() !== null) {
       section.open();
     }
   });
+
   app.slots.experimental_threadAction(retryTicketAction);
   app.slots.experimental_threadAction(closeTicketAction);
+
+  app.slots.experimental_threadRowMetadata({
+    id: THREAD_ROW_METADATA_ID,
+    order: ROW_METADATA_ORDER,
+    useData: useTicketRowData,
+    component: TicketRowMetadata,
+  });
+
+  app.slots.experimental_threadContextCardRow({
+    id: THREAD_CONTEXT_CARD_ROW_ID,
+    group: ROW_GROUPS.environment,
+    order: CONTEXT_CARD_ORDER,
+    component: TicketContextCardRow,
+  });
+
+  app.slots.settingsSection({
+    id: SETTINGS_SECTION_PROFILES_ID,
+    title: "Agent profiles",
+    description:
+      "Choose the provider, model, reasoning effort, and permission ceiling for worker threads and the Super Agent router chat.",
+    component: ProfileSettingsSection,
+  });
 });
 
 export default pluginApp;
