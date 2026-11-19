@@ -15,7 +15,9 @@
     },
     "server": "./server.ts",
     "app": "./app.tsx",
-    "skills": []
+    "skills": [
+      "skills"
+    ]
   },
   "scripts": {
     "lint": "biome check --error-on-warnings .",

@@ -23,13 +23,17 @@ The idea comes from
 4. Before each turn ends, the worker reports `ready`, `question`,
    `blocked`, `failed`, or `dropped`. A `ready` report names a delivery (a
    pull request, a branch, or a file) when there is a result to review.
-5. When the worker turn ends, the plugin posts a notice in the chat and
-   shows the ticket under **Needs you**. Two results take less attention:
+5. When the worker turn ends, the ticket updates in the **Triage Inbox** and
+   under **Needs you**. In `batched` mode (default), an idle router gets the
+   first notice immediately while follow-on bursts fold into one digest; in
+   `inbox-only` mode, no chat turn is spent and you triage straight from the
+   inbox. Two results take less attention:
    - `ready` with no delivery: the ticket closes itself with one notice;
    - `dropped`: the ticket closes with no notice.
-6. You answer in the chat. The orchestrator passes the answer to the
-   worker. You close the ticket from the chat or with **Close**. You can
-   also open the worker thread and write there, as in any bb thread.
+6. You can answer directly inside the **Triage Inbox** card (sent straight to
+   the worker without spending a router turn), reply in the Super Agent chat,
+   or open the worker thread and write there. Accept ready results with
+   **Accept** or stop active work with a confirmed **Stop**.
 7. A later message about a closed ticket resumes it with the same worker,
    so the work continues with the context it has. bb removes the worktree
    of a released worker; the resume restores it first. A worker that
@@ -56,19 +60,38 @@ of the routing note.
 
 ## In bb
 
-The plugin adds no page. It uses bb's own thread list and adds two small
-parts:
+The plugin integrates with bb across six native surfaces, all backed by one
+shared inbox state feed:
 
-- **Sidebar section.** The **Super Agent** button at the bottom of the
-  sidebar opens a section with one row that opens the chat. Below it are
-  only the tickets that wait on you, and one line that counts the tickets
-  at work. The section opens when bb loads. **Hide this section** keeps it
-  closed at the next loads too, on this device; **Open this section at
-  start** undoes that. The chat is also a thread under **Pinned**.
-- **Thread header buttons.** A worker thread of an open ticket shows
-  **Close T-n**. A ticket that failed or is blocked also shows **Try T-n
-  again**. When such a button fails, the section opens and shows the
-  reason.
+- **Triage Inbox panel (`Super Agent` in the main nav).** Shows an urgent count
+  badge for tickets waiting on you. Inside the panel:
+  - a health strip with active/queued worker slots, notice delivery mode, and
+    a live router context meter with one-click **Compact** and **Clear**
+    actions;
+  - **Needs you**, **In flight**, and **Closed** tabs, plus project and search
+    filters so 20–50 projects stay scannable;
+  - actionable ticket cards with Markdown summaries, worker questions,
+    clickable delivery links, Linear issue badges, an inline reply or resume
+    box that messages the worker directly without waking the router, and
+    **Accept** vs confirmed **Stop** controls.
+- **Sidebar footer section.** The **Super Agent** button at the bottom of the
+  sidebar opens a compact section with quick buttons for **Open chat** and the
+  **Triage Inbox**, up to three urgent tickets (with an overflow link to the
+  inbox), and one quiet count line for in-flight workers. **Hide this section**
+  keeps it closed across loads on this device; **Open this section at start**
+  undoes that. The chat is also a thread under **Pinned**.
+- **Thread list row badges.** Each worker thread row shows its ticket id and
+  stage inline alongside the thread title.
+- **Thread context card row.** Inside a worker thread, the context card shows
+  the ticket id, stage, summary, and delivery link or reference.
+- **Thread header buttons.** A worker thread of an open ticket shows **Accept
+  T-n** when ready or **Stop T-n** when active or waiting. A ticket that failed
+  or is blocked also shows **Try T-n again**. When a button fails, the reason
+  is reported in the UI.
+- **Native settings pickers.** Under **Settings → Super Agent → Agent
+  profiles**, host provider, model, reasoning effort, and permission pickers
+  configure both workers and the Super Agent router chat without typing raw
+  identifiers.
 
 A worker is a regular thread of its project:
 
@@ -85,17 +108,23 @@ A worker is a regular thread of its project:
 
 ## Settings
 
-| Setting                      | Default                  | Purpose                                                                  |
-| ---------------------------- | ------------------------ | ------------------------------------------------------------------------ |
-| `maxConcurrentWorkers`       | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue. |
-| `workerPermissionMode`       | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.          |
-| `workerProvider`             | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.    |
-| `workerModel`                | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                              |
-| `workerReasoningEffort`      | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                   |
-| `orchestratorPermissionMode` | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                |
-| `newProjectRoot`             | `~/super-agent-projects` | Absolute folder for new projects.                                        |
-| `newProjectHostId`           | empty                    | bb host for new projects. Empty: the plugin finds the bb server machine. |
-| `linearTracking`             | `false`                  | Workers keep a Linear issue for their ticket. See Linear tracking.       |
+| Setting                           | Default                  | Purpose                                                                       |
+| --------------------------------- | ------------------------ | ----------------------------------------------------------------------------- |
+| `maxConcurrentWorkers`            | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue.      |
+| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.               |
+| `workerProvider`                  | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.         |
+| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                                   |
+| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                        |
+| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                     |
+| `orchestratorProvider`            | empty                    | Optional bb provider for a new Super Agent chat. Empty: bb's default.         |
+| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.     |
+| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: bb's default.    |
+| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.              |
+| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`. |
+| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                |
+| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                             |
+| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.      |
+| `linearTracking`                  | `false`                  | Workers keep a Linear issue for their ticket. See Linear tracking.            |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5
@@ -188,8 +217,14 @@ that needs only an answer gets no issue.
 ## CLI
 
 ```sh
-bb super-agent status          # orchestrator, busy slots, open tickets
-bb super-agent status --json
+bb super-agent status                  # workers, notice mode, context, open tickets
+bb super-agent status --json           # full inbox snapshot as JSON
+bb super-agent show T-12               # full ticket details, request, delivery
+bb super-agent show T-12 --json
+bb super-agent close T-12              # accept ready work or stop an open ticket
+bb super-agent retry T-12              # retry a failed or blocked ticket
+bb super-agent reset-context           # compact the idle router thread
+bb super-agent reset-context --clear   # clear the router window cleanly
 ```
 
 ## Security model
@@ -213,6 +248,11 @@ bb super-agent status --json
   against thread metadata. After the plugin records its orchestrator, a
   thread that only claims the orchestrator role gets no tools. A known
   worker never gets them.
+- The orchestrator is stateless across turns: every turn receives a bounded,
+  quoted live open-ticket index in its instructions, so compacting or clearing
+  its conversation never loses ticket state. Compact summaries stay short on
+  list calls and notices; full request and summary text is loaded on demand
+  with `super_agent_ticket_detail`.
 - A notice starts with a tag that holds a random key made for each
   install. Workers never see the key. Text that others wrote (worker
   reports, titles, project names, paths, and remotes) reaches the
@@ -328,7 +368,7 @@ Then it runs the notice cases:
   are not lost;
 - a notice for a deleted orchestrator is not sent again.
 
-Last, it runs the retry cases:
+Last, it runs the retry, stateless router, and coalescing cases:
 
 - a retry runs a failed turn again;
 - a retry tells an idle worker to continue;
@@ -340,6 +380,14 @@ Last, it runs the retry cases:
 - a retry never passes the worker limit;
 - a retry is refused while bb holds its own rerun of the turn;
 - a retry that bb queues keeps the ticket at work;
-- a retry by RPC gets the refusal as text.
+- a retry by RPC gets the refusal as text;
+- the live open-ticket index is injected and quoted on every router turn;
+- compact ticket lists stay short while the detail tool returns full text;
+- project discovery filters by query and notes truncation;
+- idle router context hygiene compacts once and supports manual clear;
+- orchestrator profile settings apply on spawn, and inbox replies message
+  workers without waking the router;
+- burst completions fold into one digest notice, `inbox-only` sends zero chat
+  turns, and slow notice delivery never delays draining queued tickets.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

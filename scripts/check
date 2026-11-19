@@ -20,6 +20,6 @@ run_step 'smoke scenario' "$local_timeout" npm run smoke
 run_step 'dependency audit' "$network_timeout" npm run audit
 run_step 'shell analysis' "$local_timeout" shellcheck -x scripts/check .githooks/pre-commit.d/* .githooks/pre-push.d/*
 run_step 'shell format' "$local_timeout" shfmt -d -i 2 scripts/check .githooks/pre-commit.d .githooks/pre-push.d
-run_step 'static analysis' "$local_timeout" semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src scripts
-run_step 'markdown' "$local_timeout" markdownlint-cli2 --config .githooks/lib/markdownlint.jsonc README.md PLUGIN_OVERVIEW.md
+run_step 'static analysis' "$local_timeout" semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src components lib scripts
+run_step 'markdown' "$local_timeout" markdownlint-cli2 --config .githooks/lib/markdownlint.jsonc README.md PLUGIN_OVERVIEW.md skills/super-agent/SKILL.md
 printf 'All project checks passed.\n'

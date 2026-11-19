@@ -82,6 +82,13 @@
           "style": { "noDefaultExport": "off" }
         }
       }
+    },
+    {
+      // Biome's Markdown formatter does not parse YAML frontmatter and inserts
+      // blank lines that break bb's skill loader. markdownlint-cli2 checks
+      // these files in scripts/check instead.
+      "includes": ["skills/**/SKILL.md"],
+      "formatter": { "enabled": false }
     }
   ],
   "javascript": { "formatter": { "quoteStyle": "double" } },
