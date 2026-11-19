@@ -87,7 +87,14 @@ function matchesFilters(ticket: TicketView, project: string, search: string): bo
   if (needle === "") {
     return true;
   }
-  const haystack = [ticket.id, ticket.title, ticket.projectName, ticket.issue, ticket.summary]
+  const haystack = [
+    ticket.id,
+    ticket.displayKey,
+    ...ticket.issues,
+    ticket.title,
+    ticket.projectName,
+    ticket.summary,
+  ]
     .filter((value): value is string => value !== null)
     .join(" ")
     .toLowerCase();

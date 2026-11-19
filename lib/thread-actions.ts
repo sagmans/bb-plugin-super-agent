@@ -57,7 +57,7 @@ const retryTicketAction: PluginThreadActionRegistration<WorkerTickets> = {
       return null;
     }
     return {
-      label: retryLabel(ticket.id),
+      label: retryLabel(ticket.displayKey),
       icon: THREAD_ACTION_RETRY_ICON,
       run: async () => {
         await data.retry(ticket.id);
@@ -81,7 +81,7 @@ const closeTicketAction: PluginThreadActionRegistration<WorkerTickets> = {
     }
     const isReady = ticket.stage === "ready";
     return {
-      label: isReady ? acceptLabel(ticket.id) : stopLabel(ticket.id),
+      label: isReady ? acceptLabel(ticket.displayKey) : stopLabel(ticket.displayKey),
       icon: isReady ? THREAD_ACTION_CLOSE_ICON : SIDEBAR_SECTION_HIDE_ICON,
       run: async () => {
         await data.close(ticket.id);

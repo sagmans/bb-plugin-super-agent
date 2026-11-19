@@ -85,7 +85,7 @@ function QuickReplyForm({
     [draft, sending, onReply, ticket.id],
   );
 
-  const replyLabel = `Reply to ${ticket.id}`;
+  const replyLabel = `Reply to ${ticket.displayKey}`;
   return (
     <form className="flex items-center gap-2" onSubmit={handleSubmit}>
       <Input
@@ -224,6 +224,35 @@ function stageBadgeText(ticket: TicketView): string {
   return STAGE_LABEL[ticket.stage];
 }
 
+/** Renders the Linear-primary ticket identity, muted internal `T-n`, and any extra issue chips. */
+function TicketIdentityBadges({ ticket }: { ticket: TicketView }) {
+  const linked = ticket.issues.length > 0;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span
+        className={
+          linked
+            ? "rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground"
+            : "font-mono text-xs font-medium text-muted-foreground"
+        }
+      >
+        {ticket.displayKey}
+      </span>
+      {linked ? <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span> : null}
+      {ticket.issues.length > 1
+        ? ticket.issues.slice(1).map((issueId) => (
+            <span
+              key={issueId}
+              className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+            >
+              {issueId}
+            </span>
+          ))
+        : null}
+    </div>
+  );
+}
+
 function TriageTicketCard({
   ticket,
   onOpenThread,
@@ -236,18 +265,13 @@ function TriageTicketCard({
     <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-mono text-xs font-medium text-muted-foreground">{ticket.id}</span>
+          <TicketIdentityBadges ticket={ticket} />
           <span
             className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs ${STAGE_BADGE_CLASS[ticket.stage]}`}
           >
             {stageBadgeText(ticket)}
           </span>
           <span className="truncate text-xs text-muted-foreground">{ticket.projectName}</span>
-          {ticket.issue === null ? null : (
-            <span className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-              {ticket.issue}
-            </span>
-          )}
         </div>
         <span className="shrink-0 text-xs text-muted-foreground">
           {formatRelativeTime(ticket.updatedAt)}

@@ -40,16 +40,17 @@ function TicketRowMetadata({ thread, data }: ExperimentalThreadRowMetadataProps<
   if (ticket === undefined) {
     return null;
   }
-  const suffix = ticket.issue === null ? STAGE_LABEL[ticket.stage] : ticket.issue;
-  const tooltip = `${ticket.id} · ${STAGE_LABEL[ticket.stage]}${ticket.issue === null ? "" : ` · ${ticket.issue}`}`;
+  const internalSuffix = ticket.issues.length === 0 ? "" : ` (${ticket.id})`;
+  const issuesSuffix = ticket.issues.length > 1 ? ` · ${ticket.issues.join(", ")}` : "";
+  const tooltip = `${ticket.displayKey}${internalSuffix} · ${STAGE_LABEL[ticket.stage]}${issuesSuffix}`;
   return (
     <span
       className={`inline-flex items-center gap-1 text-xs ${rowToneClass(ticket)}`}
       title={tooltip}
     >
       <Icon name={SIDEBAR_SECTION_ICON} className="size-3 shrink-0" />
-      <span className="font-mono">{ticket.id}</span>
-      <span>· {suffix}</span>
+      <span className="font-mono">{ticket.displayKey}</span>
+      <span>· {STAGE_LABEL[ticket.stage]}</span>
     </span>
   );
 }
@@ -76,20 +77,22 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
   }
   const delivery = ticket.delivery?.trim() ?? null;
   const deliveryClickable = delivery !== null && isHttpUrl(delivery);
+  const issuesText = ticket.issues.join(", ");
+  const issuesPrefix = ticket.issues.length === 1 ? "Issue" : "Issues";
   return (
     <div className="contents">
       <ThreadContextCardRow
         icon={SIDEBAR_SECTION_ICON}
-        label={`${ticket.id} · ${STAGE_LABEL[ticket.stage]}`}
+        label={`${ticket.displayKey} · ${STAGE_LABEL[ticket.stage]}`}
         trailing="Inbox"
-        title={`Open ${ticket.id} in Super Agent Triage Inbox`}
+        title={`Open ${ticket.displayKey} (${ticket.id}) in Super Agent Triage Inbox`}
         onClick={openInbox}
       />
-      {ticket.issue === null ? null : (
+      {ticket.issues.length === 0 ? null : (
         <ThreadContextCardRow
           icon={ISSUE_ICON}
-          label={`Issue ${ticket.issue}`}
-          title={`Tracked issue ${ticket.issue}`}
+          label={`${issuesPrefix} ${issuesText}`}
+          title={`Tracked Linear ${issuesPrefix.toLowerCase()} for ${ticket.id}: ${issuesText}`}
         />
       )}
       {delivery === null ? null : (
@@ -119,7 +122,7 @@ function TicketContextSegmentSummary({ threadId }: ExperimentalThreadContextSegm
     return null;
   }
   const delivery = ticket.delivery?.trim() ?? null;
-  const label = `${ticket.id} · ${STAGE_LABEL[ticket.stage]}`;
+  const label = `${ticket.displayKey} · ${STAGE_LABEL[ticket.stage]}`;
   return (
     <Button
       size="sm"

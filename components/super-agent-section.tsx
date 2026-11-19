@@ -69,7 +69,7 @@ function SidebarCloseControl({
         size="icon"
         variant="ghost"
         className="size-7 shrink-0"
-        aria-label={acceptLabel(ticket.id)}
+        aria-label={acceptLabel(ticket.displayKey)}
         onClick={handleClose}
       >
         <Icon name={THREAD_ACTION_CLOSE_ICON} className="size-3.5" />
@@ -93,7 +93,7 @@ function SidebarCloseControl({
       size="icon"
       variant="ghost"
       className="size-7 shrink-0"
-      aria-label={stopLabel(ticket.id)}
+      aria-label={stopLabel(ticket.displayKey)}
       onClick={startConfirm}
     >
       <Icon name={SIDEBAR_SECTION_HIDE_ICON} className="size-3.5" />
@@ -126,14 +126,14 @@ function NeedsYouRow({
         onClick={handleOpen}
       >
         <span className="truncate text-sm">
-          <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span>
+          <span className="font-mono text-xs text-muted-foreground">{ticket.displayKey}</span>
           {` ${ticket.title}`}
         </span>
         <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
           <span className="truncate">
             {STAGE_LABEL[ticket.stage]} · {ticket.projectName}
           </span>
-          {ticket.issue === null ? null : <span className="shrink-0">· {ticket.issue}</span>}
+          {ticket.issues.length === 0 ? null : <span className="shrink-0">· {ticket.id}</span>}
         </span>
       </button>
       {ticket.canRetry ? (
@@ -141,7 +141,7 @@ function NeedsYouRow({
           size="icon"
           variant="ghost"
           className="size-7 shrink-0"
-          aria-label={retryLabel(ticket.id)}
+          aria-label={retryLabel(ticket.displayKey)}
           onClick={handleRetry}
         >
           <Icon name={THREAD_ACTION_RETRY_ICON} className="size-3.5" />
