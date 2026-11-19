@@ -71,8 +71,9 @@ function NeedsYouRow({
         onClick={handleOpen}
       >
         <span className="truncate text-sm">
-          <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span>{" "}
-          {ticket.title}
+          <span className="font-mono text-xs text-muted-foreground">{ticket.id}</span>
+          {/* The space is in a template: with a quoted space after the id, the push hook's complexity check counted the rest of the file into this function. Run it before a change here. */}
+          {` ${ticket.title}`}
         </span>
         <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
           <span className="truncate">
@@ -132,8 +133,11 @@ function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
     rememberSectionHidden();
     dismiss();
   }, [dismiss]);
+  // An element that takes no box of its own, not a fragment: with a
+  // fragment here, the push hook's complexity check counted the rest of
+  // the file into this function. Run it before a change here.
   return (
-    <>
+    <div className="contents">
       {hidden ? (
         <Button
           size="icon"
@@ -154,7 +158,7 @@ function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
       >
         <Icon name={SIDEBAR_SECTION_HIDE_ICON} className="size-3.5" />
       </Button>
-    </>
+    </div>
   );
 }
 /**
