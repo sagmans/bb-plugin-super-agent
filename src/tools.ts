@@ -12,12 +12,14 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  DEFAULT_PROJECTS_LISTED,
   ISSUE_ID_EXAMPLE,
   ISSUE_ID_PATTERN,
-  MAX_CLOSED_TICKETS_LISTED,
   MAX_DELIVERY_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_NOTE_WORDS,
+  MAX_PROJECT_QUERY_LENGTH,
+  MAX_PROJECTS_LISTED,
   MAX_QUESTION_LENGTH,
   MAX_REQUEST_LENGTH,
   MAX_SUMMARY_LENGTH,
@@ -30,7 +32,6 @@ import {
   TOOL_DISPATCH,
   TOOL_PROJECTS,
   TOOL_REPORT,
-  TOOL_TICKETS,
   UNKNOWN_TICKET_ID,
   WORD_SEPARATOR_PATTERN,
   WORKER_TOOLS,
@@ -45,9 +46,8 @@ import {
 } from "./projects.ts";
 import { orchestratorInstructions, workerInstructions } from "./prompts.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { excerpt, REPORT_STATES, type Ticket } from "./ticket-model.ts";
+import { REPORT_STATES } from "./ticket-model.ts";
 import { registerTicketTools } from "./ticket-tools.ts";
-import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { ok, refuse, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, noticeTag, withoutKey } from "./untrusted.ts";
@@ -81,55 +81,37 @@ interface ToolContext extends ToolSettings {
   supervisor: Supervisor;
 }
 
-/**
- * One line per ticket; text others wrote is quoted as data, as in notices.
- * A closed ticket shows how it ended, so the orchestrator can tell an
- * accepted result from stopped work when the user comes back to it. An
- * open ticket never shows an outcome: a report sets it before the turn
- * ends, and the user's next message can still keep the ticket open.
- * The summary and delivery show only between turns (see
- * `hasCurrentResult`); they are how the user still gets a result whose
- * notice was lost, above all for a ticket that closed itself. The issue
- * shows at every stage: it names the ticket's record, not one result.
- */
-function ticketLine(ticket: Ticket, key: string): string {
-  const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
-  const stage = `${ticket.stage}${ended}`;
-  const issue = ticket.issue === null ? "" : ` | issue: ${asData(ticket.issue, key)}`;
-  const question = ticket.question === null ? "" : ` | question: ${asData(ticket.question, key)}`;
-  const result = hasCurrentResult(ticket) ? resultFields(ticket, key) : "";
-  return `${ticket.id} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${question}${result}`;
-}
-
-/** The summary and delivery of a ticket, as quoted data; the summary is cut to notice length. */
-function resultFields(ticket: Ticket, key: string): string {
-  const summary =
-    ticket.summary === null ? "" : ` | summary: ${asData(excerpt(ticket.summary), key)}`;
-  const delivery = ticket.delivery === null ? "" : ` | delivery: ${asData(ticket.delivery, key)}`;
-  return `${summary}${delivery}`;
-}
-
 function registerProjectsTool({ bb, store }: ToolContext): void {
   registerOrchestratorTool(bb, store, {
     name: TOOL_PROJECTS,
     description:
-      "List bb projects (id, name, path, git remote) so you can pick where a ticket runs.",
+      "List bb projects (id, name, path, git remote) so you can pick where a ticket runs. Pass optional query to filter by name, path or remote when many projects exist.",
     presentation: { label: { pending: "Listing projects", completed: "Listed projects" } },
-    parameters: z.object({}),
-    async run() {
-      const projects = await listProjects(bb.sdk);
+    parameters: z.object({
+      query: z.string().trim().max(MAX_PROJECT_QUERY_LENGTH).optional(),
+      limit: z.number().int().min(1).max(MAX_PROJECTS_LISTED).optional(),
+    }),
+    async run({ query, limit }) {
+      const { projects, total } = await listProjects(bb.sdk, {
+        query,
+        limit: limit ?? DEFAULT_PROJECTS_LISTED,
+      });
       if (projects.length === 0) {
-        return "No projects yet. Use newProjectName.";
+        return query
+          ? `No projects match ${asData(query, store.noticeKey)}. Retry without query or use newProjectName.`
+          : "No projects yet. Use newProjectName.";
       }
       // Names, paths and remotes come from repositories and their owners,
       // not from the plugin, so each reaches the orchestrator as quoted data.
       const key = store.noticeKey;
-      return projects
-        .map(
-          (project) =>
-            `${project.id} | ${asData(project.name, key)} | ${asData(project.path, key)} | ${asData(project.gitRemoteUrl, key)}`,
-        )
-        .join("\n");
+      const lines = projects.map(
+        (project) =>
+          `${project.id} | ${asData(project.name, key)} | ${asData(project.path, key)} | ${asData(project.gitRemoteUrl, key)}`,
+      );
+      if (total > projects.length) {
+        lines.push(`Showing ${projects.length} of ${total} projects. Pass query to narrow down.`);
+      }
+      return lines.join("\n");
     },
   });
 }
@@ -170,30 +152,6 @@ function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: Too
       const where = project.created ? `new project ${name}` : `project ${name}`;
       const stage = ticket.stage === "queued" ? "queued (all worker slots busy)" : ticket.stage;
       return `${ticket.id} ${stage} in ${where}. End your turn; a notice arrives when the worker needs the user.`;
-    },
-  });
-}
-
-function registerTicketsTool({ bb, store }: ToolContext): void {
-  registerOrchestratorTool(bb, store, {
-    name: TOOL_TICKETS,
-    description:
-      "Show open tickets and the most recently closed ones. Use it to answer the user, never to wait for a worker.",
-    presentation: {
-      label: { pending: "Reading tickets", completed: "Read tickets" },
-      suppress: true,
-    },
-    parameters: z.object({}),
-    run() {
-      const open = store.openTickets();
-      const closed = store.recentlyClosed(MAX_CLOSED_TICKETS_LISTED);
-      const line = (ticket: Ticket) => ticketLine(ticket, store.noticeKey);
-      return [
-        `Open (${open.length}):`,
-        ...(open.length === 0 ? ["(none)"] : open.map(line)),
-        `Recently closed (${closed.length}):`,
-        ...(closed.length === 0 ? ["(none)"] : closed.map(line)),
-      ].join("\n");
     },
   });
 }
@@ -268,7 +226,11 @@ function registerToolSelection({ bb, store, linearTracking }: ToolContext): void
       return {
         tools: [...ORCHESTRATOR_TOOLS],
         skills: [],
-        instructions: orchestratorInstructions(noticeTag(store.noticeKey)),
+        instructions: orchestratorInstructions(
+          noticeTag(store.noticeKey),
+          store.openTickets(),
+          store.noticeKey,
+        ),
       };
     }
     const knownTicket = store.openTicketByWorker(context.thread.id);
@@ -297,7 +259,6 @@ function registerTools(
   const context: ToolContext = { bb, store, supervisor, ...settings };
   registerProjectsTool(context);
   registerDispatchTool(context);
-  registerTicketsTool(context);
   registerTicketTools(context);
   registerReportTool(context);
   registerToolSelection(context);

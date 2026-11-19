@@ -7,16 +7,70 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  MAX_CLOSED_TICKETS_LISTED,
+  MAX_DETAIL_REQUEST_EXCERPT,
   MAX_MESSAGE_LENGTH,
   TICKET_ID_PATTERN,
   TOOL_CLOSE,
+  TOOL_DETAIL,
   TOOL_MESSAGE,
   TOOL_RETRY,
+  TOOL_TICKETS,
 } from "./constants.ts";
 import type { Supervisor } from "./supervisor.ts";
+import { SupervisorError } from "./supervisor-error.ts";
+import { cardExcerpt, excerpt, type Ticket } from "./ticket-model.ts";
+import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { registerOrchestratorTool } from "./tool-guard.ts";
-import { withoutKey } from "./untrusted.ts";
+import { asData, withoutKey } from "./untrusted.ts";
+
+/** One compact line per ticket for `super_agent_tickets`, quoting every untrusted value. */
+function ticketLine(ticket: Ticket, key: string): string {
+  const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
+  const stage = `${ticket.stage}${ended}`;
+  const issue = ticket.issue === null ? "" : ` | issue: ${asData(ticket.issue, key)}`;
+  const question = ticket.question === null ? "" : ` | question: ${asData(ticket.question, key)}`;
+  const result = hasCurrentResult(ticket) ? resultFields(ticket, key) : "";
+  return `${ticket.id} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${question}${result}`;
+}
+
+/** Compact summary preview and delivery of a ticket; full text stays behind `super_agent_ticket_detail`. */
+function resultFields(ticket: Ticket, key: string): string {
+  const preview = cardExcerpt(ticket.summary);
+  const truncated =
+    preview !== null && ticket.summary !== null && preview.length < ticket.summary.trim().length;
+  const summary =
+    preview === null
+      ? ""
+      : ` | summary: ${asData(preview, key)}${truncated ? ` (call ${TOOL_DETAIL} for full text)` : ""}`;
+  const delivery = ticket.delivery === null ? "" : ` | delivery: ${asData(ticket.delivery, key)}`;
+  return `${summary}${delivery}`;
+}
+
+function registerTicketsTool({ bb, store }: TicketToolContext): void {
+  registerOrchestratorTool(bb, store, {
+    name: TOOL_TICKETS,
+    description:
+      "Show open tickets and the most recently closed ones. Use it to answer the user, never to wait for a worker.",
+    presentation: {
+      label: { pending: "Reading tickets", completed: "Read tickets" },
+      suppress: true,
+    },
+    parameters: z.object({}),
+    run() {
+      const open = store.openTickets();
+      const closed = store.recentlyClosed(MAX_CLOSED_TICKETS_LISTED);
+      const line = (ticket: Ticket) => ticketLine(ticket, store.noticeKey);
+      return [
+        `Open (${open.length}):`,
+        ...(open.length === 0 ? ["(none)"] : open.map(line)),
+        `Recently closed (${closed.length}):`,
+        ...(closed.length === 0 ? ["(none)"] : closed.map(line)),
+      ].join("\n");
+    },
+  });
+}
 
 /** Checked before the store is read, so a malformed id never reaches a lookup. */
 const ticketIdSchema = z.string().regex(TICKET_ID_PATTERN, "Ticket ids look like T-12.");
@@ -72,8 +126,47 @@ function registerRetryTool({ bb, store, supervisor }: TicketToolContext): void {
   });
 }
 
-/** Registers every tool that acts on one existing ticket. */
+/** Renders one ticket's full stored fields as quoted data for on-demand orchestrator inspection. */
+function formatTicketDetail(ticket: Ticket, key: string): string {
+  const outcome = isOpen(ticket) || ticket.outcome === null ? "" : ` (${ticket.outcome})`;
+  const lines = [
+    `${ticket.id} [${ticket.stage}${outcome}]`,
+    `Title: ${asData(ticket.title, key)}`,
+    `Project: ${asData(ticket.projectName, key)}`,
+    `Issue: ${asData(ticket.issue, key)}`,
+    `Worker thread: ${asData(ticket.workerThreadId, key)}`,
+    `Delivery: ${asData(ticket.delivery, key)}`,
+    `Question: ${asData(ticket.question, key)}`,
+    `Summary: ${asData(ticket.summary, key)}`,
+    `Request: ${asData(excerpt(ticket.request, MAX_DETAIL_REQUEST_EXCERPT), key)}`,
+  ];
+  return lines.join("\n");
+}
+
+function registerDetailTool({ bb, store }: TicketToolContext): void {
+  registerOrchestratorTool(bb, store, {
+    name: TOOL_DETAIL,
+    description:
+      "Read the full stored summary, delivery, question, issue and request preview for one ticket.",
+    presentation: {
+      label: { pending: "Reading ticket details", completed: "Read ticket details" },
+      suppress: true,
+    },
+    parameters: z.object({ ticketId: ticketIdSchema }),
+    run({ ticketId }) {
+      const ticket = store.ticket(ticketId);
+      if (ticket === undefined) {
+        throw new SupervisorError(`No ticket ${ticketId}.`);
+      }
+      return formatTicketDetail(ticket, store.noticeKey);
+    },
+  });
+}
+
+/** Registers every tool that inspects or acts on tickets. */
 function registerTicketTools(context: TicketToolContext): void {
+  registerTicketsTool(context);
+  registerDetailTool(context);
   registerMessageTool(context);
   registerCloseTool(context);
   registerRetryTool(context);

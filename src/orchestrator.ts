@@ -1,13 +1,12 @@
 /**
  * Owns the one orchestrator thread: creating it, replacing it when it is
- * gone, and posting ticket notices into it. Notices are the only path from
- * worker text into the orchestrator, so this is also where that text is
- * framed as data.
+ * gone, delivering coalesced ticket notices via NoticeOutbox, and keeping
+ * its context window lean via OrchestratorContext.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { type RetryPolicy, withRetry } from "./backoff.ts";
-import { isThreadGone } from "./bb-errors.ts";
+import type { RetryPolicy } from "./backoff.ts";
+import { isRequestRefused, isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
   ORCHESTRATOR_BOOT_PROMPT,
   ORCHESTRATOR_MODE_SETTING_LABEL,
@@ -15,39 +14,89 @@ import {
   ROLE_ORCHESTRATOR,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
+import { type NoticeMode, NoticeOutbox } from "./notice-outbox.ts";
+import {
+  type ContextAction,
+  type ContextPolicy,
+  OrchestratorContext,
+  type OrchestratorContextView,
+} from "./orchestrator-context.ts";
 import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
-import { noticeText } from "./turn-notice.ts";
+import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
 /** What the plugin entry decides for the orchestrator. */
 interface OrchestratorSettings {
   /** How often, and how far apart, a notice is tried. */
   noticeRetry: RetryPolicy;
+  /** Burst window for coalescing rapid worker completions into one digest. */
+  noticeCoalesceMs: number;
+  /** Delivery mode read on each notice, because settings can change live. */
+  noticeMode: () => NoticeMode;
   /**
    * The most access a new chat may start with; see `startWithin`. Read at
    * each creation, because the setting can change while the plugin runs.
    */
   permissionCeiling: () => PermissionMode;
+  /** Optional provider/model/effort for a new Super Agent chat. */
+  profile: () => WorkerProfile;
+  /** Automatic idle context maintenance settings. */
+  contextPolicy: () => ContextPolicy;
+  contextResetPercent: () => number;
+  contextCooldownMs?: number;
+}
+
+/** Names the orchestrator profile settings when bb refuses a chat spawn that carried a profile. */
+function withOrchestratorProfileHint(cause: unknown, profile: WorkerProfile): unknown {
+  const named = describeProfile(profile);
+  const refused = cause instanceof Error && isRequestRefused(cause.cause);
+  if (named === "" || !refused) {
+    return cause;
+  }
+  return new SupervisorError(
+    `${reasonOf(cause)} The Super Agent settings name ${named}; bb refuses a value that it does not know in the same way.`,
+    { cause },
+  );
 }
 
 class Orchestrator {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
-  private readonly noticeRetry: RetryPolicy;
   private readonly permissionCeiling: () => PermissionMode;
+  private readonly profile: () => WorkerProfile;
+  private readonly noticeMode: () => NoticeMode;
+  private readonly outbox: NoticeOutbox;
+  private readonly context: OrchestratorContext;
   private ensuring: Promise<string> | null = null;
 
-  constructor(
-    bb: BbPluginApi,
-    store: TicketStore,
-    { noticeRetry, permissionCeiling }: OrchestratorSettings,
-  ) {
+  constructor(bb: BbPluginApi, store: TicketStore, settings: OrchestratorSettings) {
     this.bb = bb;
     this.store = store;
-    this.noticeRetry = noticeRetry;
-    this.permissionCeiling = permissionCeiling;
+    this.permissionCeiling = settings.permissionCeiling;
+    this.profile = settings.profile;
+    this.noticeMode = settings.noticeMode;
+    this.outbox = new NoticeOutbox(bb, store, {
+      retry: settings.noticeRetry,
+      coalesceMs: settings.noticeCoalesceMs,
+      mode: settings.noticeMode,
+    });
+    this.context = new OrchestratorContext(bb, {
+      policy: settings.contextPolicy,
+      resetPercent: settings.contextResetPercent,
+      cooldownMs: settings.contextCooldownMs,
+    });
+  }
+
+  /** Returns the current notice delivery mode for the Inbox health bar and CLI. */
+  currentNoticeMode(): NoticeMode {
+    return this.noticeMode();
+  }
+
+  /** Drops any pending coalescing timer when bb unloads the plugin. */
+  dispose(): void {
+    this.outbox.dispose();
   }
 
   /**
@@ -63,69 +112,46 @@ class Orchestrator {
     return this.ensuring;
   }
 
-  /** Forgets an orchestrator that was deleted, so the next open creates a new one. */
-  async onDeleted(threadId: string): Promise<void> {
+  /** Tracks when the orchestrator begins a turn so burst notices wait instead of colliding. */
+  onActive(threadId: string): void {
     if (threadId === this.store.orchestratorThreadId) {
-      await this.store.setOrchestrator(null);
+      this.outbox.setOrchestratorActive(true);
     }
   }
 
   /**
-   * Posts one notice about a ticket. Queued behind an active turn so it
-   * never interrupts the user's conversation mid-reply. A send that fails
-   * in passing is tried again; a send that bb took but answered with an
-   * error can then arrive twice, which costs the user less than a result
-   * they never hear of.
+   * Called when a thread turns idle. If it is the orchestrator, releases
+   * any buffered digest notices and checks whether idle context hygiene is due.
    */
-  async notify(ticket: Ticket, note: string | null): Promise<void> {
-    const orchestrator = this.store.orchestratorThreadId;
-    if (orchestrator === null) {
-      // The ticket list still shows the ticket; the log explains the missing notice.
-      this.bb.log.warn(
-        withFields("notice skipped: no orchestrator", { ticketId: ticket.id, stage: ticket.stage }),
-      );
+  async onIdle(threadId: string): Promise<void> {
+    if (threadId !== this.store.orchestratorThreadId) {
       return;
     }
-    const text = noticeText(ticket, note, this.store.noticeKey);
-    const fields = { ticketId: ticket.id, orchestrator, stage: ticket.stage };
-    let attempts = 1;
-    try {
-      await withRetry(
-        this.noticeRetry,
-        {
-          // A new orchestrator has no use for a notice sent to the old one.
-          isPermanent: isThreadGone,
-          onRetry: ({ attempt, delayMs, cause }) => {
-            attempts = attempt + 1;
-            this.bb.log.warn(
-              withFields("notice delivery failed; trying again", {
-                ...fields,
-                attempt,
-                delayMs,
-                cause: String(cause),
-              }),
-            );
-          },
-        },
-        () =>
-          this.bb.sdk.threads.send({
-            threadId: orchestrator,
-            mode: "queue-if-active",
-            input: [{ type: "text", text, mentions: [] }],
-          }),
-      );
-    } catch (cause) {
-      // The ticket state is already saved, and the ticket list shows its
-      // summary and delivery even after the ticket closed itself, so a lost
-      // notice degrades to "ask for the tickets", not lost work.
-      this.bb.log.error(
-        withFields("notice delivery failed", {
-          ...fields,
-          attempts,
-          cause: String(cause),
-        }),
-      );
+    this.outbox.setOrchestratorActive(false);
+    await this.context.maintainIfNeeded(threadId);
+  }
+
+  /** Forgets an orchestrator that was deleted, so the next open creates a new one. */
+  async onDeleted(threadId: string): Promise<void> {
+    if (threadId === this.store.orchestratorThreadId) {
+      this.outbox.setOrchestratorActive(false);
+      await this.store.setOrchestrator(null);
     }
+  }
+
+  /** Queues one ticket notice through the coalescing outbox. */
+  notify(ticket: Ticket, note: string | null): Promise<void> {
+    return this.outbox.enqueue(ticket, note);
+  }
+
+  /** Reads the orchestrator thread's current token usage snapshot, or null when unavailable. */
+  readContext(): Promise<OrchestratorContextView | null> {
+    return this.context.read(this.store.orchestratorThreadId);
+  }
+
+  /** Runs an explicit compact or clear request on the orchestrator chat. */
+  applyContextAction(action: ContextAction): Promise<void> {
+    return this.context.apply(this.store.orchestratorThreadId, action);
   }
 
   private async findOrCreate(): Promise<string> {
@@ -167,22 +193,20 @@ class Orchestrator {
   }
 
   /**
-   * Starts the chat thread. The mode is always named: a thread that names
-   * none takes the mode its project last used, which can be `full`. When
-   * bb refuses every mode up to the ceiling, the refusal names the
-   * setting, and no chat starts with more access than the user chose.
-   * `startWithin` words every failure for the user, who reads it where
-   * they asked for the chat.
+   * Starts the chat thread with its configured permission ceiling and
+   * optional provider/model profile. Unusable profile values fail closed
+   * before calling bb.
    */
   private async spawn(projectId: string): Promise<string> {
     const ceiling = this.permissionCeiling();
+    const profile = this.profile();
     try {
       const thread = await startWithin({
         ceiling,
         subject: "the Super Agent chat",
         settingLabel: ORCHESTRATOR_MODE_SETTING_LABEL,
         log: this.bb.log,
-        fields: { projectId },
+        fields: { projectId, ...profile },
         start: (permissionMode) =>
           this.bb.sdk.threads.spawn({
             projectId,
@@ -192,15 +216,22 @@ class Orchestrator {
             // Pinned, so the chat keeps a fixed place at the top of bb's thread list.
             pinned: true,
             permissionMode,
+            ...profile,
             pluginMetadata: { role: ROLE_ORCHESTRATOR },
           }),
       });
       return thread.id;
     } catch (cause) {
+      const hinted = withOrchestratorProfileHint(cause, profile);
       this.bb.log.error(
-        withFields("orchestrator spawn failed", { projectId, ceiling, cause: String(cause) }),
+        withFields("orchestrator spawn failed", {
+          projectId,
+          ceiling,
+          ...profile,
+          cause: String(hinted),
+        }),
       );
-      throw cause;
+      throw hinted;
     }
   }
 }

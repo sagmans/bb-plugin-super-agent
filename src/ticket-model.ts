@@ -6,7 +6,12 @@
  */
 
 import { z } from "zod";
-import { ISSUE_ID_PATTERN, NOTICE_EXCERPT_LENGTH, NOTICE_KEY_BYTES } from "./constants.ts";
+import {
+  CARD_SUMMARY_EXCERPT_LENGTH,
+  ISSUE_ID_PATTERN,
+  NOTICE_EXCERPT_LENGTH,
+  NOTICE_KEY_BYTES,
+} from "./constants.ts";
 
 /** A stored key must be the hex form the plugin made, never an empty or crafted pattern. */
 const NOTICE_KEY_PATTERN = new RegExp(`^[0-9a-f]{${NOTICE_KEY_BYTES * 2}}$`, "u");
@@ -147,15 +152,23 @@ const stateSchema = z.object({
 });
 type PluginState = z.infer<typeof stateSchema>;
 
-/** Keeps stored summaries short, so one chatty worker cannot flood the orchestrator. */
-function excerpt(text: string): string {
+/** Keeps stored summaries bounded, so one chatty worker cannot flood storage. */
+function excerpt(text: string, limit: number = NOTICE_EXCERPT_LENGTH): string {
   const trimmed = text.trim();
-  return trimmed.length <= NOTICE_EXCERPT_LENGTH
-    ? trimmed
-    : `${trimmed.slice(0, NOTICE_EXCERPT_LENGTH)}…`;
+  return trimmed.length <= limit ? trimmed : `${trimmed.slice(0, limit)}…`;
+}
+
+/**
+ * Compact card preview for orchestrator lists and notices. Keeping inline
+ * summaries short protects the router's context window while the full stored
+ * summary stays available via `super_agent_ticket_detail` and the Triage Inbox.
+ */
+function cardExcerpt(text: string | null): string | null {
+  return text === null ? null : excerpt(text, CARD_SUMMARY_EXCERPT_LENGTH);
 }
 
 export {
+  cardExcerpt,
   excerpt,
   type NewTicket,
   PERSON_STAGES,
@@ -165,6 +178,7 @@ export {
   RETRY_STAGES,
   type ReportState,
   stateSchema,
+  TICKET_OUTCOMES,
   TICKET_STAGES,
   type Ticket,
   type TicketOutcome,

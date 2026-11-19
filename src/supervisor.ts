@@ -146,9 +146,7 @@ class Supervisor {
     try {
       ticket = await operation();
     } finally {
-      // The operation may have queued the ticket, and a failed one may have
-      // freed a slot. This runs outside the ticket's lock, because a launch
-      // settles its worker through the same lock.
+      // Runs outside the ticket's lock, because a launch settles through the same lock.
       await this.drainQueue();
     }
     return this.store.ticket(ticketId) ?? ticket;
@@ -165,20 +163,24 @@ class Supervisor {
     return ticket;
   }
 
-  /** A worker ended its turn: settle the stage, tell the orchestrator, free the slot. */
+  /** A worker ended its turn: settle the stage, free the slot immediately, and queue the notice. */
   async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
     if (this.control.isWaking(threadId)) {
-      // Not a turn end; see `WorkerControl.isWaking`.
       return;
     }
     const settled = await this.store.settleTurn(threadId, lastAssistantText);
     if (settled === undefined) {
       return;
     }
-    if (!endsQuietly(settled.ticket)) {
-      await this.orchestrator.notify(settled.ticket, settledNote(settled.ticket, settled.reported));
-    }
-    await this.releaseAndDrain(settled.ticket.id);
+    // Drain queued tickets immediately so slow notice retries never delay worker slots.
+    // Releasing a self-closed worker runs after notice delivery so a quick resume stays hot.
+    const notify = endsQuietly(settled.ticket)
+      ? Promise.resolve()
+      : this.orchestrator.notify(settled.ticket, settledNote(settled.ticket, settled.reported));
+    await Promise.all([
+      this.drainQueue(),
+      notify.then(() => this.control.releaseIfClosed(settled.ticket.id)),
+    ]);
   }
 
   /**
@@ -209,8 +211,10 @@ class Supervisor {
     }
     const cause = await failureCauseOf(this.bb, threadId);
     const named = cause === undefined ? undefined : await this.store.nameFailure(failedNow, cause);
-    await this.orchestrator.notify(named ?? failedNow, NOTE_TURN_FAILED);
-    await this.drainQueue();
+    await Promise.all([
+      this.drainQueue(),
+      this.orchestrator.notify(named ?? failedNow, NOTE_TURN_FAILED),
+    ]);
   }
 
   /**
@@ -224,10 +228,10 @@ class Supervisor {
     if (lost === undefined) {
       return;
     }
-    if (lost.result) {
-      await this.orchestrator.notify(lost.ticket, NOTE_WORKER_DELETED);
-    }
-    await this.drainQueue();
+    await Promise.all([
+      this.drainQueue(),
+      lost.result ? this.orchestrator.notify(lost.ticket, NOTE_WORKER_DELETED) : Promise.resolve(),
+    ]);
   }
 
   /** bb archived a thread; see `ArchivedWorkers.check`. */

@@ -16,6 +16,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   CONNECTED_HOST_STATUS,
   DEFAULT_PROJECT_ROOT_DIRNAME,
+  DEFAULT_PROJECTS_LISTED,
   HOST_PROBE_DIRNAME_PREFIX,
   MAX_PROJECT_NAME_LENGTH,
   MAX_PROJECTS_LISTED,
@@ -78,15 +79,43 @@ function toResolved(
   };
 }
 
+interface ProjectListResult {
+  projects: ProjectSummary[];
+  /** Total matching projects before the page cap, so callers know whether to filter. */
+  total: number;
+}
+
+interface ListProjectsOptions {
+  query?: string;
+  limit?: number;
+}
+
+/** Matches a project by case-insensitive substring on name, path, or git remote. */
+function matchesQuery(project: ProjectSummary, needle: string): boolean {
+  return (
+    project.name.toLowerCase().includes(needle) ||
+    (project.path?.toLowerCase().includes(needle) ?? false) ||
+    (project.gitRemoteUrl?.toLowerCase().includes(needle) ?? false)
+  );
+}
+
 /** Ordinary projects only: the personal project is where the orchestrator lives, not a work target. */
-async function listProjects(sdk: Sdk): Promise<ProjectSummary[]> {
-  const projects = await sdk.projects.list();
-  return projects.slice(0, MAX_PROJECTS_LISTED).map((project) => ({
-    id: project.id,
-    name: project.name,
-    path: defaultSource(project)?.path ?? null,
-    gitRemoteUrl: project.gitRemoteUrl,
-  }));
+async function listProjects(
+  sdk: Sdk,
+  { query, limit = DEFAULT_PROJECTS_LISTED }: ListProjectsOptions = {},
+): Promise<ProjectListResult> {
+  const all = (await sdk.projects.list())
+    .filter((project) => project.kind === "standard")
+    .map((project) => ({
+      id: project.id,
+      name: project.name ?? "",
+      path: defaultSource(project)?.path ?? null,
+      gitRemoteUrl: project.gitRemoteUrl,
+    }));
+  const needle = query?.trim().toLowerCase() ?? "";
+  const filtered = needle === "" ? all : all.filter((project) => matchesQuery(project, needle));
+  const cap = Math.min(MAX_PROJECTS_LISTED, Math.max(1, Math.floor(limit)));
+  return { projects: filtered.slice(0, cap), total: filtered.length };
 }
 
 async function resolveExistingProject(sdk: Sdk, projectId: string): Promise<ResolvedProject> {
@@ -166,16 +195,31 @@ function projectRoot(configured: string): string {
 }
 
 /**
- * The configured host, else the server's own machine found by probe. The
- * personal project has no source on a default install, so it cannot name a
- * host (seen while dogfooding).
+ * The configured host, else bb's own reported server host (`primaryHostId`),
+ * else a filesystem probe when the host omits it. Falling back to the probe
+ * keeps older bb builds and test harnesses working without guessing a host.
  */
-function resolveHostId(sdk: Sdk, configured: string, root: string): Promise<string> {
+async function resolveHostId(sdk: Sdk, configured: string, root: string): Promise<string> {
   const trimmed = configured.trim();
   if (trimmed !== "") {
-    return Promise.resolve(trimmed);
+    return trimmed;
+  }
+  const primary = await readPrimaryHostId(sdk);
+  if (primary !== null) {
+    return primary;
   }
   return probeServerHost(sdk, root);
+}
+
+/** Reads `primaryHostId` from bb's system config when available; null lets the probe run. */
+async function readPrimaryHostId(sdk: Sdk): Promise<string | null> {
+  try {
+    const config = await sdk.system.config();
+    const id = typeof config?.primaryHostId === "string" ? config.primaryHostId.trim() : "";
+    return id === "" ? null : id;
+  } catch {
+    return null;
+  }
 }
 
 /**

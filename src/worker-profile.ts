@@ -9,6 +9,9 @@
 
 import { reasonOf } from "./bb-errors.ts";
 import {
+  ORCHESTRATOR_EFFORT_SETTING_LABEL,
+  ORCHESTRATOR_MODEL_SETTING_LABEL,
+  ORCHESTRATOR_PROVIDER_SETTING_LABEL,
   WORKER_EFFORT_SETTING_LABEL,
   WORKER_MODEL_SETTING_LABEL,
   WORKER_PROFILE_VALUE_MAX_LENGTH,
@@ -31,16 +34,25 @@ interface WorkerProfile {
 /** The profile values as bb stores them: input from outside the plugin, of any type. */
 type StoredProfile = Record<keyof WorkerProfile, unknown>;
 
+type ProfileFieldSpec = readonly [keyof WorkerProfile, string, string];
+
 /**
  * Each profile field with its setting label and its name in a sentence.
  * The order is the order a failure text lists them in: from the widest
  * choice to the narrowest.
  */
-const PROFILE_FIELDS = [
+const WORKER_PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
   ["providerId", WORKER_PROVIDER_SETTING_LABEL, "provider"],
   ["model", WORKER_MODEL_SETTING_LABEL, "model"],
   ["reasoningLevel", WORKER_EFFORT_SETTING_LABEL, "reasoning effort"],
-] as const;
+];
+
+/** Same profile field validation for the Super Agent orchestrator thread. */
+const ORCHESTRATOR_PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
+  ["providerId", ORCHESTRATOR_PROVIDER_SETTING_LABEL, "provider"],
+  ["model", ORCHESTRATOR_MODEL_SETTING_LABEL, "model"],
+  ["reasoningLevel", ORCHESTRATOR_EFFORT_SETTING_LABEL, "reasoning effort"],
+];
 
 /**
  * The value one stored profile setting names, or `undefined` for "not
@@ -70,10 +82,10 @@ function profileValueOf(label: string, stored: unknown): string | undefined {
   return value;
 }
 
-/** The profile the stored settings name; throws for a value that cannot be used, see `profileValueOf`. */
-function workerProfileOf(stored: StoredProfile): WorkerProfile {
+/** Parses a stored profile against its role's setting labels, failing closed on unusable values. */
+function profileOf(stored: StoredProfile, fields: readonly ProfileFieldSpec[]): WorkerProfile {
   const profile: WorkerProfile = {};
-  for (const [field, label] of PROFILE_FIELDS) {
+  for (const [field, label] of fields) {
     const value = profileValueOf(label, stored[field]);
     if (value !== undefined) {
       profile[field] = value;
@@ -82,9 +94,19 @@ function workerProfileOf(stored: StoredProfile): WorkerProfile {
   return profile;
 }
 
+/** The worker profile the stored settings name; throws for a value that cannot be used. */
+function workerProfileOf(stored: StoredProfile): WorkerProfile {
+  return profileOf(stored, WORKER_PROFILE_FIELDS);
+}
+
+/** The orchestrator profile the stored settings name; throws for a value that cannot be used. */
+function orchestratorProfileOf(stored: StoredProfile): WorkerProfile {
+  return profileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
+}
+
 /** The set values of a profile in a sentence, such as `provider "a", model "b"`. */
 function describeProfile(profile: WorkerProfile): string {
-  return PROFILE_FIELDS.filter(([field]) => profile[field] !== undefined)
+  return WORKER_PROFILE_FIELDS.filter(([field]) => profile[field] !== undefined)
     .map(([field, , name]) => `${name} ${JSON.stringify(profile[field])}`)
     .join(", ");
 }
@@ -101,4 +123,10 @@ function profileForLog(read: () => WorkerProfile): WorkerProfile | { unusable: s
   }
 }
 
-export { describeProfile, profileForLog, type WorkerProfile, workerProfileOf };
+export {
+  describeProfile,
+  orchestratorProfileOf,
+  profileForLog,
+  type WorkerProfile,
+  workerProfileOf,
+};

@@ -1,17 +1,16 @@
 /**
- * Super Agent backend entry. Wires the ticket store, the orchestrator, the
- * supervisor that turns tickets into worker threads, the agent
- * tools, the thread lifecycle events that bring results back, and the
- * RPC/CLI surfaces the UI and the operator use.
+ * Super Agent backend entry. Wires the ticket store, the stateless
+ * orchestrator (coalesced notices + context hygiene), the supervisor that
+ * turns tickets into worker threads, the agent tools, lifecycle events, and
+ * the RPC/CLI surfaces.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { registerCli } from "./src/cli.ts";
 import {
   ARCHIVE_UNDO_GRACE_MS,
-  CLI_COMMAND_STATUS,
-  CLI_JSON_FLAG,
-  CLI_NAME,
-  CLI_STATUS_USAGE,
+  CONTEXT_MAINTENANCE_COOLDOWN_MS,
+  NOTICE_COALESCE_MS,
   NOTICE_RETRY_BASE_MS,
   NOTICE_SEND_ATTEMPTS,
   TICKETS_CHANGED_CHANNEL,
@@ -19,7 +18,7 @@ import {
 } from "./src/constants.ts";
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
-import { openTicketViews, registerRpc } from "./src/rpc.ts";
+import { registerRpc } from "./src/rpc.ts";
 import { defineSettings, settingReaders } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
@@ -50,18 +49,29 @@ function createGuard(bb: BbPluginApi) {
     };
 }
 
-/** Worker thread events are how results and failures flow back into tickets. */
-function registerLifecycleEvents(bb: BbPluginApi, store: TicketStore, supervisor: Supervisor) {
+/** Thread lifecycle events drive both worker ticket settlement and orchestrator outbox/context hygiene. */
+function registerLifecycleEvents(
+  bb: BbPluginApi,
+  store: TicketStore,
+  orchestrator: Orchestrator,
+  supervisor: Supervisor,
+) {
   const guard = createGuard(bb);
   bb.events.on(
     "thread.active",
-    guard("thread.active", ({ thread }) => store.markActive(thread.id)),
+    guard("thread.active", async ({ thread }) => {
+      orchestrator.onActive(thread.id);
+      await store.markActive(thread.id);
+    }),
   );
   bb.events.on(
     "thread.idle",
-    guard("thread.idle", ({ thread, lastAssistantText }) =>
-      supervisor.onWorkerIdle(thread.id, lastAssistantText),
-    ),
+    guard("thread.idle", async ({ thread, lastAssistantText }) => {
+      await Promise.all([
+        supervisor.onWorkerIdle(thread.id, lastAssistantText),
+        orchestrator.onIdle(thread.id),
+      ]);
+    }),
   );
   bb.events.on(
     "thread.failed",
@@ -77,119 +87,93 @@ function registerLifecycleEvents(bb: BbPluginApi, store: TicketStore, supervisor
   );
 }
 
-function registerCli(bb: BbPluginApi, store: TicketStore, maxWorkers: () => number) {
-  bb.cli.register({
-    name: CLI_NAME,
-    summary: "Inspect the Super Agent orchestrator and its tickets",
-    commands: [
-      {
-        name: CLI_COMMAND_STATUS,
-        summary: "Show the orchestrator thread and open tickets",
-        usage: CLI_STATUS_USAGE,
-      },
-    ],
-    run(argv) {
-      const json = argv.includes(CLI_JSON_FLAG);
-      const [command] = argv.filter((arg) => arg !== CLI_JSON_FLAG);
-      if (command !== CLI_COMMAND_STATUS) {
-        return { exitCode: 1, stderr: `Usage: ${CLI_STATUS_USAGE}` };
-      }
-      const status = {
-        orchestratorThreadId: store.orchestratorThreadId,
-        maxConcurrentWorkers: maxWorkers(),
-        working: store.workingTickets().length,
-        tickets: openTicketViews(store),
-      };
-      if (json) {
-        return { exitCode: 0, stdout: JSON.stringify(status) };
-      }
-      const lines = [
-        `Orchestrator: ${status.orchestratorThreadId ?? "(not created yet)"}`,
-        `Workers: ${status.working}/${status.maxConcurrentWorkers} busy`,
-        ...status.tickets.map(
-          (ticket) =>
-            `${ticket.id} [${ticket.stage}] ${ticket.title} (${ticket.projectName}) ${ticket.workerThreadId ?? ""}${ticket.issue === null ? "" : ` ${ticket.issue}`}`,
-        ),
-      ];
-      return { exitCode: 0, stdout: lines.join("\n") };
-    },
-  });
-}
-
 /** What a caller that builds the plugin itself may change; bb loads it with no options. */
 interface PluginOptions {
   /** See `WORKER_LOCK_WAIT_MS`; no user setting, because only the smoke scenarios need another value. */
   workerLockWaitMs?: number;
   /** See `NOTICE_RETRY_BASE_MS`; the smoke scenarios shorten it, so a lost notice does not slow a run. */
   noticeRetryBaseMs?: number;
+  /** See `NOTICE_COALESCE_MS`; the smoke scenarios shorten or zero it for deterministic timing. */
+  noticeCoalesceMs?: number;
+  /** See `CONTEXT_MAINTENANCE_COOLDOWN_MS`; shortened in smoke scenarios that check auto-hygiene. */
+  contextCooldownMs?: number;
   /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so an archive step does not wait for bb's real window. */
   archiveUndoGraceMs?: number;
 }
 
-async function startPlugin(
+function watchSettings(
   bb: BbPluginApi,
-  {
-    workerLockWaitMs = WORKER_LOCK_WAIT_MS,
-    noticeRetryBaseMs = NOTICE_RETRY_BASE_MS,
-    archiveUndoGraceMs = ARCHIVE_UNDO_GRACE_MS,
-  }: PluginOptions = {},
-) {
-  const settings = defineSettings(bb);
-  let values = await settings.get();
-  const {
-    maxWorkers,
-    workerPermissionMode,
-    workerProfile,
-    orchestratorPermissionMode,
-    tools: toolSettings,
-  } = settingReaders(() => values);
-  const store: TicketStore = new TicketStore(bb.storage.kv, () => {
-    bb.realtime.publish(TICKETS_CHANGED_CHANNEL, { open: store.openTickets().length });
-  });
-  await store.load();
-  const orchestrator = new Orchestrator(bb, store, {
-    noticeRetry: { attempts: NOTICE_SEND_ATTEMPTS, baseDelayMs: noticeRetryBaseMs },
-    permissionCeiling: orchestratorPermissionMode,
-  });
-  const supervisor = new Supervisor(bb, store, orchestrator, {
-    maxWorkers,
-    workerPermissionCeiling: workerPermissionMode,
-    workerProfile,
-    workerLockWaitMs,
-    archiveUndoGraceMs,
-  });
-  // A reloaded plugin starts a new supervisor. bb fences the old one's
-  // calls; its pending archive checks are timers, which only it can drop.
-  bb.onDispose(() => supervisor.dispose());
-
-  registerTools(bb, store, supervisor, toolSettings);
-  registerLifecycleEvents(bb, store, supervisor);
-  registerRpc(bb, store, orchestrator, supervisor);
-  registerCli(bb, store, maxWorkers);
-
-  settings.onChange((next) => {
-    values = next;
+  readers: ReturnType<typeof settingReaders>,
+  supervisor: Supervisor,
+): () => void {
+  return () => {
     bb.log.info(
       withFields("settings changed", {
-        maxWorkers: maxWorkers(),
-        workerPermissionMode: workerPermissionMode(),
-        workerProfile: profileForLog(workerProfile),
-        orchestratorPermissionMode: orchestratorPermissionMode(),
-        linearTracking: toolSettings.linearTracking(),
+        maxWorkers: readers.maxWorkers(),
+        workerPermissionMode: readers.workerPermissionMode(),
+        workerProfile: profileForLog(readers.workerProfile),
+        orchestratorPermissionMode: readers.orchestratorPermissionMode(),
+        orchestratorProfile: profileForLog(readers.orchestratorProfile),
+        noticeMode: readers.noticeMode(),
+        contextPolicy: readers.contextPolicy(),
+        contextResetPercent: readers.contextResetPercent(),
+        linearTracking: readers.tools.linearTracking(),
       }),
     );
     // A higher limit frees slots for queued tickets now, not at the next event.
     supervisor.drainQueue().catch((cause: unknown) => {
       bb.log.error(withFields("drain after settings change failed", { cause: String(cause) }));
     });
-  });
+  };
+}
 
-  bb.log.info(withFields("loaded", { maxWorkers: maxWorkers(), open: store.openTickets().length }));
-  // Not awaited: catching up may spawn workers, and load must not wait on
-  // that. Every step is an atomic store transition, so live events may
-  // interleave safely.
+async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
+  const settings = defineSettings(bb);
+  let values = await settings.get();
+  const readers = settingReaders(() => values);
+  const store: TicketStore = new TicketStore(bb.storage.kv, () => {
+    bb.realtime.publish(TICKETS_CHANGED_CHANNEL, { open: store.openTickets().length });
+  });
+  await store.load();
+  const orchestrator = new Orchestrator(bb, store, {
+    noticeRetry: {
+      attempts: NOTICE_SEND_ATTEMPTS,
+      baseDelayMs: options.noticeRetryBaseMs ?? NOTICE_RETRY_BASE_MS,
+    },
+    noticeCoalesceMs: options.noticeCoalesceMs ?? NOTICE_COALESCE_MS,
+    noticeMode: readers.noticeMode,
+    permissionCeiling: readers.orchestratorPermissionMode,
+    profile: readers.orchestratorProfile,
+    contextPolicy: readers.contextPolicy,
+    contextResetPercent: readers.contextResetPercent,
+    contextCooldownMs: options.contextCooldownMs ?? CONTEXT_MAINTENANCE_COOLDOWN_MS,
+  });
+  const supervisor = new Supervisor(bb, store, orchestrator, {
+    maxWorkers: readers.maxWorkers,
+    workerPermissionCeiling: readers.workerPermissionMode,
+    workerProfile: readers.workerProfile,
+    workerLockWaitMs: options.workerLockWaitMs ?? WORKER_LOCK_WAIT_MS,
+    archiveUndoGraceMs: options.archiveUndoGraceMs ?? ARCHIVE_UNDO_GRACE_MS,
+  });
+  // A reloaded plugin starts fresh instances; drop pending archive and coalescing timers on dispose.
+  bb.onDispose(() => {
+    supervisor.dispose();
+    orchestrator.dispose();
+  });
+  registerTools(bb, store, supervisor, readers.tools);
+  registerLifecycleEvents(bb, store, orchestrator, supervisor);
+  registerRpc({ bb, store, orchestrator, supervisor, maxWorkers: readers.maxWorkers });
+  registerCli({ bb, store, orchestrator, supervisor, maxWorkers: readers.maxWorkers });
+  const onSettingsChanged = watchSettings(bb, readers, supervisor);
+  settings.onChange((next) => {
+    values = next;
+    onSettingsChanged();
+  });
+  bb.log.info(
+    withFields("loaded", { maxWorkers: readers.maxWorkers(), open: store.openTickets().length }),
+  );
+  // Not awaited: catching up may spawn workers, and load must not wait on that.
   supervisor.reconcile().catch((cause: unknown) => {
-    // A failed catch-up must not block the UI; the next event retries the queue.
     bb.log.error(withFields("reconcile on load failed", { cause: String(cause) }));
   });
 }
@@ -200,8 +184,8 @@ function plugin(bb: BbPluginApi): Promise<void> {
 }
 
 /**
- * The plugin with options, for the smoke scenarios: a refusal that takes
- * minutes in real use must be reachable in a test run.
+ * The plugin with options, for the smoke scenarios: a refusal or burst wait
+ * that takes seconds or minutes in real use must be reachable in a test run.
  */
 function pluginWith(options: PluginOptions): (bb: BbPluginApi) => Promise<void> {
   return (bb) => startPlugin(bb, options);

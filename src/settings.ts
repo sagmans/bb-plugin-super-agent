@@ -7,24 +7,36 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  CONTEXT_POLICIES,
+  DEFAULT_CONTEXT_POLICY,
+  DEFAULT_CONTEXT_RESET_PERCENT,
   DEFAULT_MAX_WORKERS,
+  DEFAULT_NOTICE_MODE,
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
   DEFAULT_PROJECT_ROOT_DIRNAME,
   DEFAULT_WORKER_EFFORT,
   DEFAULT_WORKER_MODEL,
   DEFAULT_WORKER_PERMISSION_MODE,
   DEFAULT_WORKER_PROVIDER,
+  MAX_CONTEXT_RESET_PERCENT,
   MAX_MAX_WORKERS,
+  MIN_CONTEXT_RESET_PERCENT,
   MIN_MAX_WORKERS,
+  NOTICE_MODES,
+  ORCHESTRATOR_EFFORT_SETTING_LABEL,
   ORCHESTRATOR_MODE_SETTING_LABEL,
+  ORCHESTRATOR_MODEL_SETTING_LABEL,
+  ORCHESTRATOR_PROVIDER_SETTING_LABEL,
   PERMISSION_MODES,
   WORKER_EFFORT_SETTING_LABEL,
   WORKER_MODE_SETTING_LABEL,
   WORKER_MODEL_SETTING_LABEL,
   WORKER_PROVIDER_SETTING_LABEL,
 } from "./constants.ts";
+import type { NoticeMode } from "./notice-outbox.ts";
+import type { ContextPolicy } from "./orchestrator-context.ts";
 import type { PermissionMode } from "./permission-modes.ts";
-import { workerProfileOf } from "./worker-profile.ts";
+import { orchestratorProfileOf, workerProfileOf } from "./worker-profile.ts";
 
 /**
  * What a new worker runs on; the three values form one profile, see
@@ -57,6 +69,59 @@ const WORKER_PROFILE_SETTINGS = {
   },
 } as const;
 
+/**
+ * Optional provider/model/effort for the Super Agent chat itself. Kept empty
+ * by default so existing installs stay unchanged; picking a fast model keeps
+ * routing responsive across many projects.
+ */
+const ORCHESTRATOR_PROFILE_SETTINGS = {
+  orchestratorProvider: {
+    type: "string",
+    label: ORCHESTRATOR_PROVIDER_SETTING_LABEL,
+    description:
+      "bb provider id for a new Super Agent chat. Empty means bb's default. Pick a fast model in the Agent profiles section below.",
+    default: "",
+  },
+  orchestratorModel: {
+    type: "string",
+    label: ORCHESTRATOR_MODEL_SETTING_LABEL,
+    description: `Model id for a new Super Agent chat. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" too. Empty means bb's default.`,
+    default: "",
+  },
+  orchestratorReasoningEffort: {
+    type: "string",
+    label: ORCHESTRATOR_EFFORT_SETTING_LABEL,
+    description: "Reasoning effort for a new Super Agent chat. Empty means bb's default.",
+    default: "",
+  },
+} as const;
+
+/** Stateless router settings that control notice delivery and idle context hygiene. */
+const ROUTER_SCALE_SETTINGS = {
+  orchestratorNoticeMode: {
+    type: "select" as const,
+    label: "Chat notice delivery",
+    description:
+      "How worker completions reach the Super Agent chat: batched coalesces bursts into one digest; inbox-only reports solely in the Triage Inbox panel with zero router turns; immediate sends every update individually.",
+    options: [...NOTICE_MODES],
+    default: DEFAULT_NOTICE_MODE,
+  },
+  orchestratorContextPolicy: {
+    type: "select" as const,
+    label: "Idle chat context hygiene",
+    description:
+      "Action taken automatically when the Super Agent chat is idle above the context threshold: compact summarizes history, clear resets the window (the live ticket index preserves routing state), off disables automatic resets.",
+    options: [...CONTEXT_POLICIES],
+    default: DEFAULT_CONTEXT_POLICY,
+  },
+  orchestratorContextResetPercent: {
+    type: "number" as const,
+    label: "Context hygiene threshold (%)",
+    description: `Trigger automatic context hygiene when the idle Super Agent chat reaches this share of its compaction budget (${MIN_CONTEXT_RESET_PERCENT}–${MAX_CONTEXT_RESET_PERCENT}%).`,
+    default: DEFAULT_CONTEXT_RESET_PERCENT,
+  },
+};
+
 /** Kept apart from the plugin entry, so that file stays a readable wiring list. */
 function defineSettings(bb: BbPluginApi) {
   return bb.settings.define({
@@ -83,6 +148,8 @@ function defineSettings(bb: BbPluginApi) {
       options: [...PERMISSION_MODES],
       default: DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
     },
+    ...ORCHESTRATOR_PROFILE_SETTINGS,
+    ...ROUTER_SCALE_SETTINGS,
     newProjectRoot: {
       type: "string",
       label: "Folder for new projects",
@@ -134,6 +201,27 @@ const workerModeOf = (configured: unknown) =>
 const orchestratorModeOf = (configured: unknown) =>
   permissionModeOf(configured, DEFAULT_ORCHESTRATOR_PERMISSION_MODE);
 
+/** Notice delivery mode with fail-safe default so a damaged setting never drops reports unexpectedly. */
+function noticeModeOf(configured: unknown): NoticeMode {
+  return NOTICE_MODES.find((mode) => mode === configured) ?? DEFAULT_NOTICE_MODE;
+}
+
+/** Idle context hygiene policy with fail-safe default. */
+function contextPolicyOf(configured: unknown): ContextPolicy {
+  return CONTEXT_POLICIES.find((policy) => policy === configured) ?? DEFAULT_CONTEXT_POLICY;
+}
+
+/** Clamps the context reset threshold so an out-of-range value cannot trigger constant resets. */
+function contextResetPercentOf(configured: unknown): number {
+  if (typeof configured !== "number" || !Number.isFinite(configured)) {
+    return DEFAULT_CONTEXT_RESET_PERCENT;
+  }
+  return Math.min(
+    MAX_CONTEXT_RESET_PERCENT,
+    Math.max(MIN_CONTEXT_RESET_PERCENT, Math.floor(configured)),
+  );
+}
+
 /**
  * The settings as the rest of the plugin reads them. Each reader asks for
  * the current stored value at every use, because bb does not reload a
@@ -152,6 +240,16 @@ function settingReaders(stored: () => StoredSettings) {
         reasoningLevel: stored().workerReasoningEffort,
       }),
     orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
+    /** Throws for a stored value that cannot be used; see `orchestratorProfileOf`. */
+    orchestratorProfile: () =>
+      orchestratorProfileOf({
+        providerId: stored().orchestratorProvider,
+        model: stored().orchestratorModel,
+        reasoningLevel: stored().orchestratorReasoningEffort,
+      }),
+    noticeMode: () => noticeModeOf(stored().orchestratorNoticeMode),
+    contextPolicy: () => contextPolicyOf(stored().orchestratorContextPolicy),
+    contextResetPercent: () => contextResetPercentOf(stored().orchestratorContextResetPercent),
     /** What the agent tools read; see `ToolSettings`. */
     tools: {
       newProjectSettings: () => ({

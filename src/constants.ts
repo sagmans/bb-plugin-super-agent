@@ -61,6 +61,41 @@ export const WORKER_PROVIDER_SETTING_LABEL = "Worker provider";
 export const WORKER_MODEL_SETTING_LABEL = "Worker model";
 export const WORKER_EFFORT_SETTING_LABEL = "Worker reasoning effort";
 /**
+ * Optional orchestrator profile settings. Empty leaves the choice to bb;
+ * setting a fast, low-cost model keeps routing cheap across 10-50 projects.
+ */
+export const ORCHESTRATOR_PROVIDER_SETTING_LABEL = "Super Agent provider";
+export const ORCHESTRATOR_MODEL_SETTING_LABEL = "Super Agent model";
+export const ORCHESTRATOR_EFFORT_SETTING_LABEL = "Super Agent reasoning effort";
+/**
+ * How worker completions reach the Super Agent chat. `batched` sends an
+ * immediate leading notice when idle and coalesces bursts into one digest;
+ * `inbox-only` sends zero chat turns so reports live solely in the Triage
+ * Inbox; `immediate` sends every notice one by one.
+ */
+export const NOTICE_MODES = ["batched", "inbox-only", "immediate"] as const;
+export const DEFAULT_NOTICE_MODE = "batched";
+/**
+ * Burst window for coalescing rapid worker completions into one digest.
+ * Short enough that follow-on completions feel immediate, long enough to
+ * fold a wave of parallel workers into a single orchestrator turn.
+ */
+export const NOTICE_COALESCE_MS = 3000;
+/**
+ * Automatic context hygiene for the idle orchestrator thread: compact keeps
+ * recent conversational context in a summary, clear starts a clean window
+ * backed by the live ticket index, and off leaves maintenance manual.
+ */
+export const CONTEXT_POLICIES = ["compact", "clear", "off"] as const;
+export const DEFAULT_CONTEXT_POLICY = "compact";
+export const DEFAULT_CONTEXT_RESET_PERCENT = 50;
+export const MIN_CONTEXT_RESET_PERCENT = 20;
+export const MAX_CONTEXT_RESET_PERCENT = 85;
+/** Minimum gap between automatic context resets so a high fixed baseline cannot loop. */
+export const CONTEXT_MAINTENANCE_COOLDOWN_MS = 60_000;
+/** Bound context lookups so a slow provider snapshot never stalls idle handling. */
+export const CONTEXT_LOOKUP_TIMEOUT_MS = 5000;
+/**
  * The longest profile value the plugin sends to bb. Provider and model
  * ids are short names, so a longer value is a paste error, and it would
  * also flood the log line and the failure text that carry it.
@@ -84,6 +119,22 @@ export const SIDEBAR_SECTION_ID = "super-agent";
 export const SIDEBAR_SECTION_ICON = "Bot";
 export const SIDEBAR_SECTION_HIDE_ICON = "X";
 export const SIDEBAR_SECTION_KEEP_ICON = "Pin";
+/** The dedicated Triage Inbox navPanel in bb's main navigation. */
+export const INBOX_PANEL_ID = "triage";
+export const INBOX_PANEL_PATH = "inbox";
+export const INBOX_PANEL_TITLE = "Super Agent";
+export const INBOX_PANEL_ICON = "Bot";
+/** Closed tickets shown in the Triage Inbox history tab. */
+export const INBOX_MAX_CLOSED_SHOWN = 20;
+/**
+ * Maximum Needs-you rows shown in the compact sidebar footer before linking
+ * to the full Triage Inbox panel, so the footer never crowds the thread list.
+ */
+export const SIDEBAR_MAX_NEEDS_YOU = 3;
+/** Thread row metadata and context card slot identifiers for worker threads. */
+export const THREAD_ROW_METADATA_ID = "ticket-status";
+export const THREAD_CONTEXT_CARD_ROW_ID = "ticket-card";
+export const SETTINGS_SECTION_PROFILES_ID = "profiles";
 /**
  * How long the UI waits for the ticket list. The list is in the server's
  * memory, so an answer takes milliseconds; this only ends a call that a
@@ -126,6 +177,7 @@ export const WORKSPACE_UNMANAGED = "unmanaged";
 /** Tool names; they must be unique across every installed plugin. */
 export const TOOL_DISPATCH = "super_agent_dispatch";
 export const TOOL_TICKETS = "super_agent_tickets";
+export const TOOL_DETAIL = "super_agent_ticket_detail";
 export const TOOL_MESSAGE = "super_agent_message";
 export const TOOL_CLOSE = "super_agent_close";
 export const TOOL_RETRY = "super_agent_retry";
@@ -135,6 +187,7 @@ export const TOOL_REPORT = "super_agent_report";
 export const ORCHESTRATOR_TOOLS = [
   TOOL_DISPATCH,
   TOOL_TICKETS,
+  TOOL_DETAIL,
   TOOL_MESSAGE,
   TOOL_CLOSE,
   TOOL_RETRY,
@@ -171,7 +224,19 @@ export const MAX_QUESTION_LENGTH = 1000;
 
 /** Output bounds: tool results and notices stay short so the orchestrator stays cheap. */
 export const NOTICE_EXCERPT_LENGTH = 1500;
+/**
+ * Compact preview length for ticket lists and notices. The full stored summary
+ * stays in storage and is returned on demand via `super_agent_ticket_detail`.
+ */
+export const CARD_SUMMARY_EXCERPT_LENGTH = 280;
+/** Request preview cap inside `super_agent_ticket_detail` so huge prompts do not bloat context. */
+export const MAX_DETAIL_REQUEST_EXCERPT = 1000;
+/** Open tickets injected into the live routing index on each orchestrator turn. */
+export const MAX_INDEX_TICKETS = 40;
+/** Default project page size for `super_agent_projects`; callers pass `query` for large workspaces. */
+export const DEFAULT_PROJECTS_LISTED = 50;
 export const MAX_PROJECTS_LISTED = 200;
+export const MAX_PROJECT_QUERY_LENGTH = 100;
 export const MAX_CLOSED_TICKETS_LISTED = 10;
 /** Closed tickets beyond this count are dropped from storage, oldest first. */
 export const MAX_CLOSED_TICKETS_KEPT = 200;
@@ -214,6 +279,10 @@ export const UNKNOWN_TICKET_ID = "unknown";
 /** `bb super-agent` CLI surface; the usage text is shared so help and errors agree. */
 export const CLI_NAME = "super-agent";
 export const CLI_COMMAND_STATUS = "status";
+export const CLI_COMMAND_SHOW = "show";
+export const CLI_COMMAND_CLOSE = "close";
+export const CLI_COMMAND_RETRY = "retry";
+export const CLI_COMMAND_RESET_CONTEXT = "reset-context";
 export const CLI_JSON_FLAG = "--json";
 export const CLI_STATUS_USAGE = `bb ${CLI_NAME} ${CLI_COMMAND_STATUS} [${CLI_JSON_FLAG}]`;
 
