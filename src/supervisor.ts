@@ -96,12 +96,28 @@ class Supervisor {
    * that has none. A closed ticket resumes with its own worker, so the work
    * continues with the context it already has.
    */
-  async message(ticketId: string, text: string): Promise<Ticket> {
+  message(ticketId: string, text: string): Promise<Ticket> {
+    return this.thenDrain(ticketId, () => this.control.followUp(ticketId, text));
+  }
+
+  /**
+   * Tries a failed or blocked ticket again, when the user asks for it.
+   * The plugin never retries a ticket by itself: a worker that failed
+   * once may fail again, and each try costs a worker slot. bb can still
+   * run a failed turn again on its own (its provider-retry plugin); the
+   * ticket then follows the worker back to work.
+   */
+  retry(ticketId: string): Promise<Ticket> {
+    return this.thenDrain(ticketId, () => this.control.retry(ticketId, this.maxWorkers));
+  }
+
+  /** Runs one worker operation of a ticket, then starts whatever it queued or made room for. */
+  private async thenDrain(ticketId: string, operation: () => Promise<Ticket>): Promise<Ticket> {
     let ticket: Ticket;
     try {
-      ticket = await this.control.followUp(ticketId, text);
+      ticket = await operation();
     } finally {
-      // The follow-up may have queued the ticket, and a failed one may have
+      // The operation may have queued the ticket, and a failed one may have
       // freed a slot. This runs outside the ticket's lock, because a launch
       // settles its worker through the same lock.
       await this.drainQueue();

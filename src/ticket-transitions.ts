@@ -31,23 +31,6 @@ interface Report {
   delivery: string | null;
 }
 
-/** What a follow-up changed, so a failed send can put exactly that back. */
-type FollowUpUndo = Pick<Ticket, "stage" | "question" | "pendingStage" | "outcome" | "keepOpen"> & {
-  /** The ticket's `updatedAt` right after the claim; any later change means "do not undo". */
-  claimedAt: number;
-};
-
-/** How a follow-up was applied; the caller turns each case into an action or a refusal. */
-type FollowUp =
-  | { kind: "missing" | "starting" }
-  | { kind: "queued"; ticket: Ticket }
-  | {
-      kind: "deliver";
-      ticket: Ticket;
-      workerThreadId: string;
-      undo: FollowUpUndo;
-    };
-
 /**
  * The stage of a closed ticket. Only the user's next message to it changes
  * a closed ticket: it resumes the work.
@@ -61,7 +44,7 @@ const byUpdatedAt = (left: Ticket, right: Ticket) => left.updatedAt - right.upda
 
 /**
  * Marks a change. `updatedAt` always moves forward, even within one
- * millisecond, so it also serves as a version for `revertFollowUp`.
+ * millisecond, so it also serves as a version for `revertClaim`.
  */
 function touch(ticket: Ticket): void {
   ticket.updatedAt = Math.max(Date.now(), ticket.updatedAt + 1);
@@ -90,14 +73,20 @@ function addTicket(state: PluginState, fields: NewTicket): Ticket {
 }
 
 /**
+ * Whether one more ticket may be at work. The queue and a retry share this
+ * one count, so neither can pass the limit the user set.
+ */
+const hasFreeSlot = (state: PluginState, limit: number) =>
+  state.tickets.filter((ticket) => ticket.stage === "working").length < limit;
+
+/**
  * Takes the oldest queued ticket into a worker slot, if one is free.
  * Counting and claiming in one draft means parallel drains can never launch
  * a ticket twice or pass the limit.
  */
 function claimNext(state: PluginState, limit: number): Ticket | undefined {
-  const working = state.tickets.filter((ticket) => ticket.stage === "working").length;
   const next = state.tickets.find((ticket) => ticket.stage === "queued");
-  if (working >= limit || next === undefined) {
+  if (next === undefined || !hasFreeSlot(state, limit)) {
     return;
   }
   next.stage = "working";
@@ -252,78 +241,6 @@ function closeTicket(ticket: Ticket): void {
   touch(ticket);
 }
 
-/**
- * Applies a user follow-up. A ticket without a worker folds it into its
- * request (and a failed launch is queued again); a ticket with a worker is
- * marked working before the message is sent, so the turn it starts cannot
- * end before the slot is taken. A message that lands mid-turn keeps what
- * the worker already reported in that turn, so the turn end still applies
- * it, unless the report would close the ticket: the user's message says
- * the work is still wanted. A report that comes after the message cannot
- * close the ticket either; see `keepOpen`. For the same reason a closed
- * ticket resumes: only the user writes here, so their message lifts their
- * own stop.
- */
-function applyFollowUp(ticket: Ticket | undefined, text: string): FollowUp {
-  if (ticket === undefined) {
-    return { kind: "missing" };
-  }
-  if (ticket.workerThreadId === null && ticket.stage === "working") {
-    // The launch already built its prompt; folding text in now would lose it.
-    return { kind: "starting" };
-  }
-  if (ticket.workerThreadId === null) {
-    ticket.request = `${ticket.request}\n\nFollow-up from the user:\n${text}`;
-    ticket.stage = "queued";
-    ticket.summary = null;
-    ticket.delivery = null;
-    ticket.outcome = null;
-    touch(ticket);
-    return { kind: "queued", ticket: structuredClone(ticket) };
-  }
-  const before = {
-    stage: ticket.stage,
-    question: ticket.question,
-    pendingStage: ticket.pendingStage,
-    outcome: ticket.outcome,
-    keepOpen: ticket.keepOpen,
-  };
-  if (ticket.stage !== "working" || ticket.pendingStage === CLOSED_STAGE) {
-    ticket.question = null;
-    ticket.pendingStage = null;
-    ticket.outcome = null;
-  }
-  // Only a message that lands in a running turn can wait behind it; one
-  // that starts the turn is read before the worker reports.
-  ticket.keepOpen = ticket.stage === "working";
-  ticket.stage = "working";
-  touch(ticket);
-  return {
-    kind: "deliver",
-    ticket: structuredClone(ticket),
-    workerThreadId: ticket.workerThreadId,
-    undo: { ...before, claimedAt: ticket.updatedAt },
-  };
-}
-
-/**
- * Whether a failed send may still be undone: only while the ticket is
- * untouched since the claim. If the worker failed or was deleted meanwhile,
- * that newer stage wins.
- */
-const canRevert = (ticket: Ticket, undo: FollowUpUndo) =>
-  ticket.stage === "working" && ticket.updatedAt === undo.claimedAt;
-
-/** Puts back what a follow-up changed when its message could not be sent. */
-function revertFollowUp(ticket: Ticket, undo: FollowUpUndo): void {
-  ticket.stage = undo.stage;
-  ticket.question = undo.question;
-  ticket.pendingStage = undo.pendingStage;
-  ticket.outcome = undo.outcome;
-  ticket.keepOpen = undo.keepOpen;
-  touch(ticket);
-}
-
 /** Keeps storage bounded: only the newest closed tickets survive. */
 function pruneClosed(state: PluginState): void {
   const closed = state.tickets.filter((ticket) => !isOpen(ticket));
@@ -342,17 +259,15 @@ function pruneClosed(state: PluginState): void {
 
 export {
   addTicket,
-  applyFollowUp,
   attachWorker,
   byUpdatedAt,
+  CLOSED_STAGE,
   canFail,
-  canRevert,
   claimNext,
   closeTicket,
-  type FollowUp,
-  type FollowUpUndo,
   failTicket,
   hasCurrentResult,
+  hasFreeSlot,
   isOpen,
   isSettling,
   isUnchangedSince,
@@ -362,6 +277,6 @@ export {
   type Report,
   recordReport,
   requeueUnstarted,
-  revertFollowUp,
   settleTurn,
+  touch,
 };

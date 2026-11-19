@@ -14,7 +14,6 @@ import { z } from "zod";
 import {
   MAX_CLOSED_TICKETS_LISTED,
   MAX_DELIVERY_LENGTH,
-  MAX_MESSAGE_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_NOTE_WORDS,
   MAX_QUESTION_LENGTH,
@@ -26,9 +25,7 @@ import {
   ROLE_ORCHESTRATOR,
   ROLE_WORKER,
   TICKET_ID_PATTERN,
-  TOOL_CLOSE,
   TOOL_DISPATCH,
-  TOOL_MESSAGE,
   TOOL_PROJECTS,
   TOOL_REPORT,
   TOOL_TICKETS,
@@ -47,12 +44,11 @@ import {
 import { orchestratorInstructions, workerInstructions } from "./prompts.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { excerpt, REPORT_STATES, type Ticket } from "./ticket-model.ts";
+import { registerTicketTools } from "./ticket-tools.ts";
 import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { ok, refuse, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, noticeTag, withoutKey } from "./untrusted.ts";
-
-const ticketIdSchema = z.string().regex(TICKET_ID_PATTERN, "Ticket ids look like T-12.");
 
 /**
  * The routing note. The word cap is the host-side half of "the router adds
@@ -193,36 +189,6 @@ function registerTicketsTool({ bb, store }: ToolContext): void {
   });
 }
 
-function registerMessageTool({ bb, store, supervisor }: ToolContext): void {
-  registerOrchestratorTool(bb, store, {
-    name: TOOL_MESSAGE,
-    description:
-      "Pass the user's follow-up or answer, in their own words, to the worker of an existing ticket. It wakes an idle worker, resumes a closed ticket, and restarts a ticket whose worker could not start.",
-    presentation: { label: { pending: "Messaging worker", completed: "Messaged worker" } },
-    parameters: z.object({
-      ticketId: ticketIdSchema,
-      text: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
-    }),
-    async run({ ticketId, text }) {
-      const ticket = await supervisor.message(ticketId, withoutKey(text, store.noticeKey));
-      return `Delivered to ${ticket.id}; it is ${ticket.stage}.`;
-    },
-  });
-}
-
-function registerCloseTool({ bb, store, supervisor }: ToolContext): void {
-  registerOrchestratorTool(bb, store, {
-    name: TOOL_CLOSE,
-    description: "Close a ticket that is finished or no longer wanted, and stop its worker.",
-    presentation: { label: { pending: "Closing ticket", completed: "Closed ticket" } },
-    parameters: z.object({ ticketId: ticketIdSchema }),
-    async run({ ticketId }) {
-      const ticket = await supervisor.close(ticketId);
-      return `Closed ${ticket.id}.`;
-    },
-  });
-}
-
 function registerReportTool({ bb, store }: ToolContext): void {
   bb.agents.registerTool({
     name: TOOL_REPORT,
@@ -310,8 +276,7 @@ function registerTools(
   registerProjectsTool(context);
   registerDispatchTool(context);
   registerTicketsTool(context);
-  registerMessageTool(context);
-  registerCloseTool(context);
+  registerTicketTools(context);
   registerReportTool(context);
   registerToolSelection(context);
 }

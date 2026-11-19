@@ -8,16 +8,26 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { isThreadGone } from "./bb-errors.ts";
-import { WORKER_DELETED_SUMMARY } from "./constants.ts";
+import { isRetryWaiting, isThreadGone } from "./bb-errors.ts";
+import {
+  RERUN_QUEUED,
+  RETRY_MESSAGE,
+  RETRY_REASON,
+  THREAD_STATUS_FAILED,
+  WORKER_DELETED_SUMMARY,
+} from "./constants.ts";
 import { KeyedLock } from "./keyed-lock.ts";
 import { LockTimeoutError } from "./lock-timeout-error.ts";
 import { withFields } from "./log.ts";
 import { SupervisorError } from "./supervisor-error.ts";
+import { type Claim, canRetry } from "./ticket-claims.ts";
 import type { Ticket } from "./ticket-model.ts";
-import { type FollowUp, isOpen } from "./ticket-transitions.ts";
+import { isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { releaseWorker, reviveWorker } from "./workers.ts";
+
+/** Sets a claimed worker to work: the user's words, a retry message, or a rerun of its failed turn. */
+type Send = (workerThreadId: string) => Promise<unknown>;
 
 /**
  * The per-ticket worker operations. It changes tickets only through the
@@ -60,6 +70,18 @@ class WorkerControl {
    */
   followUp(ticketId: string, text: string): Promise<Ticket> {
     return this.exclusive(ticketId, () => this.resume(ticketId, text));
+  }
+
+  /**
+   * Tries a failed or blocked ticket again. A worker whose last turn
+   * failed in bb runs that turn again; any other worker is told to try
+   * again; a ticket with no worker is queued for a new one. `readLimit`
+   * gives the worker limit, which a retry never passes; it is read at the
+   * claim, because the wait for the ticket's lock can outlast a change of
+   * the setting. The caller drains the queue afterwards, as for `followUp`.
+   */
+  retry(ticketId: string, readLimit: () => number): Promise<Ticket> {
+    return this.exclusive(ticketId, () => this.tryAgain(ticketId, readLimit));
   }
 
   /**
@@ -109,7 +131,8 @@ class WorkerControl {
       this.waking.add(woken);
     }
     try {
-      return await this.claimAndSend(ticketId, text);
+      const claim = await this.store.followUp(ticketId, text);
+      return await this.setToWork(ticketId, claim, (threadId) => this.sendText(threadId, text));
     } finally {
       if (woken !== null) {
         this.waking.delete(woken);
@@ -121,23 +144,100 @@ class WorkerControl {
     }
   }
 
-  /** Claims the ticket for the user's message and sends it to the worker the claim names. */
-  private async claimAndSend(ticketId: string, text: string): Promise<Ticket> {
-    const applied = await this.store.followUp(ticketId, text);
-    switch (applied.kind) {
+  /** One retry, inside the ticket's lock. */
+  private async tryAgain(ticketId: string, readLimit: () => number): Promise<Ticket> {
+    const ticket = this.store.ticket(ticketId);
+    // The claim below refuses a ticket that cannot be tried again; its
+    // worker is not even looked up, so a refusal for the stage changes
+    // nothing.
+    const workerThreadId = ticket !== undefined && canRetry(ticket) ? ticket.workerThreadId : null;
+    // Read before the claim, so only a failed send has a claim to undo.
+    const rerun = workerThreadId !== null && (await this.turnFailed(workerThreadId, ticketId));
+    const send: Send = rerun
+      ? (threadId) => this.rerunTurn(threadId, ticketId)
+      : (threadId) => this.sendText(threadId, RETRY_MESSAGE);
+    const limit = readLimit();
+    const claim = await this.store.retry(ticketId, limit);
+    if (claim.kind === "refused") {
+      throw new SupervisorError(
+        `Ticket ${ticketId} is ${claim.stage}. Only a failed or blocked ticket can be tried again.`,
+      );
+    }
+    if (claim.kind === "busy") {
+      throw new SupervisorError(
+        `No worker slot is free (limit ${limit}). Tickets in the queue go first; try ticket ${ticketId} again when a slot stays free.`,
+      );
+    }
+    return this.setToWork(ticketId, claim, send);
+  }
+
+  /**
+   * Runs a worker's failed turn again. bb may hold the rerun in its own
+   * queue (the host is offline, the thread is busy); the ticket then
+   * shows `working` before a turn runs, so the wait is logged for whoever
+   * asks why.
+   */
+  private async rerunTurn(threadId: string, ticketId: string): Promise<void> {
+    const rerun = await this.bb.sdk.threads.retry({ threadId, reason: RETRY_REASON });
+    if (rerun.delivery === RERUN_QUEUED) {
+      this.bb.log.warn(
+        withFields("worker rerun waits in bb's queue", {
+          ticketId,
+          threadId,
+          waitingOn: rerun.waitingOn.kind,
+        }),
+      );
+    }
+  }
+
+  /**
+   * Whether the worker's last turn failed in bb, which is when bb can run
+   * that turn again with the input it already has. A worker that is gone
+   * is forgotten, so the claim that follows queues the ticket for a new one.
+   */
+  private async turnFailed(threadId: string, ticketId: string): Promise<boolean> {
+    try {
+      const thread = await this.bb.sdk.threads.get({ threadId });
+      if (thread.deletedAt === null) {
+        return thread.status === THREAD_STATUS_FAILED;
+      }
+    } catch (cause) {
+      if (!isThreadGone(cause)) {
+        throw new SupervisorError(
+          `Could not look up the worker of ticket ${ticketId}. Try again in a moment.`,
+          { cause },
+        );
+      }
+    }
+    await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
+    return false;
+  }
+
+  /** Turns a claim into an action or a refusal; `send` sets the worker the claim names to work. */
+  private async setToWork(ticketId: string, claim: Claim, send: Send): Promise<Ticket> {
+    switch (claim.kind) {
       case "missing":
         throw new SupervisorError(`No ticket ${ticketId}.`);
       case "starting":
         throw new SupervisorError(
-          `Ticket ${ticketId} is starting its worker. Send the message again in a moment.`,
+          `Ticket ${ticketId} is starting its worker. Try again in a moment.`,
         );
       case "queued":
-        return applied.ticket;
+        return claim.ticket;
       default:
         break;
     }
-    await this.deliver(applied, text);
-    return applied.ticket;
+    await this.deliver(claim, send);
+    return claim.ticket;
+  }
+
+  /** The user's words, or the plugin's retry message, as a message to a worker. */
+  private sendText(threadId: string, text: string): Promise<unknown> {
+    return this.bb.sdk.threads.send({
+      threadId,
+      mode: "auto",
+      input: [{ type: "text", text, mentions: [] }],
+    });
   }
 
   /**
@@ -170,26 +270,28 @@ class WorkerControl {
     return ticket.workerThreadId;
   }
 
-  /** Sends a claimed follow-up to its worker; a failed send puts the ticket back as it was. */
-  private async deliver(
-    applied: Extract<FollowUp, { kind: "deliver" }>,
-    text: string,
-  ): Promise<void> {
+  /** Sets the worker of a claimed ticket to work; a failed send puts the ticket back as it was. */
+  private async deliver(applied: Extract<Claim, { kind: "deliver" }>, send: Send): Promise<void> {
     const { ticket, workerThreadId } = applied;
     try {
-      // A person's message is never held back by the worker limit: the
-      // store's follow-up claim marks the ticket working without a slot check.
-      await this.bb.sdk.threads.send({
-        threadId: workerThreadId,
-        mode: "auto",
-        input: [{ type: "text", text, mentions: [] }],
-      });
+      // The claim already took the ticket's place among the workers; a
+      // follow-up takes it past the limit, a retry only within it.
+      await send(workerThreadId);
     } catch (cause) {
-      await this.store.revertFollowUp(ticket.id, applied.undo);
+      await this.store.revertClaim(ticket.id, applied.undo);
       if (isThreadGone(cause)) {
         throw await this.workerGoneOnSend(ticket.id, workerThreadId, cause);
       }
-      throw new SupervisorError(`Could not deliver the message to ticket ${ticket.id}.`, { cause });
+      if (isRetryWaiting(cause)) {
+        // bb's provider-retry plugin queued its own rerun of the failed
+        // turn. The ticket stays as it was until bb starts that turn. The
+        // command is named for the user: the orchestrator runs none.
+        throw new SupervisorError(
+          `bb already waits to run the failed turn of ticket ${ticket.id} again, and runs it by itself. The user can run it now with: bb provider-retry retry ${workerThreadId}`,
+          { cause },
+        );
+      }
+      throw new SupervisorError(`Could not reach the worker of ticket ${ticket.id}.`, { cause });
     }
   }
 
@@ -221,7 +323,7 @@ class WorkerControl {
     // A closed ticket only forgets its worker; an open one fails as well.
     const failed = lost?.result === true ? ", so the ticket failed" : "";
     return new SupervisorError(
-      `The worker of ticket ${ticketId} is gone${failed}. Send the message again to restart it with a new worker.`,
+      `The worker of ticket ${ticketId} is gone${failed}. Ask again to restart it with a new worker.`,
       { cause },
     );
   }

@@ -21,7 +21,9 @@ question, blocked, failed, dropped). The plugin then posts a short notice
 in the Super Agent chat. A result with nothing to review closes its ticket,
 and a ticket that needed no work ends without a notice. A later message
 about a closed ticket resumes it, with the same worker when that worker
-can still run. A limit (3 by
+can still run. The plugin tries a failed or blocked ticket again only when
+you ask the Super Agent for it; bb itself can run a failed turn again
+after a provider failure. A limit (3 by
 default) controls how many workers run at the same time; extra tickets
 wait in a queue.
 

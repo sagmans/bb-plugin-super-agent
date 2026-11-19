@@ -6,27 +6,33 @@
  * never against thread metadata), and `bb.agents.configure` must answer
  * synchronously, so the store keeps an in-memory copy and persists every
  * change to plugin KV. Mutations run one at a time, and each runs a rule
- * from ticket-transitions.ts on a draft of the latest state. That makes
- * every transition atomic: concurrent events, tool calls and drains cannot
- * claim the same ticket twice or revive a closed one. This file only
- * picks which ticket a rule applies to, then saves and announces; every
- * guard and change is a rule in ticket-transitions.ts.
+ * from ticket-transitions.ts or ticket-claims.ts on a draft of the latest
+ * state. That makes every transition atomic: concurrent events, tool
+ * calls and drains cannot claim the same ticket twice or revive a closed
+ * one. This file only picks which ticket a rule applies to, then saves
+ * and announces; every guard and change is a rule in one of those two
+ * files.
  */
 
 import { STATE_KV_KEY } from "./constants.ts";
+import {
+  applyFollowUp,
+  applyRetry,
+  type Claim,
+  type ClaimUndo,
+  canRevert,
+  type Retry,
+  revertClaim,
+} from "./ticket-claims.ts";
 import { type NewTicket, type PluginState, stateSchema, type Ticket } from "./ticket-model.ts";
 import { TicketStateError } from "./ticket-state-error.ts";
 import {
   addTicket,
-  applyFollowUp,
   attachWorker,
   byUpdatedAt,
   canFail,
-  canRevert,
   claimNext,
   closeTicket,
-  type FollowUp,
-  type FollowUpUndo,
   failTicket,
   isOpen,
   isSettling,
@@ -37,7 +43,6 @@ import {
   type Report,
   recordReport,
   requeueUnstarted,
-  revertFollowUp,
   settleTurn,
 } from "./ticket-transitions.ts";
 import { newNoticeKey } from "./untrusted.ts";
@@ -225,7 +230,7 @@ class TicketStore {
   }
 
   /** Applies a user follow-up; see `applyFollowUp` for the rule. */
-  followUp(id: string, text: string): Promise<FollowUp> {
+  followUp(id: string, text: string): Promise<Claim> {
     return this.mutate((state) =>
       applyFollowUp(
         state.tickets.find((candidate) => candidate.id === id),
@@ -234,11 +239,19 @@ class TicketStore {
     );
   }
 
-  /** Undoes a follow-up whose message could not be sent, unless the ticket changed since. */
-  async revertFollowUp(id: string, undo: FollowUpUndo): Promise<void> {
+  /**
+   * Claims a failed or blocked ticket for another try, within `limit`
+   * workers at work; see `applyRetry` for the rule.
+   */
+  retry(id: string, limit: number): Promise<Retry> {
+    return this.mutate((state) => applyRetry(state, id, limit));
+  }
+
+  /** Undoes a claim whose worker could not be set to work, unless the ticket changed since. */
+  async revertClaim(id: string, undo: ClaimUndo): Promise<void> {
     await this.changeOpen(
       (ticket) => ticket.id === id && canRevert(ticket, undo),
-      (ticket) => revertFollowUp(ticket, undo),
+      (ticket) => revertClaim(ticket, undo),
     );
   }
 

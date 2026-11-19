@@ -5,7 +5,7 @@
  */
 
 import type { FakePluginHarness } from "@get-bb/plugin-sdk/testing";
-import type { TicketView } from "../server.ts";
+import type { TicketView } from "../src/rpc.ts";
 import { ORCHESTRATOR_ID } from "./smoke-race-host.ts";
 
 /** Open tickets by id, as the page sees them. */

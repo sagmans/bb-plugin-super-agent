@@ -61,9 +61,9 @@
     },
     {
       // Wire names fixed by contracts outside this repo: RPC method names
-      // (snake_case, shared by server.ts and the page's typed calls) and the
+      // (snake_case, shared by src/rpc.ts and the page's typed calls) and the
       // SDK's own `experimental_useBadge` slot key in app.tsx.
-      "includes": ["server.ts", "app.tsx"],
+      "includes": ["src/rpc.ts", "app.tsx"],
       "linter": { "rules": { "style": { "useNamingConvention": "off" } } }
     },
     {

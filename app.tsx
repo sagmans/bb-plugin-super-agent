@@ -16,7 +16,6 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
-import type { rpcContract, TicketView } from "./server.ts";
 import {
   NAV_PANEL_ICON,
   NAV_PANEL_ID,
@@ -24,6 +23,7 @@ import {
   ORCHESTRATOR_TITLE,
   TICKETS_CHANGED_CHANNEL,
 } from "./src/constants.ts";
+import type { rpcContract, TicketView } from "./src/rpc.ts";
 
 /** Short, plain stage names; the page never shows internal stage ids. */
 const STAGE_LABEL: Record<TicketView["stage"], string> = {

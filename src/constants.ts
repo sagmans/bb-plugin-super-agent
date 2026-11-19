@@ -43,6 +43,7 @@ export const TOOL_DISPATCH = "super_agent_dispatch";
 export const TOOL_TICKETS = "super_agent_tickets";
 export const TOOL_MESSAGE = "super_agent_message";
 export const TOOL_CLOSE = "super_agent_close";
+export const TOOL_RETRY = "super_agent_retry";
 export const TOOL_PROJECTS = "super_agent_projects";
 export const TOOL_REPORT = "super_agent_report";
 
@@ -51,6 +52,7 @@ export const ORCHESTRATOR_TOOLS = [
   TOOL_TICKETS,
   TOOL_MESSAGE,
   TOOL_CLOSE,
+  TOOL_RETRY,
   TOOL_PROJECTS,
 ] as const;
 export const WORKER_TOOLS = [TOOL_REPORT] as const;
@@ -163,6 +165,32 @@ export const NOTE_NO_REPORT = "ended its turn without a report";
 export const NOTE_TURN_FAILED = "turn failed";
 export const NOTE_WORKER_DELETED = "worker thread deleted";
 export const NOTE_LAUNCH_FAILED = "could not start";
+
+/**
+ * Notice delivery. A notice is the only way the user hears of a result, and
+ * a send can fail in passing (bb restarts, the host is busy), so it is
+ * tried a few times. The waits stay short: the turn end that sent the
+ * notice frees its worker slot only afterwards.
+ */
+export const NOTICE_SEND_ATTEMPTS = 3;
+export const NOTICE_RETRY_BASE_MS = 1000;
+/** Each wait between tries is this many times the one before it. */
+export const BACKOFF_FACTOR = 2;
+/** The share of each wait that is random, so callers that failed together do not retry together. */
+export const BACKOFF_JITTER_SHARE = 0.5;
+
+/** What a worker reads when the user asks to try its ticket again and no failed turn can be run again. */
+export const RETRY_MESSAGE =
+  "The user asked to try this ticket again. Continue the work, and report the result as before.";
+/**
+ * bb's error code for a rerun of a turn that already has one waiting. bb's
+ * own provider-retry plugin queues such a rerun after a provider failure.
+ */
+export const RETRY_WAITING_CODE = "retry_already_queued";
+/** bb's answer to a rerun that it did not start at once. */
+export const RERUN_QUEUED = "queued";
+/** Why a failed turn runs again; bb shows it on the queued turn. */
+export const RETRY_REASON = "Tried again from the Super Agent";
 
 /**
  * How long one ticket operation waits for the one before it (waking or

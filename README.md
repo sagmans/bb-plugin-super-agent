@@ -33,6 +33,16 @@ The idea comes from
    of a released worker; the resume restores it first. A worker that
    cannot run again is replaced by a new one, which gets the request and
    your message.
+8. The plugin never tries a failed or blocked ticket again by itself. Ask
+   the Super Agent to try it again:
+   - a worker whose turn failed in bb runs that turn again;
+   - any other worker is told to continue;
+   - a ticket with no worker gets a new one.
+
+   bb can run a failed turn again on its own: its `provider-retry` plugin
+   does that after a provider failure. The ticket then goes back to work
+   when the turn starts. While such a rerun waits, a retry from the Super
+   Agent is refused, and the answer names the command that runs it now.
 
 The worker follows the project's own agent instructions for commits,
 branches, and pull requests. Where they are silent, it commits in its
@@ -89,9 +99,18 @@ bb super-agent status --json
 - An open ticket whose worker is deleted fails and drops that worker. A
   closed ticket only drops it. Your next message to the ticket starts a
   new worker.
+- A notice that bb does not accept is tried at most three times, with a
+  longer wait before each new try. A notice for an orchestrator
+  that no longer exists is not sent again.
 - The ticket list that the Super Agent reads shows the summary and the
-  delivery of each ticket between turns. When a notice is lost, ask the
-  Super Agent for the tickets: the result is still there.
+  delivery of each ticket between turns. When a notice is still lost, ask
+  the Super Agent for the tickets: the result is still there.
+- In the plugin, only you start a retry. The plugin refuses one for a
+  ticket that did not fail and is not blocked, and one that would run more
+  workers than `maxConcurrentWorkers`. A retry that cannot start leaves
+  the ticket as it was. bb is apart from this rule: its `provider-retry`
+  plugin runs a failed turn again after a provider failure, and bb
+  resumes a turn that a restart cut off.
 - Tool inputs have length limits. A new project name must be a lowercase
   slug, and its folder must be directly inside `newProjectRoot`.
 - A new project is registered only on the host that can see the folder
@@ -139,7 +158,7 @@ Then it runs the thread lifecycle cases:
 - a reload fails a waiting ticket whose worker is gone;
 - a follow-up during a turn keeps the worker's report.
 
-Last, it runs the routing and resume cases:
+Next, it runs the routing and resume cases:
 
 - the worker gets the user's words, apart from the routing note;
 - a routing note over the word limit is refused;
@@ -155,5 +174,26 @@ Last, it runs the routing and resume cases:
 - a resume that cannot wake the worker leaves the ticket closed;
 - a message sent during a turn keeps the ticket open;
 - a ticket that an earlier version stored still runs.
+
+Then it runs the notice cases:
+
+- a notice that fails one time is sent again;
+- a notice stops after three tries, and the result and the worker slot
+  are not lost;
+- a notice for a deleted orchestrator is not sent again.
+
+Last, it runs the retry cases:
+
+- a retry runs a failed turn again;
+- a retry tells an idle worker to continue;
+- a retry starts a worker for a ticket whose worker could not start, and
+  adds no words to your request;
+- a retry replaces a deleted worker;
+- a retry is refused for a ticket that did not fail;
+- a retry that cannot start leaves the ticket failed;
+- a retry never passes the worker limit;
+- a retry is refused while bb holds its own rerun of the turn;
+- a retry that bb queues keeps the ticket at work;
+- a retry by RPC gets the refusal as text.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

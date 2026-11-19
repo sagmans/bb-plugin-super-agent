@@ -40,6 +40,8 @@ const TURN_ENDED_STATUS = "idle";
 const FAILED_STATUS = "error";
 /** Not a bb status: the lookup fails the way bb answers for a deleted thread. */
 const GONE_STATUS = "gone";
+/** Long enough to order two tries, short enough that a lost notice does not slow a run. */
+const FAST_NOTICE_RETRY_MS = 2;
 
 /** Every host a step started, so the runner can dispose them even after a failure. */
 const liveHarnesses = new Set<FakePluginHarness>();
@@ -65,6 +67,10 @@ interface RaceOptions {
   workerStatus?: () => string;
   /** Answers sends to worker threads; a step can make it fail or hold it open. */
   sendToWorker?: () => Promise<unknown>;
+  /** Answers the rerun of a worker's failed turn; a step can make it fail. */
+  retryWorker?: () => Promise<unknown>;
+  /** The first wait between two tries of a notice; real time, so the hosts keep it short. */
+  noticeRetryBaseMs?: number;
   /** Answers the unarchive that brings back a closed ticket's worker; a step can make it fail. */
   unarchiveWorker?: () => Promise<unknown>;
   /**
@@ -141,6 +147,7 @@ function fakeThreads({
   spawnWorker = startedWorker,
   workerStatus = () => RUNNING_STATUS,
   sendToWorker = () => Promise.resolve({}),
+  retryWorker = () => Promise.resolve({}),
   unarchiveWorker = () => Promise.resolve({}),
   archiveDestroysWorkspace = false,
   restoreWorkspace = () => Promise.resolve({}),
@@ -174,6 +181,7 @@ function fakeThreads({
     output: () => ({ output: WORKER_FINAL_WORDS }),
     send: (args: { threadId: string }) =>
       ORCHESTRATOR_IDS.has(args.threadId) ? sendToOrchestrator() : sendToWorker(),
+    retry: () => retryWorker(),
     archive: (args: { threadId: string }) => {
       if (archiveDestroysWorkspace) {
         destroyedWorkspaces.add(args.threadId);
@@ -195,6 +203,7 @@ function fakeThreads({
 /** A fresh plugin with its orchestrator already created, as after the page first opens. */
 async function startRace(options: RaceOptions): Promise<Race> {
   const { maxWorkers, workerLockWaitMs, storedState, projectName = PROJECT_NAME } = options;
+  const { noticeRetryBaseMs = FAST_NOTICE_RETRY_MS } = options;
   const project = {
     id: PROJECT_ID,
     name: projectName,
@@ -217,7 +226,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   if (storedState !== undefined) {
     await bb.storage.kv.set(STATE_KV_KEY, storedState);
   }
-  await pluginWith({ workerLockWaitMs })(bb);
+  await pluginWith({ workerLockWaitMs, noticeRetryBaseMs })(bb);
   await harness.callRpc("ensure_orchestrator", null);
   const dispatchRequest = (fields: DispatchFields) =>
     harness.callAgentTool(

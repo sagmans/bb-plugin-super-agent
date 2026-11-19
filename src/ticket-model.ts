@@ -35,6 +35,12 @@ const PERSON_STAGES: ReadonlySet<TicketStage> = new Set([
 ]);
 
 /**
+ * The stages a ticket can be tried again from: its worker stopped without
+ * a result, and no answer from the user is what it waits for.
+ */
+const RETRY_STAGES: ReadonlySet<TicketStage> = new Set(["blocked", "failed"]);
+
+/**
  * Why a closed ticket ended. Every closed ticket can resume on the user's
  * next message to it; the outcome only tells the user and the orchestrator
  * whether the work finished, was not needed, or was stopped by the user.
@@ -148,6 +154,7 @@ export {
   type PluginState,
   REPORT_STAGE,
   REPORT_STATES,
+  RETRY_STAGES,
   type ReportState,
   stateSchema,
   TICKET_STAGES,

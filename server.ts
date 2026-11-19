@@ -5,8 +5,7 @@
  * RPC/CLI surfaces the page and the operator use.
  */
 
-import { type BbPluginApi, defineRpcContract } from "@get-bb/plugin-sdk";
-import { z } from "zod";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   CLI_COMMAND_STATUS,
   CLI_JSON_FLAG,
@@ -16,47 +15,17 @@ import {
   DEFAULT_PROJECT_ROOT_DIRNAME,
   MAX_MAX_WORKERS,
   MIN_MAX_WORKERS,
-  TICKET_ID_PATTERN,
+  NOTICE_RETRY_BASE_MS,
+  NOTICE_SEND_ATTEMPTS,
   TICKETS_CHANGED_CHANNEL,
   WORKER_LOCK_WAIT_MS,
 } from "./src/constants.ts";
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
+import { openTicketViews, registerRpc } from "./src/rpc.ts";
 import { Supervisor } from "./src/supervisor.ts";
-import { SupervisorError } from "./src/supervisor-error.ts";
-import { PERSON_STAGES, TICKET_STAGES } from "./src/ticket-model.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
-
-/** What the page needs per ticket; the request stays server-side to keep payloads small. */
-const ticketViewSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  projectName: z.string(),
-  stage: z.enum(TICKET_STAGES),
-  needsPerson: z.boolean(),
-  summary: z.string().nullable(),
-  question: z.string().nullable(),
-  delivery: z.string().nullable(),
-  workerThreadId: z.string().nullable(),
-  updatedAt: z.number(),
-});
-type TicketView = z.infer<typeof ticketViewSchema>;
-
-const rpcContract = defineRpcContract({
-  ensure_orchestrator: {
-    input: z.null(),
-    output: z.object({ threadId: z.string() }),
-  },
-  tickets_list: {
-    input: z.null(),
-    output: z.object({ tickets: z.array(ticketViewSchema) }),
-  },
-  ticket_close: {
-    input: z.object({ ticketId: z.string().regex(TICKET_ID_PATTERN) }),
-    output: z.object({ closed: z.boolean() }),
-  },
-});
 
 /** Settings live apart from `plugin` so the entry point stays a readable wiring list. */
 function defineSettings(bb: BbPluginApi) {
@@ -138,47 +107,6 @@ function registerLifecycleEvents(bb: BbPluginApi, store: TicketStore, supervisor
   );
 }
 
-/** Shared by the RPC and the CLI so the page and the operator see the same tickets. */
-function openTicketViews(store: TicketStore): TicketView[] {
-  return store.openTickets().map((ticket) => ({
-    id: ticket.id,
-    title: ticket.title,
-    projectName: ticket.projectName,
-    stage: ticket.stage,
-    needsPerson: PERSON_STAGES.has(ticket.stage),
-    summary: ticket.summary,
-    question: ticket.question,
-    delivery: ticket.delivery,
-    workerThreadId: ticket.workerThreadId,
-    updatedAt: ticket.updatedAt,
-  }));
-}
-
-function registerRpc(
-  bb: BbPluginApi,
-  store: TicketStore,
-  orchestrator: Orchestrator,
-  supervisor: Supervisor,
-) {
-  bb.rpc.register(rpcContract, {
-    ensure_orchestrator: async () => ({ threadId: await orchestrator.ensure() }),
-    // The contract expects a promise; the data is already in memory.
-    tickets_list: () => Promise.resolve({ tickets: openTicketViews(store) }),
-    ticket_close: async ({ ticketId }) => {
-      try {
-        await supervisor.close(ticketId);
-        return { closed: true };
-      } catch (cause) {
-        // An unknown ticket is a stale page, not a server fault.
-        if (cause instanceof SupervisorError) {
-          return { closed: false };
-        }
-        throw cause;
-      }
-    },
-  });
-}
-
 function registerCli(bb: BbPluginApi, store: TicketStore, maxWorkers: () => number) {
   bb.cli.register({
     name: CLI_NAME,
@@ -222,11 +150,16 @@ function registerCli(bb: BbPluginApi, store: TicketStore, maxWorkers: () => numb
 interface PluginOptions {
   /** See `WORKER_LOCK_WAIT_MS`; no user setting, because only the smoke scenarios need another value. */
   workerLockWaitMs?: number;
+  /** See `NOTICE_RETRY_BASE_MS`; the smoke scenarios shorten it, so a lost notice does not slow a run. */
+  noticeRetryBaseMs?: number;
 }
 
 async function startPlugin(
   bb: BbPluginApi,
-  { workerLockWaitMs = WORKER_LOCK_WAIT_MS }: PluginOptions = {},
+  {
+    workerLockWaitMs = WORKER_LOCK_WAIT_MS,
+    noticeRetryBaseMs = NOTICE_RETRY_BASE_MS,
+  }: PluginOptions = {},
 ) {
   // bb does not reload a plugin when its settings change (seen while
   // dogfooding), so every reader asks for the current value.
@@ -242,7 +175,10 @@ async function startPlugin(
     bb.realtime.publish(TICKETS_CHANGED_CHANNEL, { open: store.openTickets().length });
   });
   await store.load();
-  const orchestrator = new Orchestrator(bb, store);
+  const orchestrator = new Orchestrator(bb, store, {
+    attempts: NOTICE_SEND_ATTEMPTS,
+    baseDelayMs: noticeRetryBaseMs,
+  });
   const supervisor = new Supervisor(bb, store, orchestrator, { maxWorkers, workerLockWaitMs });
 
   registerTools(bb, store, supervisor, newProjectSettings);
@@ -282,5 +218,5 @@ function pluginWith(options: PluginOptions): (bb: BbPluginApi) => Promise<void> 
   return (bb) => startPlugin(bb, options);
 }
 
-export { pluginWith, rpcContract, type TicketView };
+export { pluginWith };
 export default plugin;
