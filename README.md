@@ -80,14 +80,16 @@ shared inbox state feed:
   inbox), and one quiet count line for in-flight workers. **Hide this section**
   keeps it closed across loads on this device; **Open this section at start**
   undoes that. The chat is also a thread under **Pinned**.
-- **Thread list row badges.** Each worker thread row shows its ticket id and
-  stage inline alongside the thread title.
+- **Thread list row badges.** Each worker thread row shows its primary key
+  (linked Linear issue id such as `ASG-123` or `ASG-123 +1`, falling back to
+  `T-n` when unlinked) and stage inline alongside the thread title.
 - **Thread context card row.** Inside a worker thread, the context card shows
-  the ticket id, stage, summary, and delivery link or reference.
+  the primary key, stage, linked Linear issue(s), and delivery link or
+  reference.
 - **Thread header buttons.** A worker thread of an open ticket shows **Accept
-  T-n** when ready or **Stop T-n** when active or waiting. A ticket that failed
-  or is blocked also shows **Try T-n again**. When a button fails, the reason
-  is reported in the UI.
+  ASG-123** (or **Accept T-n**) when ready, or **Stop** when active or waiting.
+  A ticket that failed or is blocked also shows **Try again**. When a button
+  fails, the reason is reported in the UI.
 - **Native settings pickers.** Under **Settings → Super Agent → Agent
   profiles**, host provider, model, reasoning effort, and permission pickers
   configure both workers and the Super Agent router chat without typing raw
@@ -108,23 +110,23 @@ A worker is a regular thread of its project:
 
 ## Settings
 
-| Setting                           | Default                  | Purpose                                                                       |
-| --------------------------------- | ------------------------ | ----------------------------------------------------------------------------- |
-| `maxConcurrentWorkers`            | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue.      |
-| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.               |
-| `workerProvider`                  | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.         |
-| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                                   |
-| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                        |
-| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                     |
-| `orchestratorProvider`            | empty                    | Optional bb provider for a new Super Agent chat. Empty: bb's default.         |
-| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.     |
-| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: bb's default.    |
-| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.              |
-| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`. |
-| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                |
-| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                             |
-| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.      |
-| `linearTracking`                  | `false`                  | Workers keep a Linear issue for their ticket. See Linear tracking.            |
+| Setting                           | Default                  | Purpose                                                                           |
+| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| `maxConcurrentWorkers`            | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue.          |
+| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                   |
+| `workerProvider`                  | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.             |
+| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                                       |
+| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                            |
+| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                         |
+| `orchestratorProvider`            | empty                    | Optional bb provider for a new Super Agent chat. Empty: bb's default.             |
+| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.         |
+| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: bb's default.        |
+| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                  |
+| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.     |
+| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                    |
+| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                 |
+| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.          |
+| `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking. |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5
@@ -182,47 +184,55 @@ bb plugin config super-agent set workerModel ""
 
 ### Linear tracking
 
-The tracking is off by default. With it off, new workers read no Linear
-rules and the plugin records no issue.
+The tracking is off by default. With it off, neither the router nor workers
+receive Linear rules, no Linear issue is created, and no issue is recorded.
 
 ```sh
 bb plugin config super-agent set linearTracking true
 ```
 
-With the tracking on, each worker gets these rules:
+With the tracking on, Super Agent runs a Linear-first dispatch flow while
+leaving workflow status ownership strictly to workers:
 
-- Find the Linear issue for the ticket, or create one in the team and
-  project of the repository. A request that names an issue uses that one.
-- Set the issue to a started status at the start, and add a comment with
-  the result when the worker reports.
-- Give the issue identifier, such as `ASG-123`, in the report.
+- **Before dispatching actionable work** (code changes, fixes, configuration,
+  investigations), the orchestrator checks BB's local Linear cache for matching
+  issue(s). It attaches existing issue(s) (`issues`) or asks Super Agent to
+  create a new issue (`createIssue`) in the matched Linear project — or in **No
+  Project** when none fits. Quick read-only questions skip issue creation
+  unless you ask to track them.
+- **Multi-issue identity.** A ticket can track multiple Linear issues (for
+  example when a worker creates follow-on sub-issues and reports them in
+  `issues`). Linked tickets display their primary Linear identifier everywhere
+  (`ASG-123` or `ASG-123 +1`) across worker thread titles, notices, the Triage
+  Inbox, the sidebar footer, thread surfaces, and the CLI, keeping the internal
+  `T-n` secondary. Unlinked tickets fall back cleanly to `T-n`.
+- **Linear-ID addressing.** Orchestrator ticket tools and `bb super-agent
+  show|close|retry` accept either a Linear identifier (`ASG-123`) or internal
+  `T-n`. If multiple open tickets share one Linear identifier, lookup fails
+  closed and asks for the `T-n` id.
+- **Automatic BB thread binding, worker-owned statuses.** Super Agent binds
+  linked issue(s) to the worker's BB thread on launch, resume, and incremental
+  worker reports (`bb linear work start`/`add`), and finishes BB thread work on
+  close (`bb linear work finish`). Super Agent never changes Linear issue
+  workflow statuses (`In Progress`, `In Review`, `Done`, etc.) — the worker
+  owns all status transitions, progress comments, and verification evidence.
 
-The identifier then shows in the ticket row of the sidebar section, in
-the notice, in the ticket list of the Super Agent, and in
-`bb super-agent status`. A worker that replaces an earlier one is told
-the issue of its ticket, so it does not create a second one.
-
-A worker at work keeps the rules it started with; a change of the
-setting reaches it when its session next starts. A report records an
-issue only while the tracking is on. An issue that a ticket already has
-stays on it after the tracking is turned off.
-
-The plugin does not connect to Linear itself and holds no Linear key.
-The worker does the Linear work with the tools of its own thread: bb's
-Linear plugin, or a Linear MCP server of its harness. A worker with no
-Linear tool does the work and says so in its summary. The project's own
-agent instructions about Linear win over the plugin's rules. A request
-that needs only an answer gets no issue.
+Super Agent holds no Linear API key and never connects to Linear directly; issue
+creation and thread bindings delegate to BB's own local `bb linear` CLI with
+strict argument validation, no shell invocation, and graceful fallback to `T-n`
+if Linear is unreachable. A worker with no Linear tool still completes the work
+and notes that in its summary. The project's own agent instructions about Linear
+win over the plugin's rules.
 
 ## CLI
 
 ```sh
 bb super-agent status                  # workers, notice mode, context, open tickets
 bb super-agent status --json           # full inbox snapshot as JSON
-bb super-agent show T-12               # full ticket details, request, delivery
+bb super-agent show ASG-123            # full ticket details by Linear id or T-n
 bb super-agent show T-12 --json
-bb super-agent close T-12              # accept ready work or stop an open ticket
-bb super-agent retry T-12              # retry a failed or blocked ticket
+bb super-agent close ASG-123           # accept ready work or stop an open ticket
+bb super-agent retry ASG-123           # retry a failed or blocked ticket
 bb super-agent reset-context           # compact the idle router thread
 bb super-agent reset-context --clear   # clear the router window cleanly
 ```
@@ -388,6 +398,11 @@ Last, it runs the retry, stateless router, and coalescing cases:
 - orchestrator profile settings apply on spawn, and inbox replies message
   workers without waking the router;
 - burst completions fold into one digest notice, `inbox-only` sends zero chat
-  turns, and slow notice delivery never delays draining queued tickets.
+  turns, and slow notice delivery never delays draining queued tickets;
+- Linear-first dispatch attaches existing issues or creates missing ones (in
+  a matched project or No Project), skips creation for read-only questions,
+  supports multi-issue keys and Linear-ID lookups with fail-closed ambiguity
+  handling, binds/rebinds/unlinks worker threads automatically, degrades
+  cleanly on Linear failures, and migrates legacy single-issue tickets.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

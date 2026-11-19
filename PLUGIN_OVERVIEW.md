@@ -13,14 +13,15 @@ many projects and parallel threads.
 - **One pinned Super Agent chat** and a compact **Super Agent** footer in the
   sidebar that shows the top waiting tickets and opens the chat or inbox in one
   click.
-- **Native thread surfaces**: each worker thread row shows its ticket badge and
-  stage, the thread context card surfaces its ticket summary and delivery, and
-  header actions show **Accept T-n** for ready work, **Stop T-n** for active
-  work, and **Try T-n again** on failures or blockers.
+- **Native thread surfaces**: each worker thread row shows its primary ticket or
+  Linear issue key and stage, the thread context card surfaces its linked
+  Linear issue(s) and delivery, and header actions show **Accept** for ready
+  work, **Stop** for active work, and **Try again** on failures or blockers.
 - **Native profile pickers** in Settings to choose provider, model, reasoning
   effort, and permission ceilings for workers and for the router chat.
 - **`bb super-agent` CLI** subcommands (`status`, `show`, `close`, `retry`,
-  `reset-context`) for terminal and scripted workflows.
+  `reset-context`) accepting either Linear issue IDs or internal `T-n` ids for
+  terminal and scripted workflows.
 
 ## How it works
 
@@ -37,5 +38,8 @@ goes straight to the worker thread without spending a router turn.
 A limit (`3` by default) controls concurrent workers while extra tickets wait
 in a queue. Permission ceilings (`auto` for workers, `accept-edits` for the
 router by default) ensure no thread starts wider than configured. Optional
-Linear tracking lets workers maintain linked issues with their own thread
-tools. Everything stays on your bb server with no external accounts or keys.
+Linear-first tracking attaches or creates Linear issues before launching
+workers, binds worker threads automatically, displays Linear IDs as primary
+keys across all surfaces, and leaves workflow status updates to the workers.
+Everything runs locally through your bb server with no extra keys stored in
+this plugin.
