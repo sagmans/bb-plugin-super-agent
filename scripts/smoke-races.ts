@@ -11,7 +11,6 @@ import { TOOL_MESSAGE, TOOL_REPORT } from "../src/constants.ts";
 import {
   disposeRaces,
   endTurn,
-  held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
   type Race,
@@ -24,6 +23,7 @@ import { openStages, orchestratorMessages, threadCalls } from "./smoke-race-quer
 import {
   byName,
   FIRST_TICKET_ID,
+  held,
   isToolError,
   pause,
   runSteps,

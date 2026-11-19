@@ -1,12 +1,12 @@
 /**
  * Every fixed value the plugin relies on lives here, so limits, names and
- * defaults can be tuned in one place and the backend and page stay in step.
+ * defaults can be tuned in one place and the backend and the UI stay in step.
  */
 
 /** Storage key for the whole plugin state; the suffix lets a later schema migrate. */
 export const STATE_KV_KEY = "state.v1";
 
-/** Realtime channel the page listens on, so ticket lists never go stale. */
+/** Realtime channel the UI listens on, so ticket lists never go stale. */
 export const TICKETS_CHANGED_CHANNEL = "tickets-changed";
 
 /** Title of the single orchestrator thread, shown in the chat header and the sidebar. */
@@ -16,11 +16,66 @@ export const ORCHESTRATOR_TITLE = "Super Agent";
 export const ORCHESTRATOR_BOOT_PROMPT =
   "You are now running as the Super Agent. Reply with one short line that says you are ready for tasks.";
 
-/** Route segment of the plugin page under `/plugins/<pluginId>/`. */
-export const NAV_PANEL_PATH = "chat";
-/** Sidebar entry of the page; the icon matches the one in package.json. */
-export const NAV_PANEL_ID = "super-agent";
-export const NAV_PANEL_ICON = "Sparkles";
+/**
+ * bb's permission modes, from the least access to the most; the order
+ * is what "narrower" means. The two mode settings accept only these, and
+ * every thread the plugin starts names its mode: a thread that names
+ * none takes the mode its project last used, which can be `full`.
+ */
+export const PERMISSION_MODES = ["accept-edits", "auto", "full"] as const;
+/**
+ * The orchestrator only routes: it reads tickets and calls the plugin's
+ * tools. It therefore starts in bb's most restricted mode: the agent
+ * works inside its own workspace, and the user approves each step beyond
+ * it. The Claude Code provider allows a plugin's tools in every mode, so
+ * routing itself never waits for an approval there; a provider that asks
+ * for them is what the setting is for.
+ */
+export const DEFAULT_ORCHESTRATOR_PERMISSION_MODE = "accept-edits";
+/**
+ * A worker runs with nobody watching, so it should not stop at each
+ * step for an approval, and it must not leave its workspace unchecked
+ * either: `auto` is bb's own default, with bb's reviewer in place of the
+ * user. A provider without `auto` gets the narrower mode, never `full`.
+ */
+export const DEFAULT_WORKER_PERMISSION_MODE = "auto";
+/**
+ * The mode settings as the user sees them in bb. A refusal names the
+ * setting by its label, so the user knows which value to change.
+ */
+export const ORCHESTRATOR_MODE_SETTING_LABEL = "Super Agent permission mode";
+export const WORKER_MODE_SETTING_LABEL = "Worker permission mode";
+/**
+ * The Super Agent section in the sidebar footer. The icon matches the one
+ * in package.json and must be a name in bb's own icon set: bb draws its
+ * fallback icon for any other name.
+ */
+export const SIDEBAR_SECTION_ID = "super-agent";
+export const SIDEBAR_SECTION_ICON = "Bot";
+export const SIDEBAR_SECTION_HIDE_ICON = "X";
+export const SIDEBAR_SECTION_KEEP_ICON = "Pin";
+/**
+ * How long the UI waits for the ticket list. The list is in the server's
+ * memory, so an answer takes milliseconds; this only ends a call that a
+ * lost connection left open.
+ */
+export const TICKETS_READ_TIMEOUT_MS = 15_000;
+/**
+ * The code of an RPC refusal: the request was valid, but the state of bb
+ * did not allow it.
+ */
+export const RPC_REFUSAL_CODE = "conflict";
+/** The state of bb's realtime connection in which change signals arrive. */
+export const REALTIME_CONNECTED = "connected";
+/** Where the browser keeps the user's choice to hide the section at load. */
+export const SECTION_HIDDEN_STORAGE_KEY = "super-agent.sidebar-section.hidden";
+export const SECTION_HIDDEN_VALUE = "1";
+/** The header buttons of a worker thread. Their group keeps the two side by side. */
+export const THREAD_ACTION_GROUP = "super-agent";
+export const THREAD_ACTION_RETRY_ID = "retry-ticket";
+export const THREAD_ACTION_RETRY_ICON = "RotateCcw";
+export const THREAD_ACTION_CLOSE_ID = "close-ticket";
+export const THREAD_ACTION_CLOSE_ICON = "Check";
 
 /**
  * Thread metadata roles. Metadata is untrusted (any client can write it), so
@@ -145,6 +200,12 @@ export const NOTICE_TAG_REDACTED = "[notice tag removed]";
  */
 export const THREAD_NOT_FOUND_CODE = "thread_not_found";
 /**
+ * The error code bb's HTTP API gives for a request it refused before it
+ * did anything, such as a thread whose provider lacks the asked
+ * permission mode.
+ */
+export const REQUEST_REFUSED_CODE = "invalid_request";
+/**
  * bb thread statuses the plugin acts on. A thread is `idle` when it runs
  * no turn: after a turn ended, and after bb restored its workspace.
  */
@@ -165,7 +226,16 @@ export const NOTE_NO_REPORT = "ended its turn without a report";
 export const NOTE_TURN_FAILED = "turn failed";
 export const NOTE_WORKER_DELETED = "worker thread deleted";
 export const NOTE_LAUNCH_FAILED = "could not start";
-
+/** Why a ticket closed when the user archived its worker thread; kept in the log only. */
+export const WORKER_ARCHIVED_REASON = "the user archived the worker thread";
+/**
+ * How long bb lets the user undo an archive; a running turn keeps running
+ * meanwhile. It is bb's own value (read from bb 0.49.0), which the SDK does
+ * not export. An archive closes its ticket only after this time: a close
+ * at once would stop a turn that Undo can still bring back, and Undo
+ * would return the thread without its ticket.
+ */
+export const ARCHIVE_UNDO_GRACE_MS = 30_000;
 /**
  * Notice delivery. A notice is the only way the user hears of a result, and
  * a send can fail in passing (bb restarts, the host is busy), so it is

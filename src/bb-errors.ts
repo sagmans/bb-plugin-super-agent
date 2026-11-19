@@ -5,7 +5,7 @@
  * ticket fails, a passing failure changes nothing.
  */
 
-import { RETRY_WAITING_CODE, THREAD_NOT_FOUND_CODE } from "./constants.ts";
+import { REQUEST_REFUSED_CODE, RETRY_WAITING_CODE, THREAD_NOT_FOUND_CODE } from "./constants.ts";
 
 /**
  * The SDK does not export its HTTP error class, so a failure is told apart
@@ -24,4 +24,15 @@ const isThreadGone = (cause: unknown) => hasCode(cause, THREAD_NOT_FOUND_CODE);
  */
 const isRetryWaiting = (cause: unknown) => hasCode(cause, RETRY_WAITING_CODE);
 
-export { isRetryWaiting, isThreadGone };
+/**
+ * Whether bb refused a request before it did anything. Such a request
+ * left nothing behind, so the same request in another form is safe.
+ */
+const isRequestRefused = (cause: unknown) => hasCode(cause, REQUEST_REFUSED_CODE);
+
+/** bb's own words for a failure, so the user reads why bb refused. */
+function reasonOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+export { isRequestRefused, isRetryWaiting, isThreadGone, reasonOf };

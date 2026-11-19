@@ -1,6 +1,6 @@
 /**
  * The ticket vocabulary shared by the store, the tools, the prompts and the
- * page: stages, report states and the persisted shapes. Each list is
+ * UI: stages, report states and the persisted shapes. Each list is
  * defined once here, so adding a stage or a report state updates every
  * user of it, or fails the type check where it is not handled.
  */
@@ -24,7 +24,7 @@ const TICKET_STAGES = [
 type TicketStage = (typeof TICKET_STAGES)[number];
 
 /**
- * The stages the page counts as needing attention, following the
+ * The stages the UI counts as needing attention, following the
  * dsh-superagent rule that a healthy state takes no space.
  */
 const PERSON_STAGES: ReadonlySet<TicketStage> = new Set([

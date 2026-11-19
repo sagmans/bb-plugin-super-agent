@@ -5,7 +5,7 @@
  */
 
 import process from "node:process";
-import { TICKET_ID_PREFIX } from "../src/constants.ts";
+import { ROLE_WORKER, TICKET_ID_PREFIX } from "../src/constants.ts";
 
 /** The plugin id every fake host loads the plugin under. */
 const PLUGIN_ID = "super-agent";
@@ -34,6 +34,20 @@ const byName = (left: string, right: string) => left.localeCompare(right);
 
 /** The workspace type bb lets a host environment use without naming a host. */
 const HOSTLESS_WORKSPACE_TYPE = "personal";
+
+/** The spawn fields that tell the fake hosts which thread the plugin asked for. */
+interface SpawnRole {
+  pluginMetadata?: { role?: unknown };
+}
+
+/**
+ * Whether a spawn asks for a worker. The role in the plugin metadata is
+ * the only mark: a worker is a regular visible thread, like the
+ * orchestrator.
+ */
+function isWorkerSpawn(args: SpawnRole): boolean {
+  return args.pluginMetadata?.role === ROLE_WORKER;
+}
 
 /** The spawn environment fields bb validates before it creates a thread. */
 interface SpawnEnvironment {
@@ -88,6 +102,15 @@ function pause(milliseconds: number): Promise<void> {
   });
 }
 
+/** A call that stays pending until the step lets it finish, to stage a race. */
+function held<T>(): { promise: Promise<T>; finish: (value: T) => void } {
+  let finish: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((resolve) => {
+    finish = resolve;
+  });
+  return { promise, finish: (value) => finish(value) };
+}
+
 /** Named steps run in order; the name points at the broken stage on failure. */
 type Step = [string, () => Promise<void>];
 
@@ -125,12 +148,15 @@ export {
   byName,
   checkSpawnEnvironment,
   FIRST_TICKET_ID,
+  held,
   isToolError,
+  isWorkerSpawn,
   PLUGIN_ID,
   pause,
   runSteps,
   SECOND_TICKET_ID,
   type SpawnEnvironment,
+  type SpawnRole,
   type Step,
   textOf,
   waitUntil,

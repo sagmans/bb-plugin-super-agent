@@ -1,5 +1,5 @@
 /**
- * The user journey that was dogfooded by hand: open the page, dispatch a
+ * The user journey that was dogfooded by hand: open the chat, dispatch a
  * task into a new project, let the worker ask a question, answer it, and
  * close the ticket. It also checks the trust boundaries that must never
  * regress: other threads get no tools, non-orchestrator calls are refused,
@@ -41,9 +41,11 @@ import {
   checkSpawnEnvironment,
   FIRST_TICKET_ID,
   isToolError,
+  isWorkerSpawn,
   PLUGIN_ID,
   runSteps,
   type SpawnEnvironment,
+  type SpawnRole,
   textOf,
 } from "./smoke-support.ts";
 
@@ -58,6 +60,20 @@ const REMOTE_HOST_ID = "host_smoke_remote";
 const NEW_PROJECT_NAME = "smoke-notes";
 const TRAVERSAL_NAME = "../escape";
 const TEMP_PREFIX = "super-agent-smoke-";
+/**
+ * The mode with the least access that bb has. Written out here, not read
+ * from the plugin's constant, so a change of that constant fails the step.
+ */
+const MOST_RESTRICTED_MODE = "accept-edits";
+
+/** The spawn fields the journey checks: where a thread shows, and what it may do. */
+interface SpawnedThread extends SpawnRole {
+  environment: SpawnEnvironment;
+  visibility?: string;
+  parentThreadId?: string;
+  pinned?: boolean;
+  permissionMode?: string;
+}
 
 /** Shared state for the steps; each step reads only what it checks. */
 interface Scenario {
@@ -101,10 +117,10 @@ function createHost(root: string, projectPath: string): FakePluginHost {
         }),
       },
       threads: {
-        spawn: (args: { visibility?: string; environment?: SpawnEnvironment }) => {
+        spawn: (args: SpawnRole & { environment?: SpawnEnvironment }) => {
           checkSpawnEnvironment(args.environment);
           return {
-            id: args.visibility === "hidden" ? WORKER_ID : ORCHESTRATOR_ID,
+            id: isWorkerSpawn(args) ? WORKER_ID : ORCHESTRATOR_ID,
             status: "starting",
           };
         },
@@ -117,7 +133,7 @@ function createHost(root: string, projectPath: string): FakePluginHost {
   });
 }
 
-async function pageCreatesOneOrchestrator({ harness }: Scenario): Promise<void> {
+async function openingTheChatCreatesOneOrchestrator({ harness }: Scenario): Promise<void> {
   const first = (await harness.callRpc("ensure_orchestrator", null)) as { threadId: string };
   const second = (await harness.callRpc("ensure_orchestrator", null)) as { threadId: string };
   assert.equal(first.threadId, ORCHESTRATOR_ID);
@@ -168,7 +184,7 @@ async function traversalNameIsRefused({ harness, root }: Scenario): Promise<void
   assert.equal(harness.sdk.callsTo("projects.create").length, 0);
 }
 
-async function dispatchCreatesProjectAndHiddenWorker({
+async function dispatchCreatesProjectAndVisibleWorker({
   harness,
   projectPath,
 }: Scenario): Promise<void> {
@@ -187,12 +203,20 @@ async function dispatchCreatesProjectAndHiddenWorker({
     { source: { hostId: string } },
   ];
   assert.equal(createArgs.source.hostId, LOCAL_HOST_ID);
-  const spawns = harness.sdk.callsTo("threads.spawn") as [
-    { visibility: string; environment: SpawnEnvironment },
-  ][];
+  const spawns = harness.sdk.callsTo("threads.spawn") as [SpawnedThread][];
   const worker = spawns.at(-1)?.[0];
-  assert.equal(worker?.visibility, "hidden");
   assert.equal(worker?.environment.workspace?.type, WORKSPACE_UNMANAGED);
+  // A worker is a regular thread of its project: the user must find it
+  // in bb's thread list, and bb must not nest it under the chat.
+  assert.equal(worker?.visibility, undefined, "the worker is hidden from the thread list");
+  assert.equal(worker?.parentThreadId, undefined, "the worker is nested under another thread");
+  const orchestrator = spawns.find(([args]) => !isWorkerSpawn(args))?.[0];
+  assert.equal(orchestrator?.pinned, true, "the Super Agent chat has no fixed place");
+  assert.equal(
+    orchestrator?.permissionMode,
+    MOST_RESTRICTED_MODE,
+    "the Super Agent chat does not start in bb's most restricted mode",
+  );
 }
 
 async function questionBecomesNotice({ harness }: Scenario): Promise<void> {
@@ -255,7 +279,7 @@ async function runJourney(): Promise<void> {
   try {
     await plugin(bb);
     await runSteps("journey", [
-      ["page creates one orchestrator", step(pageCreatesOneOrchestrator)],
+      ["opening the chat creates one orchestrator", step(openingTheChatCreatesOneOrchestrator)],
       ["tools are selected per role; other threads get none", step(toolsFollowRoles)],
       ["a non-orchestrator thread cannot dispatch", step(nonOrchestratorCannotDispatch)],
       [
@@ -263,8 +287,8 @@ async function runJourney(): Promise<void> {
         step(traversalNameIsRefused),
       ],
       [
-        "dispatch creates the project on the probed host and a hidden worker",
-        step(dispatchCreatesProjectAndHiddenWorker),
+        "dispatch creates the project on the probed host and a visible worker",
+        step(dispatchCreatesProjectAndVisibleWorker),
       ],
       ["a worker question becomes a notice and a Needs-you ticket", step(questionBecomesNotice)],
       ["the answer reaches the worker; close clears the ticket", step(answerThenClose)],

@@ -8,40 +8,62 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { type RetryPolicy, withRetry } from "./backoff.ts";
 import { isThreadGone } from "./bb-errors.ts";
-import { ORCHESTRATOR_BOOT_PROMPT, ORCHESTRATOR_TITLE, ROLE_ORCHESTRATOR } from "./constants.ts";
+import {
+  ORCHESTRATOR_BOOT_PROMPT,
+  ORCHESTRATOR_MODE_SETTING_LABEL,
+  ORCHESTRATOR_TITLE,
+  ROLE_ORCHESTRATOR,
+} from "./constants.ts";
 import { withFields } from "./log.ts";
+import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { asData, noticeTag } from "./untrusted.ts";
 
+/** What the plugin entry decides for the orchestrator. */
+interface OrchestratorSettings {
+  /** How often, and how far apart, a notice is tried. */
+  noticeRetry: RetryPolicy;
+  /**
+   * The most access a new chat may start with; see `startWithin`. Read at
+   * each creation, because the setting can change while the plugin runs.
+   */
+  permissionCeiling: () => PermissionMode;
+}
+
 class Orchestrator {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
-  /** How often, and how far apart, a notice is tried. */
   private readonly noticeRetry: RetryPolicy;
+  private readonly permissionCeiling: () => PermissionMode;
   private ensuring: Promise<string> | null = null;
 
-  constructor(bb: BbPluginApi, store: TicketStore, noticeRetry: RetryPolicy) {
+  constructor(
+    bb: BbPluginApi,
+    store: TicketStore,
+    { noticeRetry, permissionCeiling }: OrchestratorSettings,
+  ) {
     this.bb = bb;
     this.store = store;
     this.noticeRetry = noticeRetry;
+    this.permissionCeiling = permissionCeiling;
   }
 
   /**
    * Returns the orchestrator thread, creating it on first use. A deleted or
-   * archived orchestrator is replaced, so the page always has a live chat.
+   * archived orchestrator is replaced, so the user always has a live chat.
    */
   ensure(): Promise<string> {
-    // Two open pages must share one creation, or the user would get two
-    // orchestrators.
+    // Two open bb windows must share one creation, or the user would get
+    // two orchestrators.
     this.ensuring ??= this.findOrCreate().finally(() => {
       this.ensuring = null;
     });
     return this.ensuring;
   }
 
-  /** Forgets an orchestrator that was deleted, so the page creates a new one. */
+  /** Forgets an orchestrator that was deleted, so the next open creates a new one. */
   async onDeleted(threadId: string): Promise<void> {
     if (threadId === this.store.orchestratorThreadId) {
       await this.store.setOrchestrator(null);
@@ -148,17 +170,48 @@ class Orchestrator {
     if (personal === undefined) {
       throw new SupervisorError("bb has no personal project to hold the Super Agent thread.");
     }
-    const thread = await this.bb.sdk.threads.spawn({
-      projectId: personal.id,
-      environment: { type: "project-default" },
-      title: ORCHESTRATOR_TITLE,
-      prompt: ORCHESTRATOR_BOOT_PROMPT,
-      pinned: true,
-      pluginMetadata: { role: ROLE_ORCHESTRATOR },
-    });
-    await this.store.setOrchestrator(thread.id);
-    this.bb.log.info(withFields("orchestrator created", { threadId: thread.id }));
-    return thread.id;
+    const threadId = await this.spawn(personal.id);
+    await this.store.setOrchestrator(threadId);
+    this.bb.log.info(withFields("orchestrator created", { threadId }));
+    return threadId;
+  }
+
+  /**
+   * Starts the chat thread. The mode is always named: a thread that names
+   * none takes the mode its project last used, which can be `full`. When
+   * bb refuses every mode up to the ceiling, the refusal names the
+   * setting, and no chat starts with more access than the user chose.
+   * `startWithin` words every failure for the user, who reads it where
+   * they asked for the chat.
+   */
+  private async spawn(projectId: string): Promise<string> {
+    const ceiling = this.permissionCeiling();
+    try {
+      const thread = await startWithin({
+        ceiling,
+        subject: "the Super Agent chat",
+        settingLabel: ORCHESTRATOR_MODE_SETTING_LABEL,
+        log: this.bb.log,
+        fields: { projectId },
+        start: (permissionMode) =>
+          this.bb.sdk.threads.spawn({
+            projectId,
+            environment: { type: "project-default" },
+            title: ORCHESTRATOR_TITLE,
+            prompt: ORCHESTRATOR_BOOT_PROMPT,
+            // Pinned, so the chat keeps a fixed place at the top of bb's thread list.
+            pinned: true,
+            permissionMode,
+            pluginMetadata: { role: ROLE_ORCHESTRATOR },
+          }),
+      });
+      return thread.id;
+    } catch (cause) {
+      this.bb.log.error(
+        withFields("orchestrator spawn failed", { projectId, ceiling, cause: String(cause) }),
+      );
+      throw cause;
+    }
   }
 }
 

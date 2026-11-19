@@ -1,5 +1,6 @@
 /**
- * Where a worker thread runs, how it is let go, and how it is brought back.
+ * Where a worker thread runs, how it starts, how it is let go, and how it
+ * is brought back.
  * Kept apart from the supervisor so the ticket flow reads without bb
  * workspace details.
  */
@@ -7,13 +8,17 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isThreadGone } from "./bb-errors.ts";
 import {
+  ROLE_WORKER,
   THREAD_STATUS_IDLE,
+  WORKER_MODE_SETTING_LABEL,
   WORKSPACE_MANAGED_WORKTREE,
   WORKSPACE_RESTORE_TIMEOUT_MS,
   WORKSPACE_UNMANAGED,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
+import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { defaultSource } from "./projects.ts";
+import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 
@@ -38,6 +43,35 @@ async function environmentFor(bb: BbPluginApi, ticket: Ticket) {
     ? ({ type: WORKSPACE_MANAGED_WORKTREE, baseBranch: { kind: "default" } } as const)
     : ({ type: WORKSPACE_UNMANAGED, path: source.path } as const);
   return { type: "host", hostId: source.hostId, workspace } as const;
+}
+
+/**
+ * Starts the worker thread of a ticket: a regular thread, so the user
+ * finds it in bb's thread list under its project, with bb's own status
+ * and approval prompts. It has no parent: bb would nest it under the
+ * Super Agent chat and send its own reports there, beside the plugin's
+ * short notices. With no parent it would also take the mode its project
+ * last used, which can be `full`, so the mode is always named, and never
+ * wider than `ceiling`.
+ */
+async function startWorker(bb: BbPluginApi, ticket: Ticket, ceiling: PermissionMode) {
+  const environment = await environmentFor(bb, ticket);
+  return startWithin({
+    ceiling,
+    subject: "the worker",
+    settingLabel: WORKER_MODE_SETTING_LABEL,
+    log: bb.log,
+    fields: { ticketId: ticket.id },
+    start: (permissionMode) =>
+      bb.sdk.threads.spawn({
+        projectId: ticket.projectId,
+        environment,
+        title: `${ticket.id}: ${ticket.title}`,
+        prompt: workerPrompt(ticket),
+        permissionMode,
+        pluginMetadata: { role: ROLE_WORKER, ticketId: ticket.id },
+      }),
+  });
 }
 
 /** Archives and stops a worker so a closed ticket holds no agent process. */
@@ -125,4 +159,4 @@ async function reviveWorker(bb: BbPluginApi, threadId: string, ticketId: string)
   }
 }
 
-export { environmentFor, releaseWorker, reviveWorker };
+export { releaseWorker, reviveWorker, startWorker };

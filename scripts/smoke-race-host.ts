@@ -13,7 +13,13 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import plugin, { pluginWith } from "../server.ts";
 import { STATE_KV_KEY, THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
-import { checkSpawnEnvironment, PLUGIN_ID, type SpawnEnvironment } from "./smoke-support.ts";
+import {
+  checkSpawnEnvironment,
+  isWorkerSpawn,
+  PLUGIN_ID,
+  type SpawnEnvironment,
+  type SpawnRole,
+} from "./smoke-support.ts";
 
 const ORCHESTRATOR_ID = "thr_race_orchestrator";
 /** The thread that replaces an orchestrator bb no longer has. */
@@ -40,17 +46,20 @@ const TURN_ENDED_STATUS = "idle";
 const FAILED_STATUS = "error";
 /** Not a bb status: the lookup fails the way bb answers for a deleted thread. */
 const GONE_STATUS = "gone";
+/** An archive so long ago that bb's undo window for it has passed. */
+const ARCHIVED_LONG_AGO = 1;
 /** Long enough to order two tries, short enough that a lost notice does not slow a run. */
 const FAST_NOTICE_RETRY_MS = 2;
 
 /** Every host a step started, so the runner can dispose them even after a failure. */
 const liveHarnesses = new Set<FakePluginHarness>();
 
-interface SpawnArgs {
-  visibility?: string;
+interface SpawnArgs extends SpawnRole {
   environment?: SpawnEnvironment;
   title?: string;
   prompt?: string;
+  pinned?: boolean;
+  permissionMode?: string;
 }
 interface Spawned {
   id: string;
@@ -65,6 +74,12 @@ interface RaceOptions {
   spawnWorker?: Spawner;
   /** Status a worker thread reports on `threads.get`; read per call, so a step can change it. */
   workerStatus?: () => string;
+  /** When the user archived the worker thread, as a lookup reports it; null: not archived. */
+  workerArchivedAt?: () => number | null;
+  /** How long an archive can be undone; real time, so a step that waits for it keeps it short. */
+  archiveUndoGraceMs?: number;
+  /** Plugin settings beside the worker limit, as the user stored them. */
+  settings?: Record<string, unknown>;
   /** Answers sends to worker threads; a step can make it fail or hold it open. */
   sendToWorker?: () => Promise<unknown>;
   /** Answers the rerun of a worker's failed turn; a step can make it fail. */
@@ -87,16 +102,18 @@ interface RaceOptions {
   storedState?: unknown;
   /** Status the orchestrator thread reports on lookup; read per call, like `workerStatus`. */
   orchestratorStatus?: () => string;
-  /** Answers each orchestrator spawn after the first; a step can hold it open. */
-  respawnOrchestrator?: () => Promise<Spawned>;
+  /** Answers each orchestrator spawn after the first; a step can hold it open or refuse it. */
+  respawnOrchestrator?: (args: SpawnArgs) => Promise<Spawned>;
   /** Name of the standard project, so a step can plant hostile text in it. */
   projectName?: string;
 }
 
 interface Race {
   harness: FakePluginHarness;
-  /** Hidden worker spawns, in call order. */
+  /** Worker spawns, in call order. */
   workerSpawns: () => SpawnArgs[];
+  /** Orchestrator spawns, in call order. */
+  orchestratorSpawns: () => SpawnArgs[];
   dispatch: (title: string) => Promise<unknown>;
   /** A dispatch whose request and note the step chooses. */
   dispatchRequest: (fields: DispatchFields) => Promise<unknown>;
@@ -123,17 +140,18 @@ interface Lookup {
   status: string;
   /** bb sets it for an unarchived thread whose workspace was destroyed. */
   canRestoreEnvironment: boolean;
+  archivedAt: number | null;
 }
 
 /** A thread lookup as bb answers it for the given status. */
-function lookup({ threadId, status, canRestoreEnvironment }: Lookup) {
+function lookup({ threadId, status, canRestoreEnvironment, archivedAt }: Lookup) {
   if (status === GONE_STATUS) {
     return Promise.reject(threadGoneError());
   }
   return Promise.resolve({
     id: threadId,
     status,
-    archivedAt: null,
+    archivedAt,
     deletedAt: null,
     canRestoreEnvironment,
   });
@@ -146,6 +164,7 @@ function lookup({ threadId, status, canRestoreEnvironment }: Lookup) {
 function fakeThreads({
   spawnWorker = startedWorker,
   workerStatus = () => RUNNING_STATUS,
+  workerArchivedAt = () => null,
   sendToWorker = () => Promise.resolve({}),
   retryWorker = () => Promise.resolve({}),
   unarchiveWorker = () => Promise.resolve({}),
@@ -163,11 +182,11 @@ function fakeThreads({
   return {
     spawn: (args: SpawnArgs) => {
       checkSpawnEnvironment(args.environment);
-      if (args.visibility !== "hidden") {
+      if (!isWorkerSpawn(args)) {
         orchestrators += 1;
         return orchestrators === 1
           ? { id: ORCHESTRATOR_ID, status: TURN_ENDED_STATUS }
-          : respawnOrchestrator();
+          : respawnOrchestrator(args);
       }
       workers += 1;
       return spawnWorker(args, workerId(workers));
@@ -177,6 +196,7 @@ function fakeThreads({
         threadId: args.threadId,
         status: ORCHESTRATOR_IDS.has(args.threadId) ? orchestratorStatus() : workerStatus(),
         canRestoreEnvironment: destroyedWorkspaces.has(args.threadId),
+        archivedAt: ORCHESTRATOR_IDS.has(args.threadId) ? null : workerArchivedAt(),
       }),
     output: () => ({ output: WORKER_FINAL_WORDS }),
     send: (args: { threadId: string }) =>
@@ -200,10 +220,10 @@ function fakeThreads({
   };
 }
 
-/** A fresh plugin with its orchestrator already created, as after the page first opens. */
+/** A fresh plugin with its orchestrator already created, as after the chat first opens. */
 async function startRace(options: RaceOptions): Promise<Race> {
   const { maxWorkers, workerLockWaitMs, storedState, projectName = PROJECT_NAME } = options;
-  const { noticeRetryBaseMs = FAST_NOTICE_RETRY_MS } = options;
+  const { noticeRetryBaseMs = FAST_NOTICE_RETRY_MS, settings = {}, archiveUndoGraceMs } = options;
   const project = {
     id: PROJECT_ID,
     name: projectName,
@@ -213,7 +233,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   };
   const { bb, harness } = createFakePluginHost({
     pluginId: PLUGIN_ID,
-    settings: { maxConcurrentWorkers: maxWorkers },
+    settings: { ...settings, maxConcurrentWorkers: maxWorkers },
     sdk: {
       projects: {
         list: () => [{ id: PERSONAL_PROJECT_ID, kind: "personal", sources: [] }, project],
@@ -226,7 +246,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   if (storedState !== undefined) {
     await bb.storage.kv.set(STATE_KV_KEY, storedState);
   }
-  await pluginWith({ workerLockWaitMs, noticeRetryBaseMs })(bb);
+  await pluginWith({ workerLockWaitMs, noticeRetryBaseMs, archiveUndoGraceMs })(bb);
   await harness.callRpc("ensure_orchestrator", null);
   const dispatchRequest = (fields: DispatchFields) =>
     harness.callAgentTool(
@@ -234,12 +254,12 @@ async function startRace(options: RaceOptions): Promise<Race> {
       { ...fields, projectId: PROJECT_ID },
       { threadId: ORCHESTRATOR_ID },
     );
+  const spawns = () =>
+    (harness.sdk.callsTo("threads.spawn") as [SpawnArgs][]).map(([args]) => args);
   return {
     harness,
-    workerSpawns: () =>
-      (harness.sdk.callsTo("threads.spawn") as [SpawnArgs][])
-        .map(([args]) => args)
-        .filter((args) => args.visibility === "hidden"),
+    workerSpawns: () => spawns().filter(isWorkerSpawn),
+    orchestratorSpawns: () => spawns().filter((args) => !isWorkerSpawn(args)),
     dispatch: (title) => dispatchRequest({ title, request: `Do ${title}.` }),
     dispatchRequest,
   };
@@ -267,21 +287,12 @@ async function endTurn(harness: FakePluginHarness, threadId: string): Promise<vo
   });
 }
 
-/** A call that stays pending until the step lets it finish, to stage a race. */
-function held<T>(): { promise: Promise<T>; finish: (value: T) => void } {
-  let finish: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => {
-    finish = resolve;
-  });
-  return { promise, finish: (value) => finish(value) };
-}
-
 export {
+  ARCHIVED_LONG_AGO,
   disposeRaces,
   endTurn,
   FAILED_STATUS,
   GONE_STATUS,
-  held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
   PROJECT_HOST_ID,

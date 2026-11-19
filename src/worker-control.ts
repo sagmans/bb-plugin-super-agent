@@ -107,8 +107,13 @@ class WorkerControl {
     }
   }
 
-  /** Runs one worker operation of a ticket at a time; a wait that is too long is a refusal. */
-  private async exclusive<T>(ticketId: string, task: () => Promise<T>): Promise<T> {
+  /**
+   * Runs one worker operation of a ticket at a time; a wait that is too
+   * long is a refusal. Open to the archive check (`ArchivedWorkers`),
+   * which closes a ticket and so must take its turn with the messages
+   * and releases here.
+   */
+  async exclusive<T>(ticketId: string, task: () => Promise<T>): Promise<T> {
     try {
       return await this.lock.run(ticketId, task);
     } catch (cause) {

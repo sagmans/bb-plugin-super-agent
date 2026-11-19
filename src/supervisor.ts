@@ -9,12 +9,12 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { isThreadGone } from "./bb-errors.ts";
+import { ArchivedWorkers } from "./archived-workers.ts";
+import { isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
   NOTE_LAUNCH_FAILED,
   NOTE_TURN_FAILED,
   NOTE_WORKER_DELETED,
-  ROLE_WORKER,
   THREAD_STATUS_FAILED,
   THREAD_STATUS_IDLE,
   TURN_FAILED_SUMMARY,
@@ -22,22 +22,26 @@ import {
 } from "./constants.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
+import type { PermissionMode } from "./permission-modes.ts";
 import type { ResolvedProject } from "./projects.ts";
-import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isSettling } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
 import { WorkerControl } from "./worker-control.ts";
-import { environmentFor, releaseWorker } from "./workers.ts";
+import { releaseWorker, startWorker } from "./workers.ts";
 
 /** What the plugin entry decides for the supervisor. */
 interface SupervisorSettings {
   /** Read on each drain, because the setting can change while the plugin runs. */
   maxWorkers: () => number;
+  /** The most access a new worker may start with; read at each launch, for the same reason. */
+  workerPermissionCeiling: () => PermissionMode;
   /** See `WORKER_LOCK_WAIT_MS`; the smoke scenarios shorten it to reach the refusal. */
   workerLockWaitMs: number;
+  /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so a step need not wait for bb's real window. */
+  archiveUndoGraceMs: number;
 }
 
 class Supervisor {
@@ -45,19 +49,37 @@ class Supervisor {
   private readonly store: TicketStore;
   private readonly orchestrator: Orchestrator;
   private readonly maxWorkers: () => number;
+  private readonly workerPermissionCeiling: () => PermissionMode;
   /** Messages and releases workers, one operation at a time for each ticket. */
   private readonly control: WorkerControl;
+  /** Closes the ticket of a worker thread that the user archived. */
+  private readonly archived: ArchivedWorkers;
   constructor(
     bb: BbPluginApi,
     store: TicketStore,
     orchestrator: Orchestrator,
-    { maxWorkers, workerLockWaitMs }: SupervisorSettings,
+    {
+      maxWorkers,
+      workerPermissionCeiling,
+      workerLockWaitMs,
+      archiveUndoGraceMs,
+    }: SupervisorSettings,
   ) {
     this.bb = bb;
     this.store = store;
     this.orchestrator = orchestrator;
     this.maxWorkers = maxWorkers;
+    this.workerPermissionCeiling = workerPermissionCeiling;
     this.control = new WorkerControl(bb, store, workerLockWaitMs);
+    this.archived = new ArchivedWorkers(bb, store, this.control, {
+      undoGraceMs: archiveUndoGraceMs,
+      onClosed: (ticketId) => this.releaseAndDrain(ticketId),
+    });
+  }
+
+  /** Drops what still waits to run later; the plugin entry calls it when bb unloads the plugin. */
+  dispose(): void {
+    this.archived.dispose();
   }
 
   /** Records a ticket and starts it now or queues it; never waits for the worker. */
@@ -172,9 +194,9 @@ class Supervisor {
   }
 
   /**
-   * A deleted orchestrator is replaced on the next page load. A deleted
-   * worker's ticket fails (announced once) and drops the worker, so the
-   * next follow-up starts a new one.
+   * A deleted orchestrator is replaced when the user opens the chat
+   * again. A deleted worker's ticket fails (announced once) and drops the
+   * worker, so the next follow-up starts a new one.
    */
   async onThreadDeleted(threadId: string): Promise<void> {
     await this.orchestrator.onDeleted(threadId);
@@ -186,6 +208,11 @@ class Supervisor {
       await this.orchestrator.notify(lost.ticket, NOTE_WORKER_DELETED);
     }
     await this.drainQueue();
+  }
+
+  /** bb archived a thread; see `ArchivedWorkers.check`. */
+  onWorkerArchived(threadId: string): Promise<void> {
+    return this.archived.check(threadId);
   }
 
   /**
@@ -219,6 +246,8 @@ class Supervisor {
       const working = ticket !== undefined && isSettling(ticket);
       if (thread.deletedAt !== null) {
         await this.onThreadDeleted(threadId);
+      } else if (thread.archivedAt !== null) {
+        await this.onWorkerArchived(threadId);
       } else if (working && thread.status === THREAD_STATUS_IDLE) {
         await this.onWorkerIdle(threadId, await this.finalWords(threadId));
       } else if (working && thread.status === THREAD_STATUS_FAILED) {
@@ -251,20 +280,9 @@ class Supervisor {
 
   /** Spawns the worker for a ticket that already holds a slot. */
   private async launch(ticket: Ticket): Promise<void> {
+    const ceiling = this.workerPermissionCeiling();
     try {
-      const environment = await environmentFor(this.bb, ticket);
-      const thread = await this.bb.sdk.threads.spawn({
-        projectId: ticket.projectId,
-        environment,
-        title: `${ticket.id}: ${ticket.title}`,
-        prompt: workerPrompt(ticket),
-        visibility: "hidden",
-        parentThreadId: this.store.orchestratorThreadId ?? undefined,
-        // The plugin delivers its own short notices; bb's automatic parent
-        // reports would duplicate them.
-        parentNotifications: "off",
-        pluginMetadata: { role: ROLE_WORKER, ticketId: ticket.id },
-      });
+      const thread = await startWorker(this.bb, ticket, ceiling);
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
         withFields(attached === undefined ? "worker discarded" : "worker launched", {
@@ -288,13 +306,13 @@ class Supervisor {
           ticketId: ticket.id,
           projectId: ticket.projectId,
           useWorktree: ticket.useWorktree,
+          ceiling,
           cause: String(cause),
         }),
       );
-      const failed = await this.store.failLaunch(
-        ticket,
-        `Could not start the worker: ${String(cause)}`,
-      );
+      // The cause's own words: `startWorker` words a start failure for the
+      // user, and the notice already says that the launch failed.
+      const failed = await this.store.failLaunch(ticket, reasonOf(cause));
       if (failed !== undefined) {
         await this.orchestrator.notify(failed, NOTE_LAUNCH_FAILED);
       }

@@ -23,7 +23,6 @@ import {
   disposeRaces,
   endTurn,
   GONE_STATUS,
-  held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
   PROJECT_HOST_ID,
@@ -42,6 +41,7 @@ import { openStages, openTickets } from "./smoke-race-queries.ts";
 import {
   byName,
   FIRST_TICKET_ID,
+  held,
   isToolError,
   runSteps,
   type Step,

@@ -1,5 +1,5 @@
 /**
- * What a smoke step reads back from a fake host: the tickets as the page
+ * What a smoke step reads back from a fake host: the tickets as the UI
  * sees them, and the calls the plugin made to bb. Kept apart from the host
  * itself, which only stages what bb answers.
  */
@@ -8,7 +8,7 @@ import type { FakePluginHarness } from "@get-bb/plugin-sdk/testing";
 import type { TicketView } from "../src/rpc.ts";
 import { ORCHESTRATOR_ID } from "./smoke-race-host.ts";
 
-/** Open tickets by id, as the page sees them. */
+/** Open tickets by id, as the UI sees them. */
 async function openTickets(harness: FakePluginHarness): Promise<Record<string, TicketView>> {
   const view = (await harness.callRpc("tickets_list", null)) as { tickets: TicketView[] };
   return Object.fromEntries(view.tickets.map((ticket) => [ticket.id, ticket]));

@@ -265,12 +265,20 @@ async function failedRetryLeavesTheTicketFailed(): Promise<void> {
   assert.equal(orchestratorMessages(race.harness).length, notices);
 }
 
-/** The RPC goes through the same rule, and answers a refusal with words a UI can show. */
+/**
+ * The RPC goes through the same rule, and answers a refusal with words a
+ * UI can show. The ticket list tells the UI when to offer the retry, so
+ * its button shows only for a ticket that the rule accepts.
+ */
 async function retryByRpcAnswersWithTheReason(): Promise<void> {
   const race = await ticketWithFailedTurn({ maxWorkers: ONE_SLOT });
+  const failed = await openTickets(race.harness);
+  assert.equal(failed[FIRST_TICKET_ID]?.canRetry, true, "a failed ticket offers no retry");
   const started = await race.harness.callRpc("ticket_retry", { ticketId: FIRST_TICKET_ID });
   assert.deepEqual(started, { retried: true, reason: null });
   assert.equal(threadCalls(race.harness, "threads.retry", workerId(1)), 1);
+  const atWork = await openTickets(race.harness);
+  assert.equal(atWork[FIRST_TICKET_ID]?.canRetry, false, "a ticket at work offers a retry");
   const refused = (await race.harness.callRpc("ticket_retry", { ticketId: FIRST_TICKET_ID })) as {
     retried: boolean;
     reason: string | null;

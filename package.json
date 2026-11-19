@@ -11,7 +11,7 @@
     "name": "Super Agent",
     "description": "One chat with one orchestrator agent that is always free: it hands every task to its own worker thread and tells you only when something needs you.",
     "branding": {
-      "icon": "Sparkles"
+      "icon": "Bot"
     },
     "server": "./server.ts",
     "app": "./app.tsx",

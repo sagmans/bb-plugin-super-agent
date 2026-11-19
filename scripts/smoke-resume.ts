@@ -12,7 +12,6 @@ import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import {
   disposeRaces,
   endTurn,
-  held,
   ONE_SLOT,
   type Race,
   RUNNING_STATUS,
@@ -23,6 +22,7 @@ import {
 import { openStages, orchestratorMessages, threadCalls } from "./smoke-race-queries.ts";
 import {
   FIRST_TICKET_ID,
+  held,
   isToolError,
   runSteps,
   type Step,

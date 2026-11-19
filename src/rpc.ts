@@ -4,22 +4,29 @@
  * the orchestrator's tools cannot.
  */
 
-import { type BbPluginApi, defineRpcContract } from "@get-bb/plugin-sdk";
+import {
+  type BbPluginApi,
+  defineRpcContract,
+  experimental_PluginRpcRefusal as PluginRpcRefusal,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { TICKET_ID_PATTERN } from "./constants.ts";
+import { RPC_REFUSAL_CODE, TICKET_ID_PATTERN } from "./constants.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
+import { canRetry } from "./ticket-claims.ts";
 import { PERSON_STAGES, TICKET_STAGES } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 
-/** What the page needs per ticket; the request stays server-side to keep payloads small. */
+/** What the UI needs per ticket; the request stays server-side to keep payloads small. */
 const ticketViewSchema = z.object({
   id: z.string(),
   title: z.string(),
   projectName: z.string(),
   stage: z.enum(TICKET_STAGES),
   needsPerson: z.boolean(),
+  // Decided here, so the UI shows the retry button by the server's own rule.
+  canRetry: z.boolean(),
   summary: z.string().nullable(),
   question: z.string().nullable(),
   delivery: z.string().nullable(),
@@ -48,7 +55,7 @@ const rpcContract = defineRpcContract({
   },
 });
 
-/** Shared by the RPC and the CLI so the page and the operator see the same tickets. */
+/** Shared by the RPC and the CLI so the UI and the operator see the same tickets. */
 function openTicketViews(store: TicketStore): TicketView[] {
   return store.openTickets().map((ticket) => ({
     id: ticket.id,
@@ -56,12 +63,24 @@ function openTicketViews(store: TicketStore): TicketView[] {
     projectName: ticket.projectName,
     stage: ticket.stage,
     needsPerson: PERSON_STAGES.has(ticket.stage),
+    canRetry: canRetry(ticket),
     summary: ticket.summary,
     question: ticket.question,
     delivery: ticket.delivery,
     workerThreadId: ticket.workerThreadId,
     updatedAt: ticket.updatedAt,
   }));
+}
+
+/**
+ * A supervisor refusal as bb's RPC refusal. The SDK's class takes no
+ * cause, so it is set on the object, and the chain stays whole for
+ * whoever reads the error.
+ */
+function refusalOf(cause: SupervisorError): PluginRpcRefusal {
+  const refusal = new PluginRpcRefusal({ code: RPC_REFUSAL_CODE, message: cause.message });
+  refusal.cause = cause;
+  return refusal;
 }
 
 function registerRpc(
@@ -71,7 +90,19 @@ function registerRpc(
   supervisor: Supervisor,
 ) {
   bb.rpc.register(rpcContract, {
-    ensure_orchestrator: async () => ({ threadId: await orchestrator.ensure() }),
+    ensure_orchestrator: async () => {
+      try {
+        return { threadId: await orchestrator.ensure() };
+      } catch (cause) {
+        // A chat that bb would not start is an answer the user must read,
+        // with its reason. A refusal carries the message to the UI; any
+        // other error would count as a plugin crash in bb.
+        if (cause instanceof SupervisorError) {
+          throw refusalOf(cause);
+        }
+        throw cause;
+      }
+    },
     // The contract expects a promise; the data is already in memory.
     tickets_list: () => Promise.resolve({ tickets: openTicketViews(store) }),
     ticket_close: async ({ ticketId }) => {
@@ -79,7 +110,7 @@ function registerRpc(
         await supervisor.close(ticketId);
         return { closed: true };
       } catch (cause) {
-        // An unknown ticket is a stale page, not a server fault.
+        // An unknown ticket is a stale list in the UI, not a server fault.
         if (cause instanceof SupervisorError) {
           return { closed: false };
         }

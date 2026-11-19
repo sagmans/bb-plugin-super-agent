@@ -1,7 +1,7 @@
 # bb-plugin-super-agent
 
 A bb plugin that gives you one chat with one orchestrator agent. The
-orchestrator never works on a task itself. It sends each task to a hidden
+orchestrator never works on a task itself. It sends each task to a
 worker thread and stays free for your next message. You hear back only
 when a worker needs you.
 
@@ -11,12 +11,13 @@ The idea comes from
 
 ## Flow
 
-1. You write a task in the **Super Agent** page.
+1. You write a task in the **Super Agent** chat.
 2. The orchestrator picks a matching project, or names a new one, and
    dispatches a ticket that holds your own words. It adds no requirements.
    The only text it can add is a routing note of at most 30 words. Its
    turn then ends.
-3. The plugin starts a hidden worker thread for the ticket:
+3. The plugin starts a worker thread for the ticket. It is a regular
+   thread in bb's thread list, under its project:
    - a project with a git remote gets a managed worktree;
    - any other project runs in its own folder.
 4. Before each turn ends, the worker reports `ready`, `question`,
@@ -27,14 +28,15 @@ The idea comes from
    - `ready` with no delivery: the ticket closes itself with one notice;
    - `dropped`: the ticket closes with no notice.
 6. You answer in the chat. The orchestrator passes the answer to the
-   worker. You close the ticket from the chat or with **Close**.
+   worker. You close the ticket from the chat or with **Close**. You can
+   also open the worker thread and write there, as in any bb thread.
 7. A later message about a closed ticket resumes it with the same worker,
    so the work continues with the context it has. bb removes the worktree
    of a released worker; the resume restores it first. A worker that
    cannot run again is replaced by a new one, which gets the request and
    your message.
 8. The plugin never tries a failed or blocked ticket again by itself. Ask
-   the Super Agent to try it again:
+   the Super Agent to try it again, or use **Try again**:
    - a worker whose turn failed in bb runs that turn again;
    - any other worker is told to continue;
    - a ticket with no worker gets a new one.
@@ -52,17 +54,60 @@ The orchestrator is a model, so "your own words" is an instruction to it,
 not a guarantee from the plugin. The plugin enforces only the word limit
 of the routing note.
 
+## In bb
+
+The plugin adds no page. It uses bb's own thread list and adds two small
+parts:
+
+- **Sidebar section.** The **Super Agent** button at the bottom of the
+  sidebar opens a section with one row that opens the chat. Below it are
+  only the tickets that wait on you, and one line that counts the tickets
+  at work. The section opens when bb loads. **Hide this section** keeps it
+  closed at the next loads too, on this device; **Open this section at
+  start** undoes that. The chat is also a thread under **Pinned**.
+- **Thread header buttons.** A worker thread of an open ticket shows
+  **Close T-n**. A ticket that failed or is blocked also shows **Try T-n
+  again**. When such a button fails, the section opens and shows the
+  reason.
+
+A worker is a regular thread of its project:
+
+- It uses the provider and the model that its project uses for new
+  threads. The permission mode comes from the plugin's setting, not from
+  the project; see Settings.
+- A worker that waits for an approval shows bb's own prompt and status in
+  the thread list, as any thread does.
+- If you archive the worker thread of an open ticket, the ticket closes,
+  as with **Close T-n**. The close waits 30 seconds, the time in which bb
+  lets you undo an archive: with **Undo**, the thread comes back with its
+  ticket and its turn. A later message about a closed ticket resumes it.
+
 ## Settings
 
-| Setting                | Default                  | Purpose                                                                  |
-| ---------------------- | ------------------------ | ------------------------------------------------------------------------ |
-| `maxConcurrentWorkers` | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue. |
-| `newProjectRoot`       | `~/super-agent-projects` | Absolute folder for new projects.                                        |
-| `newProjectHostId`     | empty                    | bb host for new projects. Empty: the plugin finds the bb server machine. |
+| Setting                      | Default                  | Purpose                                                                  |
+| ---------------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| `maxConcurrentWorkers`       | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue. |
+| `workerPermissionMode`       | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.          |
+| `orchestratorPermissionMode` | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                |
+| `newProjectRoot`             | `~/super-agent-projects` | Absolute folder for new projects.                                        |
+| `newProjectHostId`           | empty                    | bb host for new projects. Empty: the plugin finds the bb server machine. |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5
+bb plugin config super-agent set workerPermissionMode accept-edits
 ```
+
+A mode setting is a ceiling. bb's permission modes go from the least
+access to the most: `accept-edits`, `auto`, `full`. Some providers
+support only some of them. If the provider of a thread does not support
+the mode of the setting, the plugin starts the thread in the next
+narrower mode that the provider supports. It never starts a thread in a
+wider mode. If the provider supports no mode up to the setting, the
+ticket fails, or the chat does not open, and the message gives bb's
+reason and the name of the setting.
+
+A mode setting applies to threads that the plugin starts from then on. A
+thread that exists keeps its mode; change it in the thread.
 
 ## CLI
 
@@ -73,6 +118,20 @@ bb super-agent status --json
 
 ## Security model
 
+- The orchestrator only routes, so the plugin starts it in bb's most
+  restricted permission mode (`accept-edits`) by default: it works inside
+  its own workspace, and you approve each step beyond it. With the Claude
+  Code provider, the plugin's tools need no approval in any mode, so
+  routing does not wait for you. Another provider can ask you to approve
+  them; raise `orchestratorPermissionMode` only if you accept the wider
+  access that comes with it.
+- Every thread that the plugin starts names its permission mode. A
+  worker starts in `auto` by default: bb's reviewer checks each step, and
+  the worker stays inside its workspace. With a provider that has no
+  `auto` mode, the worker starts in `accept-edits`, and you approve its
+  steps in its thread. A worker never takes the mode that its project
+  last used, which can be `full`, and never starts with more access than
+  the setting allows.
 - Tools are offered only to the orchestrator and to worker threads. Each
   call checks the calling thread against the plugin's own records, not
   against thread metadata. After the plugin records its orchestrator, a

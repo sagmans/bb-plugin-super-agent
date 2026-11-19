@@ -1,20 +1,17 @@
 /**
  * Super Agent backend entry. Wires the ticket store, the orchestrator, the
- * supervisor that turns tickets into hidden worker threads, the agent
+ * supervisor that turns tickets into worker threads, the agent
  * tools, the thread lifecycle events that bring results back, and the
- * RPC/CLI surfaces the page and the operator use.
+ * RPC/CLI surfaces the UI and the operator use.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  ARCHIVE_UNDO_GRACE_MS,
   CLI_COMMAND_STATUS,
   CLI_JSON_FLAG,
   CLI_NAME,
   CLI_STATUS_USAGE,
-  DEFAULT_MAX_WORKERS,
-  DEFAULT_PROJECT_ROOT_DIRNAME,
-  MAX_MAX_WORKERS,
-  MIN_MAX_WORKERS,
   NOTICE_RETRY_BASE_MS,
   NOTICE_SEND_ATTEMPTS,
   TICKETS_CHANGED_CHANNEL,
@@ -23,42 +20,10 @@ import {
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
 import { openTicketViews, registerRpc } from "./src/rpc.ts";
+import { defineSettings, orchestratorModeOf, workerLimit, workerModeOf } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
-
-/** Settings live apart from `plugin` so the entry point stays a readable wiring list. */
-function defineSettings(bb: BbPluginApi) {
-  return bb.settings.define({
-    maxConcurrentWorkers: {
-      type: "number",
-      label: "Concurrent workers",
-      description: `How many worker threads may run a turn at once (${MIN_MAX_WORKERS}–${MAX_MAX_WORKERS}). Extra tickets wait in a queue.`,
-      default: DEFAULT_MAX_WORKERS,
-    },
-    newProjectRoot: {
-      type: "string",
-      label: "Folder for new projects",
-      description: `Absolute path that holds projects the Super Agent creates. Empty means ~/${DEFAULT_PROJECT_ROOT_DIRNAME}.`,
-      default: "",
-    },
-    newProjectHostId: {
-      type: "string",
-      label: "Host for new projects",
-      description:
-        "bb host id to register new projects on. It must be the bb server's own machine. Empty means bb finds the server's machine itself.",
-      default: "",
-    },
-  });
-}
-
-/** Clamps the worker limit; a non-number falls back to the default so the queue can never stall. */
-function workerLimit(configured: number): number {
-  if (!Number.isFinite(configured)) {
-    return DEFAULT_MAX_WORKERS;
-  }
-  return Math.min(MAX_MAX_WORKERS, Math.max(MIN_MAX_WORKERS, Math.floor(configured)));
-}
 
 /**
  * Lifecycle events are fire-and-forget; failures are logged here, at the
@@ -104,6 +69,10 @@ function registerLifecycleEvents(bb: BbPluginApi, store: TicketStore, supervisor
   bb.events.on(
     "thread.deleted",
     guard("thread.deleted", ({ thread }) => supervisor.onThreadDeleted(thread.id)),
+  );
+  bb.events.on(
+    "thread.archived",
+    guard("thread.archived", ({ thread }) => supervisor.onWorkerArchived(thread.id)),
   );
 }
 
@@ -152,6 +121,8 @@ interface PluginOptions {
   workerLockWaitMs?: number;
   /** See `NOTICE_RETRY_BASE_MS`; the smoke scenarios shorten it, so a lost notice does not slow a run. */
   noticeRetryBaseMs?: number;
+  /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so an archive step does not wait for bb's real window. */
+  archiveUndoGraceMs?: number;
 }
 
 async function startPlugin(
@@ -159,6 +130,7 @@ async function startPlugin(
   {
     workerLockWaitMs = WORKER_LOCK_WAIT_MS,
     noticeRetryBaseMs = NOTICE_RETRY_BASE_MS,
+    archiveUndoGraceMs = ARCHIVE_UNDO_GRACE_MS,
   }: PluginOptions = {},
 ) {
   // bb does not reload a plugin when its settings change (seen while
@@ -166,6 +138,8 @@ async function startPlugin(
   const settings = defineSettings(bb);
   let values = await settings.get();
   const maxWorkers = () => workerLimit(values.maxConcurrentWorkers);
+  const workerPermissionMode = () => workerModeOf(values.workerPermissionMode);
+  const orchestratorPermissionMode = () => orchestratorModeOf(values.orchestratorPermissionMode);
   const newProjectSettings = () => ({
     root: values.newProjectRoot,
     hostId: values.newProjectHostId,
@@ -176,10 +150,18 @@ async function startPlugin(
   });
   await store.load();
   const orchestrator = new Orchestrator(bb, store, {
-    attempts: NOTICE_SEND_ATTEMPTS,
-    baseDelayMs: noticeRetryBaseMs,
+    noticeRetry: { attempts: NOTICE_SEND_ATTEMPTS, baseDelayMs: noticeRetryBaseMs },
+    permissionCeiling: orchestratorPermissionMode,
   });
-  const supervisor = new Supervisor(bb, store, orchestrator, { maxWorkers, workerLockWaitMs });
+  const supervisor = new Supervisor(bb, store, orchestrator, {
+    maxWorkers,
+    workerPermissionCeiling: workerPermissionMode,
+    workerLockWaitMs,
+    archiveUndoGraceMs,
+  });
+  // A reloaded plugin starts a new supervisor. bb fences the old one's
+  // calls; its pending archive checks are timers, which only it can drop.
+  bb.onDispose(() => supervisor.dispose());
 
   registerTools(bb, store, supervisor, newProjectSettings);
   registerLifecycleEvents(bb, store, supervisor);
@@ -188,7 +170,13 @@ async function startPlugin(
 
   settings.onChange((next) => {
     values = next;
-    bb.log.info(withFields("settings changed", { maxWorkers: maxWorkers() }));
+    bb.log.info(
+      withFields("settings changed", {
+        maxWorkers: maxWorkers(),
+        workerPermissionMode: workerPermissionMode(),
+        orchestratorPermissionMode: orchestratorPermissionMode(),
+      }),
+    );
     // A higher limit frees slots for queued tickets now, not at the next event.
     supervisor.drainQueue().catch((cause: unknown) => {
       bb.log.error(withFields("drain after settings change failed", { cause: String(cause) }));
@@ -200,7 +188,7 @@ async function startPlugin(
   // that. Every step is an atomic store transition, so live events may
   // interleave safely.
   supervisor.reconcile().catch((cause: unknown) => {
-    // A failed catch-up must not block the page; the next event retries the queue.
+    // A failed catch-up must not block the UI; the next event retries the queue.
     bb.log.error(withFields("reconcile on load failed", { cause: String(cause) }));
   });
 }

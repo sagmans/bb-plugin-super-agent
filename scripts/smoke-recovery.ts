@@ -13,7 +13,6 @@ import {
   endTurn,
   FAILED_STATUS,
   GONE_STATUS,
-  held,
   ONE_SLOT,
   ORCHESTRATOR_ID,
   RUNNING_STATUS,
@@ -27,6 +26,7 @@ import {
 import { openStages, openTickets, orchestratorMessages } from "./smoke-race-queries.ts";
 import {
   FIRST_TICKET_ID,
+  held,
   isToolError,
   runSteps,
   SECOND_TICKET_ID,
