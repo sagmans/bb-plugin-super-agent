@@ -215,6 +215,12 @@ function failTicket(ticket: Ticket, summary: string): void {
   touch(ticket);
 }
 
+/** The cause of a failure, found after the ticket failed; callers match the ticket as it failed first. */
+function nameFailure(ticket: Ticket, summary: string): void {
+  ticket.summary = excerpt(summary);
+  touch(ticket);
+}
+
 /**
  * The worker thread is gone. The ticket drops it, so the next follow-up
  * starts a new worker instead of sending to a thread that no longer
@@ -278,6 +284,7 @@ export {
   isUnchangedSince,
   loseWorker,
   markWorking,
+  nameFailure,
   pruneClosed,
   type Report,
   recordReport,

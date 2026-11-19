@@ -10,14 +10,52 @@ import {
   DEFAULT_MAX_WORKERS,
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
   DEFAULT_PROJECT_ROOT_DIRNAME,
+  DEFAULT_WORKER_EFFORT,
+  DEFAULT_WORKER_MODEL,
   DEFAULT_WORKER_PERMISSION_MODE,
+  DEFAULT_WORKER_PROVIDER,
   MAX_MAX_WORKERS,
   MIN_MAX_WORKERS,
   ORCHESTRATOR_MODE_SETTING_LABEL,
   PERMISSION_MODES,
+  WORKER_EFFORT_SETTING_LABEL,
   WORKER_MODE_SETTING_LABEL,
+  WORKER_MODEL_SETTING_LABEL,
+  WORKER_PROVIDER_SETTING_LABEL,
 } from "./constants.ts";
 import type { PermissionMode } from "./permission-modes.ts";
+import { workerProfileOf } from "./worker-profile.ts";
+
+/**
+ * What a new worker runs on; the three values form one profile, see
+ * `worker-profile.ts`. They are text, not a list of options: bb's
+ * providers, their models and their efforts differ on each install and
+ * change with each provider release. An emptied value still means bb's
+ * default, so the shipped profile can be turned off. Kept out of
+ * `defineSettings`, so that function stays one readable list.
+ */
+const WORKER_PROFILE_SETTINGS = {
+  workerProvider: {
+    type: "string",
+    label: WORKER_PROVIDER_SETTING_LABEL,
+    description:
+      "bb provider id that new worker threads run on, as `bb provider list` shows it. Empty means bb's default for the project.",
+    default: DEFAULT_WORKER_PROVIDER,
+  },
+  workerModel: {
+    type: "string",
+    label: WORKER_MODEL_SETTING_LABEL,
+    description: `Model id that new worker threads run on, as \`bb provider models\` shows it for the provider. Set "${WORKER_PROVIDER_SETTING_LABEL}" too: a model belongs to one provider. Empty means bb's default.`,
+    default: DEFAULT_WORKER_MODEL,
+  },
+  workerReasoningEffort: {
+    type: "string",
+    label: WORKER_EFFORT_SETTING_LABEL,
+    description:
+      "Reasoning effort of new worker threads, such as low, medium or high; the model decides which values exist. Empty means bb's default.",
+    default: DEFAULT_WORKER_EFFORT,
+  },
+} as const;
 
 /** Kept apart from the plugin entry, so that file stays a readable wiring list. */
 function defineSettings(bb: BbPluginApi) {
@@ -36,6 +74,7 @@ function defineSettings(bb: BbPluginApi) {
       options: [...PERMISSION_MODES],
       default: DEFAULT_WORKER_PERMISSION_MODE,
     },
+    ...WORKER_PROFILE_SETTINGS,
     orchestratorPermissionMode: {
       type: "select",
       label: ORCHESTRATOR_MODE_SETTING_LABEL,
@@ -105,6 +144,13 @@ function settingReaders(stored: () => StoredSettings) {
   return {
     maxWorkers: () => workerLimit(stored().maxConcurrentWorkers),
     workerPermissionMode: () => workerModeOf(stored().workerPermissionMode),
+    /** Throws for a stored value that cannot be used; see `workerProfileOf`. */
+    workerProfile: () =>
+      workerProfileOf({
+        providerId: stored().workerProvider,
+        model: stored().workerModel,
+        reasoningLevel: stored().workerReasoningEffort,
+      }),
     orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
     /** What the agent tools read; see `ToolSettings`. */
     tools: {

@@ -6,7 +6,7 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { isThreadGone } from "./bb-errors.ts";
+import { isRequestRefused, isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
   ROLE_WORKER,
   THREAD_STATUS_IDLE,
@@ -21,6 +21,15 @@ import { defaultSource } from "./projects.ts";
 import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
+import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
+
+/** What the settings decide for one worker start. */
+interface WorkerStart {
+  /** The most access the worker may start with. */
+  ceiling: PermissionMode;
+  /** What the worker runs on; an empty profile leaves every choice to bb. */
+  profile: WorkerProfile;
+}
 
 /**
  * Every worker runs on the machine that holds its project's checkout. bb
@@ -53,25 +62,53 @@ async function environmentFor(bb: BbPluginApi, ticket: Ticket) {
  * short notices. With no parent it would also take the mode its project
  * last used, which can be `full`, so the mode is always named, and never
  * wider than `ceiling`.
+ *
+ * The profile is named for a like reason: with none, the worker runs on
+ * the provider and model that bb remembers, which the user did not choose
+ * for this work (ticket T-18 ran on a free model and hit its rate limit).
  */
-async function startWorker(bb: BbPluginApi, ticket: Ticket, ceiling: PermissionMode) {
+async function startWorker(bb: BbPluginApi, ticket: Ticket, { ceiling, profile }: WorkerStart) {
   const environment = await environmentFor(bb, ticket);
-  return startWithin({
-    ceiling,
-    subject: "the worker",
-    settingLabel: WORKER_MODE_SETTING_LABEL,
-    log: bb.log,
-    fields: { ticketId: ticket.id },
-    start: (permissionMode) =>
-      bb.sdk.threads.spawn({
-        projectId: ticket.projectId,
-        environment,
-        title: `${ticket.id}: ${ticket.title}`,
-        prompt: workerPrompt(ticket),
-        permissionMode,
-        pluginMetadata: { role: ROLE_WORKER, ticketId: ticket.id },
-      }),
-  });
+  try {
+    return await startWithin({
+      ceiling,
+      subject: "the worker",
+      settingLabel: WORKER_MODE_SETTING_LABEL,
+      log: bb.log,
+      fields: { ticketId: ticket.id, ...profile },
+      start: (permissionMode) =>
+        bb.sdk.threads.spawn({
+          projectId: ticket.projectId,
+          environment,
+          title: `${ticket.id}: ${ticket.title}`,
+          prompt: workerPrompt(ticket),
+          permissionMode,
+          ...profile,
+          pluginMetadata: { role: ROLE_WORKER, ticketId: ticket.id },
+        }),
+    });
+  } catch (cause) {
+    throw withProfileHint(cause, profile);
+  }
+}
+
+/**
+ * A refused worker start, with the profile settings named when they are
+ * set. bb gives one code for every refused request, so a provider, model
+ * or effort that bb does not know reads like a refused permission mode:
+ * the failure then names only the mode setting, which cannot end it.
+ * Any other failure, and a start with no profile, stays as it is.
+ */
+function withProfileHint(cause: unknown, profile: WorkerProfile): unknown {
+  const named = describeProfile(profile);
+  const refused = cause instanceof Error && isRequestRefused(cause.cause);
+  if (named === "" || !refused) {
+    return cause;
+  }
+  return new SupervisorError(
+    `${reasonOf(cause)} The worker settings name ${named}; bb refuses a value that it does not know in the same way.`,
+    { cause },
+  );
 }
 
 /** Archives and stops a worker so a closed ticket holds no agent process. */

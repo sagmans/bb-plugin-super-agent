@@ -17,8 +17,7 @@ import {
   checkSpawnEnvironment,
   isWorkerSpawn,
   PLUGIN_ID,
-  type SpawnEnvironment,
-  type SpawnRole,
+  type SpawnArgs,
 } from "./smoke-support.ts";
 
 const ORCHESTRATOR_ID = "thr_race_orchestrator";
@@ -54,13 +53,6 @@ const FAST_NOTICE_RETRY_MS = 2;
 /** Every host a step started, so the runner can dispose them even after a failure. */
 const liveHarnesses = new Set<FakePluginHarness>();
 
-interface SpawnArgs extends SpawnRole {
-  environment?: SpawnEnvironment;
-  title?: string;
-  prompt?: string;
-  pinned?: boolean;
-  permissionMode?: string;
-}
 interface Spawned {
   id: string;
   status: string;
@@ -82,6 +74,8 @@ interface RaceOptions {
   settings?: Record<string, unknown>;
   /** Answers sends to worker threads; a step can make it fail or hold it open. */
   sendToWorker?: () => Promise<unknown>;
+  /** The newest events a worker thread holds, newest first; a step plants a provider's error here. */
+  workerEvents?: () => unknown;
   /** Answers the rerun of a worker's failed turn; a step can make it fail. */
   retryWorker?: () => Promise<unknown>;
   /** The first wait between two tries of a notice; real time, so the hosts keep it short. */
@@ -166,6 +160,7 @@ function fakeThreads({
   workerStatus = () => RUNNING_STATUS,
   workerArchivedAt = () => null,
   sendToWorker = () => Promise.resolve({}),
+  workerEvents = () => [],
   retryWorker = () => Promise.resolve({}),
   unarchiveWorker = () => Promise.resolve({}),
   archiveDestroysWorkspace = false,
@@ -199,6 +194,7 @@ function fakeThreads({
         archivedAt: ORCHESTRATOR_IDS.has(args.threadId) ? null : workerArchivedAt(),
       }),
     output: () => ({ output: WORKER_FINAL_WORDS }),
+    events: { list: () => workerEvents() },
     send: (args: { threadId: string }) =>
       ORCHESTRATOR_IDS.has(args.threadId) ? sendToOrchestrator() : sendToWorker(),
     retry: () => retryWorker(),

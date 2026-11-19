@@ -46,6 +46,36 @@ export const DEFAULT_WORKER_PERMISSION_MODE = "auto";
 export const ORCHESTRATOR_MODE_SETTING_LABEL = "Super Agent permission mode";
 export const WORKER_MODE_SETTING_LABEL = "Worker permission mode";
 /**
+ * The profile that new workers run on until the user names another. The
+ * owner chose it: with no profile, a worker runs on whatever provider and
+ * model bb last used, which nobody chose for this work.
+ */
+export const DEFAULT_WORKER_PROVIDER = "claude-code";
+export const DEFAULT_WORKER_MODEL = "claude-opus-5-5";
+export const DEFAULT_WORKER_EFFORT = "medium";
+/**
+ * The worker profile settings as the user sees them in bb. A failure
+ * names the setting by its label, for the same reason as the mode ones.
+ */
+export const WORKER_PROVIDER_SETTING_LABEL = "Worker provider";
+export const WORKER_MODEL_SETTING_LABEL = "Worker model";
+export const WORKER_EFFORT_SETTING_LABEL = "Worker reasoning effort";
+/**
+ * The longest profile value the plugin sends to bb. Provider and model
+ * ids are short names, so a longer value is a paste error, and it would
+ * also flood the log line and the failure text that carry it.
+ */
+export const WORKER_PROFILE_VALUE_MAX_LENGTH = 200;
+/**
+ * A profile value holds no control, format, or unassigned character, and
+ * no line or paragraph separator, which Unicode keeps in classes of their
+ * own. The value goes into a bb request, a log line, and the failure text
+ * that the orchestrator reads, and such a character there could forge a
+ * line. bb decides which provider, model and effort exist, so nothing
+ * else is checked here.
+ */
+export const WORKER_PROFILE_VALUE_PATTERN = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
+/**
  * The Super Agent section in the sidebar footer. The icon matches the one
  * in package.json and must be a name in bb's own icon set: bb draws its
  * fallback icon for any other name.
@@ -226,8 +256,26 @@ export const THREAD_STATUS_FAILED = "error";
 export const NO_FINAL_MESSAGE = "(no final message)";
 /** Summary for a worker whose thread was deleted while its ticket was open. */
 export const WORKER_DELETED_SUMMARY = "The worker thread was deleted before the ticket closed.";
-/** Summary for a turn failure that bb reported without an error message. */
+/** Summary for a turn failure that neither bb nor the provider gave a cause for. */
 export const TURN_FAILED_SUMMARY = "The worker turn failed without an error message.";
+/**
+ * The thread events that the failure cause lookup reads: bb's own error,
+ * the provider's error, and the request that starts a turn, which ends
+ * the search.
+ */
+export const EVENT_SYSTEM_ERROR = "system/error";
+export const EVENT_PROVIDER_ERROR = "provider/error";
+export const EVENT_TURN_REQUESTED = "client/turn/requested";
+/**
+ * How many of a thread's newest events of those types the lookup reads.
+ * A turn that bb retries inside the provider leaves one error per try, so
+ * a few are enough to reach the request of the failed turn.
+ */
+export const FAILURE_CAUSE_EVENT_LIMIT = 20;
+/** The lookup only adds to a failure, so it must not hold the notice and the queue for long. */
+export const FAILURE_CAUSE_TIMEOUT_MS = 5000;
+/** Says who wrote the text that follows, so nobody reads it as the plugin's or bb's words. */
+export const PROVIDER_ERROR_PREFIX = "The provider reported: ";
 
 /** Short notes a notice adds after the stage, so the orchestrator knows why it changed. */
 export const NOTE_COMPLETED = "the result needs no review; the ticket closed itself";

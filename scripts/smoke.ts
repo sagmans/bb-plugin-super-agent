@@ -2,8 +2,8 @@
  * Release-blocking smoke scenarios for the pre-push hook: the dogfooded
  * user journey, the races and injection paths that review found, then
  * the routing, resume and retry rules taken from the dsh-superagent design,
- * the rules that came with regular worker threads, and the optional
- * Linear tracking.
+ * the rules that came with regular worker threads, the optional Linear
+ * tracking, the worker profile, and the cause of a failed worker turn.
  * Each loads the real plugin into the SDK's fake host.
  */
 
@@ -47,6 +47,8 @@ const { runRetry } = await import("./smoke-retry.ts");
 const { runModes } = await import("./smoke-modes.ts");
 const { runArchive } = await import("./smoke-archive.ts");
 const { runTracking } = await import("./smoke-tracking.ts");
+const { runProfile } = await import("./smoke-profile.ts");
+const { runFailureCause } = await import("./smoke-failure-cause.ts");
 await runJourney();
 await runRaces();
 await runRecovery();
@@ -58,4 +60,6 @@ await runRetry();
 await runModes();
 await runArchive();
 await runTracking();
+await runProfile();
+await runFailureCause();
 process.stdout.write("Smoke scenarios passed.\n");

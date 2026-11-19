@@ -49,11 +49,27 @@ function isWorkerSpawn(args: SpawnRole): boolean {
   return args.pluginMetadata?.role === ROLE_WORKER;
 }
 
+/** What a worker runs on, as a spawn names it when the settings hold a profile. */
+interface SpawnProfile {
+  providerId?: string;
+  model?: string;
+  reasoningLevel?: string;
+}
+
 /** The spawn environment fields bb validates before it creates a thread. */
 interface SpawnEnvironment {
   type?: string;
   hostId?: string;
   workspace?: { type?: string };
+}
+
+/** A thread start as the fake hosts record it: the fields that the smoke steps read back. */
+interface SpawnArgs extends SpawnRole, SpawnProfile {
+  environment?: SpawnEnvironment;
+  title?: string;
+  prompt?: string;
+  pinned?: boolean;
+  permissionMode?: string;
 }
 
 /**
@@ -155,7 +171,9 @@ export {
   pause,
   runSteps,
   SECOND_TICKET_ID,
+  type SpawnArgs,
   type SpawnEnvironment,
+  type SpawnProfile,
   type SpawnRole,
   type Step,
   textOf,

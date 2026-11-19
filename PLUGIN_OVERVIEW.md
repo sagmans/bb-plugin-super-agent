@@ -11,7 +11,7 @@ only when a worker needs you.
 - The Super Agent never does the work itself. It sends each task to a
   worker thread in a matching project, or in a new project. Each worker
   is a regular thread in bb's thread list, under its project, with that
-  project's provider and model.
+  project's provider and model, or with the ones that you set.
 - A **Needs you** list in the section with each question, result, or
   blocker. A click opens the worker thread.
 - **Close** and **Try again** buttons in the header of each worker
@@ -33,6 +33,10 @@ default) controls how many workers run at the same time; extra tickets
 wait in a queue. Two settings limit the bb permission mode of new workers
 (`auto` by default) and of a new Super Agent chat (`accept-edits` by
 default). A thread never starts with more access than its setting allows.
+Three settings name the provider, the model, and the reasoning effort of
+new workers (`claude-code`, `claude-opus-5-5`, and `medium` by default).
+A ticket whose worker turn fails gives the cause that the worker thread
+shows.
 An optional setting makes each worker keep a Linear issue for its ticket,
 with the Linear tools of its own thread; the ticket then shows the issue.
 Everything stays on your bb server. The plugin needs no account or API key.

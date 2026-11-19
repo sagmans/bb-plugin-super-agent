@@ -72,9 +72,10 @@ parts:
 
 A worker is a regular thread of its project:
 
-- It uses the provider and the model that its project uses for new
-  threads. The permission mode comes from the plugin's setting, not from
-  the project; see Settings.
+- It runs on the provider, the model, and the reasoning effort of the
+  worker profile settings, not on those that its project uses for new
+  threads. The permission mode also comes from the plugin's setting; see
+  Settings.
 - A worker that waits for an approval shows bb's own prompt and status in
   the thread list, as any thread does.
 - If you archive the worker thread of an open ticket, the ticket closes,
@@ -88,6 +89,9 @@ A worker is a regular thread of its project:
 | ---------------------------- | ------------------------ | ------------------------------------------------------------------------ |
 | `maxConcurrentWorkers`       | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue. |
 | `workerPermissionMode`       | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.          |
+| `workerProvider`             | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.    |
+| `workerModel`                | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                              |
+| `workerReasoningEffort`      | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                   |
 | `orchestratorPermissionMode` | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                |
 | `newProjectRoot`             | `~/super-agent-projects` | Absolute folder for new projects.                                        |
 | `newProjectHostId`           | empty                    | bb host for new projects. Empty: the plugin finds the bb server machine. |
@@ -109,6 +113,43 @@ reason and the name of the setting.
 
 A mode setting applies to threads that the plugin starts from then on. A
 thread that exists keeps its mode; change it in the thread.
+
+### Worker profile
+
+Three settings name what a new worker runs on: the provider, the model,
+and the reasoning effort. Together they are the worker profile. The
+table above gives the profile of a new install. If your bb does not have
+that provider or that model, set a profile that it has.
+
+If you empty a setting, bb makes that choice: it uses what it remembers
+for the project.
+
+```sh
+bb provider list
+bb provider models <provider id>
+bb plugin config super-agent set workerProvider <provider id>
+bb plugin config super-agent set workerModel <model id>
+bb plugin config super-agent set workerReasoningEffort medium
+bb plugin config super-agent set workerModel ""
+```
+
+- A model belongs to one provider. When you change the provider, change
+  the model too, or empty it.
+- The plugin does not know which providers, models, and efforts your bb
+  has. bb refuses a provider that it does not know. The ticket then
+  fails, and the message gives bb's reason and the values of the profile.
+- bb does not check the model. It starts the worker, and the provider
+  refuses the model in the first turn. The ticket then fails, and the
+  message starts with "The provider reported:" and gives the provider's
+  reason.
+- A value that is longer than 200 characters, or that holds a hidden
+  character, is not sent to bb. The ticket fails, and the message names
+  the setting. The plugin does not use bb's default in its place: the
+  worker would run on a model that you did not choose.
+- The profile applies to workers that the plugin starts from then on. A
+  worker that exists keeps its model; change it in the thread. A retry
+  runs the failed turn again on the model of that turn. A new message to
+  the ticket runs on the model that the thread has then.
 
 ### Linear tracking
 
@@ -205,6 +246,17 @@ bb super-agent status --json
   the ticket as it was. bb is apart from this rule: its `provider-retry`
   plugin runs a failed turn again after a provider failure, and bb
   resumes a turn that a restart cut off.
+- A worker profile value goes into a bb request, a log line, and a
+  failure message. The plugin checks its length and refuses a hidden
+  character before the value reaches any of them.
+- When a worker's turn fails, the plugin reads the cause of that turn
+  from that worker thread. It reads no other thread. The cause replaces
+  the text that bb gave, which can be from an older turn.
+- A provider's text is not the plugin's. The plugin marks it with "The
+  provider reported:" and cuts it at the length of a ticket summary. It
+  goes to the orchestrator as quoted data, as every worker text does.
+  The text can hold what the provider put in it, such as a model name or
+  an account detail.
 - Tool inputs have length limits. A new project name must be a lowercase
   slug, and its folder must be directly inside `newProjectRoot`.
 - A new project is registered only on the host that can see the folder

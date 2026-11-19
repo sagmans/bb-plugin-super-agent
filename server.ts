@@ -24,6 +24,7 @@ import { defineSettings, settingReaders } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
+import { profileForLog } from "./src/worker-profile.ts";
 
 /**
  * Lifecycle events are fire-and-forget; failures are logged here, at the
@@ -138,6 +139,7 @@ async function startPlugin(
   const {
     maxWorkers,
     workerPermissionMode,
+    workerProfile,
     orchestratorPermissionMode,
     tools: toolSettings,
   } = settingReaders(() => values);
@@ -152,6 +154,7 @@ async function startPlugin(
   const supervisor = new Supervisor(bb, store, orchestrator, {
     maxWorkers,
     workerPermissionCeiling: workerPermissionMode,
+    workerProfile,
     workerLockWaitMs,
     archiveUndoGraceMs,
   });
@@ -170,6 +173,7 @@ async function startPlugin(
       withFields("settings changed", {
         maxWorkers: maxWorkers(),
         workerPermissionMode: workerPermissionMode(),
+        workerProfile: profileForLog(workerProfile),
         orchestratorPermissionMode: orchestratorPermissionMode(),
         linearTracking: toolSettings.linearTracking(),
       }),

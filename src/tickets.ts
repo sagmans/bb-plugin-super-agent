@@ -39,6 +39,7 @@ import {
   isUnchangedSince,
   loseWorker,
   markWorking,
+  nameFailure,
   pruneClosed,
   type Report,
   recordReport,
@@ -213,6 +214,20 @@ class TicketStore {
     const changed = await this.changeOpen(
       (ticket) => ticket.workerThreadId === threadId && canFail(ticket),
       (ticket) => failTicket(ticket, summary),
+    );
+    return changed?.ticket;
+  }
+
+  /**
+   * Gives a failure its cause, which the supervisor learns after the
+   * ticket failed. Undefined: the ticket changed since `failed` (a rerun
+   * started, the user sent a message, it closed), so that failure is no
+   * longer its state and the cause would overwrite newer words.
+   */
+  async nameFailure(failed: Ticket, summary: string): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === failed.id && isUnchangedSince(ticket, failed),
+      (ticket) => nameFailure(ticket, summary),
     );
     return changed?.ticket;
   }

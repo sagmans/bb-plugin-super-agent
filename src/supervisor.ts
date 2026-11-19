@@ -20,6 +20,7 @@ import {
   TURN_FAILED_SUMMARY,
   WORKER_DELETED_SUMMARY,
 } from "./constants.ts";
+import { failureCauseOf } from "./failure-cause.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
@@ -30,6 +31,7 @@ import { isSettling } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
 import { WorkerControl } from "./worker-control.ts";
+import type { WorkerProfile } from "./worker-profile.ts";
 import { releaseWorker, startWorker } from "./workers.ts";
 
 /** What the plugin entry decides for the supervisor. */
@@ -38,6 +40,8 @@ interface SupervisorSettings {
   maxWorkers: () => number;
   /** The most access a new worker may start with; read at each launch, for the same reason. */
   workerPermissionCeiling: () => PermissionMode;
+  /** What a new worker runs on; read at each launch too, and it throws for a stored value that cannot be used. */
+  workerProfile: () => WorkerProfile;
   /** See `WORKER_LOCK_WAIT_MS`; the smoke scenarios shorten it to reach the refusal. */
   workerLockWaitMs: number;
   /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so a step need not wait for bb's real window. */
@@ -50,6 +54,7 @@ class Supervisor {
   private readonly orchestrator: Orchestrator;
   private readonly maxWorkers: () => number;
   private readonly workerPermissionCeiling: () => PermissionMode;
+  private readonly workerProfile: () => WorkerProfile;
   /** Messages and releases workers, one operation at a time for each ticket. */
   private readonly control: WorkerControl;
   /** Closes the ticket of a worker thread that the user archived. */
@@ -61,6 +66,7 @@ class Supervisor {
     {
       maxWorkers,
       workerPermissionCeiling,
+      workerProfile,
       workerLockWaitMs,
       archiveUndoGraceMs,
     }: SupervisorSettings,
@@ -70,6 +76,7 @@ class Supervisor {
     this.orchestrator = orchestrator;
     this.maxWorkers = maxWorkers;
     this.workerPermissionCeiling = workerPermissionCeiling;
+    this.workerProfile = workerProfile;
     this.control = new WorkerControl(bb, store, workerLockWaitMs);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: archiveUndoGraceMs,
@@ -184,12 +191,25 @@ class Supervisor {
     await Promise.all([this.control.releaseIfClosed(ticketId), this.drainQueue()]);
   }
 
+  /**
+   * The ticket fails first, with bb's text, in the order in which bb sent
+   * its events. A lookup before that would let a later event of the same
+   * thread pass it, such as the start of a rerun, and the ticket of a
+   * worker at work would then fail. The cause comes after, from the
+   * thread (see `failureCauseOf`), and only for a ticket that nothing
+   * changed in between. It replaces bb's text, which can be from an older
+   * turn. Only the thread of a ticket that failed just now is read: bb
+   * reports the failed turns of every thread, and the others are not the
+   * plugin's to read.
+   */
   async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
-    const failed = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
-    if (failed === undefined) {
+    const failedNow = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
+    if (failedNow === undefined) {
       return;
     }
-    await this.orchestrator.notify(failed, NOTE_TURN_FAILED);
+    const cause = await failureCauseOf(this.bb, threadId);
+    const named = cause === undefined ? undefined : await this.store.nameFailure(failedNow, cause);
+    await this.orchestrator.notify(named ?? failedNow, NOTE_TURN_FAILED);
     await this.drainQueue();
   }
 
@@ -282,13 +302,17 @@ class Supervisor {
   private async launch(ticket: Ticket): Promise<void> {
     const ceiling = this.workerPermissionCeiling();
     try {
-      const thread = await startWorker(this.bb, ticket, ceiling);
+      // Read inside the guard: a stored value that cannot be used fails
+      // this ticket with a text that names the setting.
+      const profile = this.workerProfile();
+      const thread = await startWorker(this.bb, ticket, { ceiling, profile });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
         withFields(attached === undefined ? "worker discarded" : "worker launched", {
           ticketId: ticket.id,
           threadId: thread.id,
           projectId: ticket.projectId,
+          ...profile,
         }),
       );
       if (attached === undefined) {
