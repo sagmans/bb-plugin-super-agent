@@ -27,9 +27,9 @@ export const PERMISSION_MODES = ["accept-edits", "auto", "full"] as const;
  * The orchestrator only routes: it reads tickets and calls the plugin's
  * tools. It therefore starts in bb's most restricted mode: the agent
  * works inside its own workspace, and the user approves each step beyond
- * it. The Claude Code provider allows a plugin's tools in every mode, so
- * routing itself never waits for an approval there; a provider that asks
- * for them is what the setting is for.
+ * it. A provider that allows a plugin's tools in every mode routes
+ * without a wait for an approval; a provider that asks for them is what
+ * the setting is for.
  */
 export const DEFAULT_ORCHESTRATOR_PERMISSION_MODE = "accept-edits";
 /**

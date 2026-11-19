@@ -155,11 +155,11 @@ bb super-agent status --json
 
 - The orchestrator only routes, so the plugin starts it in bb's most
   restricted permission mode (`accept-edits`) by default: it works inside
-  its own workspace, and you approve each step beyond it. With the Claude
-  Code provider, the plugin's tools need no approval in any mode, so
-  routing does not wait for you. Another provider can ask you to approve
-  them; raise `orchestratorPermissionMode` only if you accept the wider
-  access that comes with it.
+  its own workspace, and you approve each step beyond it. A provider
+  that needs no approval for the plugin's tools in any mode routes
+  without a wait. A provider that asks you to approve them is what
+  `orchestratorPermissionMode` is for; raise it only if you accept the
+  wider access that comes with it.
 - Every thread that the plugin starts names its permission mode. A
   worker starts in `auto` by default: bb's reviewer checks each step, and
   the worker stays inside its workspace. With a provider that has no
