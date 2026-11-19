@@ -131,9 +131,11 @@ export const INBOX_MAX_CLOSED_SHOWN = 20;
  * to the full Triage Inbox panel, so the footer never crowds the thread list.
  */
 export const SIDEBAR_MAX_NEEDS_YOU = 3;
-/** Thread row metadata and context card slot identifiers for worker threads. */
+/** Thread row metadata, context segment, and context card slot identifiers for worker threads. */
 export const THREAD_ROW_METADATA_ID = "ticket-status";
 export const THREAD_CONTEXT_CARD_ROW_ID = "ticket-card";
+export const THREAD_CONTEXT_SEGMENT_ID = "ticket-segment";
+export const THREAD_CONTEXT_SEGMENT_GROUP = "2_superAgent";
 export const SETTINGS_SECTION_PROFILES_ID = "profiles";
 /**
  * How long the UI waits for the ticket list. The list is in the server's

@@ -9,16 +9,21 @@
 
 import {
   definePluginApp,
+  type PluginAppSetup,
   experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
 } from "@get-bb/plugin-sdk/app";
 import { ProfileSettingsSection } from "@/components/profile-settings-section.tsx";
 import { SuperAgentSection } from "@/components/super-agent-section.tsx";
-import { TicketContextCardRow, TicketRowMetadata } from "@/components/thread-surfaces.tsx";
+import {
+  TicketContextCardRow,
+  TicketContextSegmentSummary,
+  TicketRowMetadata,
+} from "@/components/thread-surfaces.tsx";
 import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
 import { isSectionHidden } from "@/lib/section-visibility.ts";
 import { closeTicketAction, retryTicketAction } from "@/lib/thread-actions.ts";
-import { useTicketRowData, useTriageBadge } from "@/lib/tickets.ts";
+import { useTicketContextSegmentVisible, useTicketRowData, useTriageBadge } from "@/lib/tickets.ts";
 import {
   INBOX_PANEL_ICON,
   INBOX_PANEL_ID,
@@ -29,11 +34,41 @@ import {
   SIDEBAR_SECTION_ICON,
   SIDEBAR_SECTION_ID,
   THREAD_CONTEXT_CARD_ROW_ID,
+  THREAD_CONTEXT_SEGMENT_GROUP,
+  THREAD_CONTEXT_SEGMENT_ID,
   THREAD_ROW_METADATA_ID,
 } from "./src/constants.ts";
 
 const ROW_METADATA_ORDER = 20;
 const CONTEXT_CARD_ORDER = 35;
+
+function registerThreadSurfaces(app: Parameters<PluginAppSetup>[0]): void {
+  app.slots.experimental_threadAction(retryTicketAction);
+  app.slots.experimental_threadAction(closeTicketAction);
+
+  app.slots.experimental_threadRowMetadata({
+    id: THREAD_ROW_METADATA_ID,
+    order: ROW_METADATA_ORDER,
+    useData: useTicketRowData,
+    component: TicketRowMetadata,
+  });
+
+  app.slots.experimental_threadContextCardRow({
+    id: THREAD_CONTEXT_CARD_ROW_ID,
+    group: ROW_GROUPS.environment,
+    order: CONTEXT_CARD_ORDER,
+    component: TicketContextCardRow,
+  });
+
+  app.slots.experimental_threadContextSegment({
+    id: THREAD_CONTEXT_SEGMENT_ID,
+    title: "Super Agent ticket",
+    group: THREAD_CONTEXT_SEGMENT_GROUP,
+    order: CONTEXT_CARD_ORDER,
+    summary: TicketContextSegmentSummary,
+    useVisible: useTicketContextSegmentVisible,
+  });
+}
 
 const pluginApp = definePluginApp((app) => {
   app.slots.navPanel({
@@ -63,22 +98,7 @@ const pluginApp = definePluginApp((app) => {
     }
   });
 
-  app.slots.experimental_threadAction(retryTicketAction);
-  app.slots.experimental_threadAction(closeTicketAction);
-
-  app.slots.experimental_threadRowMetadata({
-    id: THREAD_ROW_METADATA_ID,
-    order: ROW_METADATA_ORDER,
-    useData: useTicketRowData,
-    component: TicketRowMetadata,
-  });
-
-  app.slots.experimental_threadContextCardRow({
-    id: THREAD_CONTEXT_CARD_ROW_ID,
-    group: ROW_GROUPS.environment,
-    order: CONTEXT_CARD_ORDER,
-    component: TicketContextCardRow,
-  });
+  registerThreadSurfaces(app);
 
   app.slots.settingsSection({
     id: SETTINGS_SECTION_PROFILES_ID,

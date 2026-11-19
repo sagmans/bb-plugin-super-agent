@@ -73,24 +73,39 @@ function formatTicketLines(ticket: Ticket): string[] {
   ];
 }
 
+const TOKENS_PER_K = 1000;
+
+function formatTokens(tokens: number): string {
+  return tokens < TOKENS_PER_K ? `${tokens}` : `${(tokens / TOKENS_PER_K).toFixed(1)}k`;
+}
+
 function statusCommand({ store, orchestrator, maxWorkers }: CliDeps) {
   return cliCommand({
-    summary: "Show the orchestrator thread, worker slots, and open tickets",
+    summary: "Show the orchestrator thread, worker slots, router context, and open tickets",
     options: JSON_OPTION,
-    run({ options }) {
+    async run({ options }) {
+      const context = await orchestrator.readContext();
       const status = {
         orchestratorThreadId: store.orchestratorThreadId,
         maxConcurrentWorkers: maxWorkers(),
         working: store.workingTickets().length,
         noticeMode: orchestrator.currentNoticeMode(),
+        context,
         tickets: openTicketViews(store),
       };
       if (options.json) {
         return { exitCode: 0, stdout: JSON.stringify(status) };
       }
+      const contextLine =
+        context === null
+          ? []
+          : [
+              `Router context: ${context.percentUsed}% (${formatTokens(context.usedTokens)} / ${formatTokens(context.autoCompactAtTokens ?? context.contextWindowTokens)})`,
+            ];
       const lines = [
         `Orchestrator: ${status.orchestratorThreadId ?? "(not created yet)"} (notices: ${status.noticeMode})`,
         `Workers: ${status.working}/${status.maxConcurrentWorkers} busy`,
+        ...contextLine,
         ...status.tickets.map(
           (ticket) =>
             `${ticket.id} [${ticket.stage}] ${ticket.title} (${ticket.projectName}) ${ticket.workerThreadId ?? ""}${ticket.issue === null ? "" : ` ${ticket.issue}`}`,

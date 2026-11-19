@@ -31,7 +31,6 @@ const STAGE_BADGE_CLASS: Record<TicketView["stage"], string> = {
 };
 
 const OPEN_THREAD_ICON = "ExternalLink";
-const SEND_ICON = "Send";
 
 type InputChangeEvent = ChangeEvent<HTMLInputElement>;
 type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
@@ -99,7 +98,6 @@ function QuickReplyForm({
         className="min-w-0 flex-1"
       />
       <Button type="submit" size="sm" variant="secondary" disabled={sending || draft.trim() === ""}>
-        <Icon name={SEND_ICON} className="size-3.5" />
         <span>{ticket.stage === "done" ? "Resume" : "Reply"}</span>
       </Button>
     </form>

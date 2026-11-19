@@ -9,12 +9,14 @@
 
 import {
   type ExperimentalThreadContextCardProps,
+  type ExperimentalThreadContextSegmentProps,
   type ExperimentalThreadRowMetadataProps,
   experimental_ThreadContextCardRow as ThreadContextCardRow,
   useBbNavigate,
 } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useMemo } from "react";
+import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { isHttpUrl, STAGE_LABEL, useTickets } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
@@ -102,4 +104,36 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
   );
 }
 
-export { TicketContextCardRow, TicketRowMetadata };
+/** Compact banner segment shown above the worker thread composer in default banner mode. */
+function TicketContextSegmentSummary({ threadId }: ExperimentalThreadContextSegmentProps) {
+  const { tickets } = useTickets();
+  const navigate = useBbNavigate();
+  const ticket = useMemo(
+    () => tickets?.find((candidate) => candidate.workerThreadId === threadId),
+    [tickets, threadId],
+  );
+  const openInbox = useCallback(() => {
+    navigate.toPluginPanel(INBOX_PANEL_PATH);
+  }, [navigate]);
+  if (ticket === undefined) {
+    return null;
+  }
+  const delivery = ticket.delivery?.trim() ?? null;
+  const label = `${ticket.id} · ${STAGE_LABEL[ticket.stage]}`;
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-6 max-w-full gap-1.5 px-1.5 text-xs font-normal"
+      onClick={openInbox}
+    >
+      <Icon name={SIDEBAR_SECTION_ICON} className="size-3.5 shrink-0" />
+      <span className="font-medium text-foreground">{label}</span>
+      {delivery === null ? null : (
+        <span className="truncate text-muted-foreground">· {delivery}</span>
+      )}
+    </Button>
+  );
+}
+
+export { TicketContextCardRow, TicketContextSegmentSummary, TicketRowMetadata };

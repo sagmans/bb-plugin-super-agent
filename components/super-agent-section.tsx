@@ -46,7 +46,7 @@ import {
 } from "../src/constants.ts";
 import type { rpcContract, TicketView } from "../src/rpc.ts";
 
-const INBOX_ICON = "Inbox";
+const INBOX_ICON = "ExternalLink";
 
 /** Accept button for ready results, or inline two-click stop confirmation for other tickets. */
 function SidebarCloseControl({
@@ -273,10 +273,7 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
   );
 
   return (
-    <section
-      aria-label={ORCHESTRATOR_TITLE}
-      className="flex flex-col gap-2 border-t border-border p-2"
-    >
+    <div className="flex flex-col gap-2 border-t border-border p-2">
       <div className="flex items-center gap-1">
         <Button variant="secondary" className="h-8 min-w-0 flex-1 justify-start" onClick={openChat}>
           <Icon name={SIDEBAR_SECTION_ICON} className="size-4" />
@@ -308,7 +305,7 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
       <p className="px-1.5 text-xs text-muted-foreground">
         {tickets === null ? "Loading the tickets…" : inFlightSummary(tickets)}
       </p>
-    </section>
+    </div>
   );
 }
 

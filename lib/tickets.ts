@@ -6,7 +6,9 @@
 
 import {
   type ExperimentalBadge,
+  type ExperimentalThreadContextSegmentInput,
   type ExperimentalThreadRowMetadataDataInput,
+  experimental_useThreadContextKind,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -224,6 +226,20 @@ function useTicketRowData(
   }, [tickets]);
 }
 
+/** Shows the composer banner segment only for worker threads when BB is not already drawing the context card. */
+function useTicketContextSegmentVisible({
+  threadId,
+}: ExperimentalThreadContextSegmentInput): boolean {
+  const kind = experimental_useThreadContextKind();
+  const { tickets } = useTickets();
+  return useMemo(() => {
+    if (kind !== "banner") {
+      return false;
+    }
+    return tickets?.some((ticket) => ticket.workerThreadId === threadId) ?? false;
+  }, [kind, tickets, threadId]);
+}
+
 export {
   acceptLabel,
   closeLabel,
@@ -238,6 +254,7 @@ export {
   type TicketActions,
   useInbox,
   useTicketActions,
+  useTicketContextSegmentVisible,
   useTicketRowData,
   useTickets,
   useTriageBadge,
