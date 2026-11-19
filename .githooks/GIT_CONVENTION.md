@@ -2,7 +2,7 @@
 
 This file is the one source for the commit message rules that the hooks in
 `.githooks/` enforce. It is copied from the shared hook template with the
-hooks, so every owned repository uses the same rules.
+hooks, so every repository that uses them follows the same rules.
 
 - `commit-msg` checks each message when you commit.
 - `pre-push` checks each new commit again before it leaves the machine. This
@@ -39,20 +39,20 @@ The subject starts with a type, an optional scope in parentheses, an optional
 Allowed types, lower case only:
 `feat fix docs style refactor perf test build ci chore revert`.
 
-| Good                                      | Bad                            |
-| ----------------------------------------- | ------------------------------ |
-| `feat(hooks): scan workflows before push` | `feature: scan workflows`      |
-| `fix: keep empty lines`                   | `Fix: keep empty lines`        |
-| `refactor(api)!: drop the v1 routes`      | `update stuff`                 |
-| `chore(deps/npm): bump lodash`            | `feat(two words): add a thing` |
+| Good | Bad |
+| --- | --- |
+| `feat(hooks): scan workflows before push` | `feature: scan workflows` |
+| `fix: keep empty lines` | `Fix: keep empty lines` |
+| `refactor(api)!: drop the v1 routes` | `update stuff` |
+| `chore(deps/npm): bump lodash` | `feat(two words): add a thing` |
 
 ### subject-summary
 
 A short summary follows the colon and one space.
 
-| Good                              | Bad                              |
-| --------------------------------- | -------------------------------- |
-| `docs: explain the release steps` | `docs:`                          |
+| Good | Bad |
+| --- | --- |
+| `docs: explain the release steps` | `docs:` |
 | `docs: explain the release steps` | `docs:explain the release steps` |
 
 ### subject-length
@@ -64,8 +64,8 @@ The subject has at most 72 characters. Longer subjects are cut off in
 
 The subject does not end with a period.
 
-| Good                    | Bad                      |
-| ----------------------- | ------------------------ |
+| Good | Bad |
+| --- | --- |
 | `fix: keep empty lines` | `fix: keep empty lines.` |
 
 ### subject-missing
@@ -142,10 +142,10 @@ git writes some messages itself. The hooks do not judge them:
 
 ## Fix a rejected commit
 
-| Where                    | Fix                                                  |
-| ------------------------ | ---------------------------------------------------- |
-| At commit                | Change the message and commit again.                 |
-| Last commit, not pushed  | `git commit --amend`, then push.                     |
+| Where | Fix |
+| --- | --- |
+| At commit | Change the message and commit again. |
+| Last commit, not pushed | `git commit --amend`, then push. |
 | Older commit, not pushed | `git rebase -i <base>`, mark it `reword`, then push. |
 
 Do not use `--no-verify` to get past a rule: `pre-push` checks every rule
