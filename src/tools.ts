@@ -13,64 +13,34 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   DEFAULT_PROJECTS_LISTED,
-  ISSUE_ID_EXAMPLE,
-  ISSUE_ID_PATTERN,
   MAX_DELIVERY_LENGTH,
-  MAX_NOTE_LENGTH,
-  MAX_NOTE_WORDS,
   MAX_PROJECT_QUERY_LENGTH,
   MAX_PROJECTS_LISTED,
   MAX_QUESTION_LENGTH,
-  MAX_REQUEST_LENGTH,
   MAX_SUMMARY_LENGTH,
-  MAX_TITLE_LENGTH,
   ORCHESTRATOR_TOOLS,
-  PROJECT_NAME_PATTERN,
   ROLE_ORCHESTRATOR,
   ROLE_WORKER,
   TICKET_ID_PATTERN,
-  TOOL_DISPATCH,
   TOOL_PROJECTS,
   TOOL_REPORT,
   UNKNOWN_TICKET_ID,
-  WORD_SEPARATOR_PATTERN,
   WORKER_TOOLS,
 } from "./constants.ts";
-import {
-  createOrReuseNewProject,
-  listProjects,
-  type NewProjectSettings,
-  ProjectResolutionError,
-  type ResolvedProject,
-  resolveExistingProject,
-} from "./projects.ts";
+import { issueIdSchema, issuesListSchema, registerDispatchTool } from "./dispatch-tool.ts";
+import { listProjects, type NewProjectSettings } from "./projects.ts";
 import { orchestratorInstructions, workerInstructions } from "./prompts.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { REPORT_STATES } from "./ticket-model.ts";
 import { registerTicketTools } from "./ticket-tools.ts";
 import type { TicketStore } from "./tickets.ts";
 import { ok, refuse, registerOrchestratorTool } from "./tool-guard.ts";
-import { asData, noticeTag, withoutKey } from "./untrusted.ts";
-
-/**
- * The routing note. The word cap is the host-side half of "the router adds
- * no requirements": a note this short cannot hold a plan or a rewritten
- * request, whatever the orchestrator was told.
- */
-const noteSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(MAX_NOTE_LENGTH)
-  .refine(
-    (note) => note.split(WORD_SEPARATOR_PATTERN).length <= MAX_NOTE_WORDS,
-    `Keep the note to ${MAX_NOTE_WORDS} words: routing facts only, no requirements or plans.`,
-  );
+import { asData, noticeTag } from "./untrusted.ts";
 
 /** The settings the tools read; each is read at its use, because it can change while the plugin runs. */
 interface ToolSettings {
   newProjectSettings: () => NewProjectSettings;
-  /** Whether workers keep a Linear issue for their ticket; see the `linearTracking` setting. */
+  /** Whether Linear-first dispatch and worker tracking are active. */
   linearTracking: () => boolean;
 }
 
@@ -116,47 +86,7 @@ function registerProjectsTool({ bb, store }: ToolContext): void {
   });
 }
 
-function registerDispatchTool({ bb, store, supervisor, newProjectSettings }: ToolContext): void {
-  registerOrchestratorTool(bb, store, {
-    name: TOOL_DISPATCH,
-    description:
-      "Hand one task to a new worker thread and return at once. request holds the user's own words, unchanged; note is optional routing context. Give exactly one of projectId (existing project) or newProjectName (lowercase slug for a new project).",
-    presentation: { label: { pending: "Dispatching ticket", completed: "Dispatched ticket" } },
-    parameters: z.object({
-      title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
-      request: z.string().trim().min(1).max(MAX_REQUEST_LENGTH),
-      note: noteSchema.optional(),
-      projectId: z.string().trim().min(1).optional(),
-      newProjectName: z
-        .string()
-        .trim()
-        .regex(PROJECT_NAME_PATTERN, "Use a lowercase slug: a-z, 0-9 and -.")
-        .optional(),
-    }),
-    async run({ title, request, note, projectId, newProjectName }) {
-      let project: ResolvedProject;
-      if (projectId !== undefined && newProjectName === undefined) {
-        project = await resolveExistingProject(bb.sdk, projectId);
-      } else if (newProjectName !== undefined && projectId === undefined) {
-        project = await createOrReuseNewProject(bb.sdk, newProjectName, newProjectSettings());
-      } else {
-        throw new ProjectResolutionError("Give exactly one of projectId or newProjectName.");
-      }
-      const ticket = await supervisor.dispatch({
-        title: withoutKey(title, store.noticeKey),
-        request: withoutKey(request, store.noticeKey),
-        note: note === undefined ? null : withoutKey(note, store.noticeKey),
-        project,
-      });
-      const name = asData(project.name, store.noticeKey);
-      const where = project.created ? `new project ${name}` : `project ${name}`;
-      const stage = ticket.stage === "queued" ? "queued (all worker slots busy)" : ticket.stage;
-      return `${ticket.id} ${stage} in ${where}. End your turn; a notice arrives when the worker needs the user.`;
-    },
-  });
-}
-
-function registerReportTool({ bb, store, linearTracking }: ToolContext): void {
+function registerReportTool({ bb, store, supervisor }: ToolContext): void {
   bb.agents.registerTool({
     name: TOOL_REPORT,
     description:
@@ -169,18 +99,17 @@ function registerReportTool({ bb, store, linearTracking }: ToolContext): void {
       summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
       question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
       delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
-      issue: z
-        .string()
-        .trim()
-        .regex(
-          ISSUE_ID_PATTERN,
-          `Leave \`issue\` out, or give the identifier only, such as ${ISSUE_ID_EXAMPLE}.`,
-        )
+      issue: issueIdSchema
         .optional()
         // Every worker sees this field, also with the tracking off, so it says when to fill it.
-        .describe("The tracker issue identifier. Leave out unless your instructions ask for it."),
+        .describe(
+          "Primary tracker issue identifier. Leave out unless your instructions ask for it.",
+        ),
+      issues: issuesListSchema
+        .optional()
+        .describe("All Linear issue identifiers for this ticket when tracking multiple issues."),
     }),
-    async execute({ state, summary, question, delivery, issue }, { threadId }) {
+    async execute({ state, summary, question, delivery, issue, issues }, { threadId }) {
       const ticket = store.openTicketByWorker(threadId);
       if (ticket === undefined) {
         return refuse("Only the worker of an open Super Agent ticket may report.");
@@ -188,14 +117,13 @@ function registerReportTool({ bb, store, linearTracking }: ToolContext): void {
       if (state === "question" && question === undefined) {
         return refuse('State "question" needs the question field.');
       }
-      const recorded = await store.recordReport(ticket.id, {
+      const reportedIssues = [...(issue === undefined ? [] : [issue]), ...(issues ?? [])];
+      const recorded = await supervisor.recordWorkerReport(threadId, {
         state,
         summary,
         question: question ?? null,
         delivery: delivery ?? null,
-        // Recorded only while the user tracks tickets. An issue recorded
-        // before the tracking was turned off stays on its ticket.
-        issue: linearTracking() ? (issue ?? null) : null,
+        issues: reportedIssues,
       });
       if (recorded === undefined) {
         return refuse("The ticket was closed before the report was saved. End your turn.");
@@ -213,10 +141,6 @@ function registerToolSelection({ bb, store, linearTracking }: ToolContext): void
   bb.agents.configure((context) => {
     const { role, ticketId: metadataTicket } = context.pluginMetadata;
     const known = store.orchestratorThreadId;
-    // Metadata counts only while no orchestrator is recorded (first install,
-    // or a replacement): its first turn can start before spawn returns.
-    // Otherwise a thread that merely claims the role gets nothing, and a
-    // known worker never does, so neither sees the keyed instructions.
     const isOrchestrator =
       context.thread.id === known ||
       (known === null &&
@@ -230,6 +154,7 @@ function registerToolSelection({ bb, store, linearTracking }: ToolContext): void
           noticeTag(store.noticeKey),
           store.openTickets(),
           store.noticeKey,
+          linearTracking(),
         ),
       };
     }

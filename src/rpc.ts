@@ -15,19 +15,26 @@ import {
   MAX_MESSAGE_LENGTH,
   NOTICE_MODES,
   RPC_REFUSAL_CODE,
-  TICKET_ID_PATTERN,
+  TICKET_REF_PATTERN,
 } from "./constants.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { canRetry } from "./ticket-claims.ts";
-import { PERSON_STAGES, TICKET_OUTCOMES, TICKET_STAGES, type Ticket } from "./ticket-model.ts";
+import {
+  PERSON_STAGES,
+  TICKET_OUTCOMES,
+  TICKET_STAGES,
+  type Ticket,
+  ticketDisplayKey,
+} from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { withoutKey } from "./untrusted.ts";
 
 /** What the UI needs per ticket; the full request stays server-side to keep list payloads small. */
 const ticketViewSchema = z.object({
   id: z.string(),
+  displayKey: z.string(),
   title: z.string(),
   projectName: z.string(),
   stage: z.enum(TICKET_STAGES),
@@ -39,6 +46,7 @@ const ticketViewSchema = z.object({
   question: z.string().nullable(),
   delivery: z.string().nullable(),
   issue: z.string().nullable(),
+  issues: z.array(z.string()),
   workerThreadId: z.string().nullable(),
   updatedAt: z.number(),
 });
@@ -80,17 +88,17 @@ const rpcContract = defineRpcContract({
   },
   ticket_reply: {
     input: z.object({
-      ticketId: z.string().regex(TICKET_ID_PATTERN),
+      ticketId: z.string().regex(TICKET_REF_PATTERN),
       text: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
     }),
     output: z.object({ delivered: z.boolean(), reason: z.string().nullable() }),
   },
   ticket_close: {
-    input: z.object({ ticketId: z.string().regex(TICKET_ID_PATTERN) }),
+    input: z.object({ ticketId: z.string().regex(TICKET_REF_PATTERN) }),
     output: z.object({ closed: z.boolean() }),
   },
   ticket_retry: {
-    input: z.object({ ticketId: z.string().regex(TICKET_ID_PATTERN) }),
+    input: z.object({ ticketId: z.string().regex(TICKET_REF_PATTERN) }),
     // `reason` says why a retry was refused, in words safe to show the user.
     output: z.object({ retried: z.boolean(), reason: z.string().nullable() }),
   },
@@ -104,6 +112,7 @@ const rpcContract = defineRpcContract({
 function ticketViewOf(ticket: Ticket): TicketView {
   return {
     id: ticket.id,
+    displayKey: ticketDisplayKey(ticket),
     title: ticket.title,
     projectName: ticket.projectName,
     stage: ticket.stage,
@@ -114,6 +123,7 @@ function ticketViewOf(ticket: Ticket): TicketView {
     question: ticket.question,
     delivery: ticket.delivery,
     issue: ticket.issue,
+    issues: [...ticket.issues],
     workerThreadId: ticket.workerThreadId,
     updatedAt: ticket.updatedAt,
   };

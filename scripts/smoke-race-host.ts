@@ -9,8 +9,10 @@ import {
   type FakePluginHarness,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
-import plugin, { pluginWith } from "../server.ts";
+import { pluginWith } from "../server.ts";
 import { STATE_KV_KEY, THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
+import type { CreateLinearIssueInput, LinearBridge } from "../src/linear-bridge.ts";
+import type { CreateIssueDraft } from "../src/linear-sync.ts";
 import { type FakeThreadsOptions, fakeThreads, type Spawned } from "./smoke-race-threads.ts";
 import { isWorkerSpawn, PLUGIN_ID, type SpawnArgs } from "./smoke-support.ts";
 
@@ -42,6 +44,14 @@ interface ExtraProject {
   path: string;
 }
 
+/** Recorded Linear bridge calls so smoke steps can verify CLI delegation offline. */
+interface LinearCallLog {
+  created: CreateLinearIssueInput[];
+  bound: Array<{ threadId: string; issues: readonly string[] }>;
+  added: Array<{ threadId: string; issues: readonly string[] }>;
+  unlinked: Array<{ threadId: string; issues: readonly string[] }>;
+}
+
 interface RaceOptions extends FakeThreadsOptions {
   maxWorkers: number;
   workerLockWaitMs?: number;
@@ -53,20 +63,54 @@ interface RaceOptions extends FakeThreadsOptions {
   storedState?: unknown;
   projectName?: string;
   extraProjects?: readonly ExtraProject[];
+  linearBridge?: LinearBridge;
+  /** Optional canned sequence of issue ids returned by the default recording bridge. */
+  createdIssueIds?: readonly (string | null)[];
 }
 
 interface DispatchFields {
   title: string;
   request: string;
   note?: string;
+  issues?: readonly string[];
+  createIssue?: CreateIssueDraft;
 }
 
 interface Race {
   harness: FakePluginHarness;
+  linearCalls: LinearCallLog;
   workerSpawns: () => SpawnArgs[];
   orchestratorSpawns: () => SpawnArgs[];
   dispatch: (title: string) => Promise<unknown>;
   dispatchRequest: (fields: DispatchFields) => Promise<unknown>;
+}
+
+/** In-memory Linear bridge so smoke runs never invoke the host's real `bb linear` CLI. */
+function recordingLinearBridge(createdIssueIds: readonly (string | null)[] = []): {
+  bridge: LinearBridge;
+  calls: LinearCallLog;
+} {
+  const queue = [...createdIssueIds];
+  const calls: LinearCallLog = { created: [], bound: [], added: [], unlinked: [] };
+  const bridge: LinearBridge = {
+    createIssue: (input) => {
+      calls.created.push(input);
+      return Promise.resolve(queue.length > 0 ? (queue.shift() ?? null) : null);
+    },
+    bindThread: (threadId, issues) => {
+      calls.bound.push({ threadId, issues: [...issues] });
+      return Promise.resolve();
+    },
+    addThreadIssues: (threadId, issues) => {
+      calls.added.push({ threadId, issues: [...issues] });
+      return Promise.resolve();
+    },
+    unlinkThread: (threadId, issues) => {
+      calls.unlinked.push({ threadId, issues: [...issues] });
+      return Promise.resolve();
+    },
+  };
+  return { bridge, calls };
 }
 
 const workerId = (index: number) => `${WORKER_ID_PREFIX}${index}`;
@@ -126,12 +170,15 @@ async function startRace(options: RaceOptions): Promise<Race> {
   if (options.storedState !== undefined) {
     await bb.storage.kv.set(STATE_KV_KEY, options.storedState);
   }
+  const recorded = recordingLinearBridge(options.createdIssueIds);
+  const linearBridge = options.linearBridge ?? recorded.bridge;
   await pluginWith({
     workerLockWaitMs: options.workerLockWaitMs,
     noticeRetryBaseMs: options.noticeRetryBaseMs ?? FAST_NOTICE_RETRY_MS,
     noticeCoalesceMs: options.noticeCoalesceMs ?? 0,
     contextCooldownMs: options.contextCooldownMs,
     archiveUndoGraceMs: options.archiveUndoGraceMs,
+    linearBridge,
   })(bb);
   await harness.callRpc("ensure_orchestrator", null);
   const dispatchRequest = (fields: DispatchFields) =>
@@ -144,6 +191,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
     (harness.sdk.callsTo("threads.spawn") as [SpawnArgs][]).map(([args]) => args);
   return {
     harness,
+    linearCalls: recorded.calls,
     workerSpawns: () => spawns().filter(isWorkerSpawn),
     orchestratorSpawns: () => spawns().filter((args) => !isWorkerSpawn(args)),
     dispatch: (title) => dispatchRequest({ title, request: `Do ${title}.` }),
@@ -152,7 +200,9 @@ async function startRace(options: RaceOptions): Promise<Race> {
 }
 
 async function reload(race: Race): Promise<FakePluginHarness> {
-  const { harness } = await race.harness.lifecycle.reload(plugin);
+  const { harness } = await race.harness.lifecycle.reload(
+    pluginWith({ linearBridge: recordingLinearBridge().bridge }),
+  );
   liveHarnesses.add(harness);
   return harness;
 }

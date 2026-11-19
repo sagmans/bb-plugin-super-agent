@@ -218,6 +218,32 @@ export const WORD_SEPARATOR_PATTERN = /\s+/u;
 export const ISSUE_ID_PATTERN = /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}$/u;
 /** The identifier that the worker rules and a refused report show as the form to give. */
 export const ISSUE_ID_EXAMPLE = "ABC-123";
+/** Maximum Linear issues attached to one ticket so storage, prompts, and UI chips stay bounded. */
+export const MAX_ISSUES_PER_TICKET = 10;
+/** Team key form accepted when creating a Linear issue explicitly (e.g. `ASG`). */
+export const LINEAR_TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/u;
+/** Extracts the created Linear identifier from `bb linear create` output. */
+export const LINEAR_CREATED_ID_PATTERN = /\b(?<id>[A-Z][A-Z0-9]{0,9}-[0-9]{1,7})\b/u;
+/** Single-line safe text with no control or line-separator chars for CLI flags and log fields. */
+export const LINEAR_SINGLE_LINE_PATTERN = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
+/** Disallows leading hyphens so user or agent titles cannot be mistaken for CLI options. */
+export const LINEAR_NO_LEADING_DASH_PATTERN = /^[^-]/u;
+/** Safe identifier form for bb thread and project ids passed to `bb linear` flags. */
+export const BB_ENTITY_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/u;
+/** Local bb CLI configuration for delegating Linear writes without storing API keys in this plugin. */
+export const LINEAR_CLI_BIN_DEFAULT = "bb";
+export const LINEAR_CLI_ENV_KEY = "BB_CLI";
+export const BB_PROJECT_ID_ENV_KEY = "BB_PROJECT_ID";
+export const MACOS_BB_CLI_FALLBACK =
+  "/Applications/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/host-daemon/dist/bb";
+export const LINEAR_CLI_TIMEOUT_MS = 15_000;
+export const LINEAR_CLI_MAX_BUFFER_BYTES = 1_048_576;
+export const LINEAR_CREATE_TITLE_MAX_LENGTH = 200;
+export const LINEAR_CREATE_DESCRIPTION_MAX_LENGTH = 2000;
+export const LINEAR_PROJECT_NAME_MAX_LENGTH = 120;
+export const LINEAR_PRIORITY_MIN = 0;
+export const LINEAR_PRIORITY_MAX = 4;
+export const LINEAR_ASSIGNEE_SELF = "me";
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
 export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;
@@ -275,6 +301,11 @@ export const CONNECTED_HOST_STATUS = "connected";
 /** Ticket ids are short and human-readable in chat, e.g. `T-12`. */
 export const TICKET_ID_PREFIX = "T-";
 export const TICKET_ID_PATTERN = new RegExp(`^${TICKET_ID_PREFIX}\\d{1,6}$`, "u");
+/**
+ * Accepts either an internal ticket id (`T-12`) or a Linear issue id (`ASG-123`),
+ * so tools and CLI commands address tickets by whichever identifier the user sees.
+ */
+export const TICKET_REF_PATTERN = /^(?:T-\d{1,6}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,7})$/u;
 /** Shown to a worker whose ticket cannot be matched, so its instructions never carry unvalidated text. */
 export const UNKNOWN_TICKET_ID = "unknown";
 

@@ -10,7 +10,9 @@
 import { MAX_CLOSED_TICKETS_KEPT, NO_FINAL_MESSAGE, TICKET_ID_PREFIX } from "./constants.ts";
 import {
   excerpt,
+  mergeIssues,
   type NewTicket,
+  normalizeIssues,
   type PluginState,
   REPORT_STAGE,
   type ReportState,
@@ -29,8 +31,8 @@ interface Report {
    * neither has a meaning for another state.
    */
   delivery: string | null;
-  /** The tracker issue the worker named in this report; null when it named none. */
-  issue: string | null;
+  /** Tracker issues the worker named in this report; empty when it named none. */
+  issues: readonly string[];
 }
 
 /**
@@ -55,15 +57,23 @@ function touch(ticket: Ticket): void {
 /** Adds a queued ticket; its id comes from the same draft, so none is ever reused. */
 function addTicket(state: PluginState, fields: NewTicket): Ticket {
   const now = Date.now();
+  const issues = normalizeIssues(fields.issues ?? []);
   const ticket: Ticket = {
-    ...fields,
+    title: fields.title,
+    request: fields.request,
+    note: fields.note,
+    projectId: fields.projectId,
+    projectName: fields.projectName,
+    createdProject: fields.createdProject,
+    useWorktree: fields.useWorktree,
     id: `${TICKET_ID_PREFIX}${state.nextSeq}`,
     workerThreadId: null,
     stage: "queued",
     summary: null,
     question: null,
     delivery: null,
-    issue: null,
+    issue: issues[0] ?? null,
+    issues,
     outcome: null,
     pendingStage: null,
     keepOpen: false,
@@ -156,8 +166,10 @@ function recordReport(ticket: Ticket, report: Report): void {
   ticket.summary = report.summary;
   ticket.question = report.state === "question" ? report.question : null;
   ticket.delivery = report.state === "ready" ? report.delivery : null;
-  // A report that names no issue keeps the one a report before it named.
-  ticket.issue = report.issue ?? ticket.issue;
+  // Reports append newly created or discovered issues without dropping earlier links.
+  const mergedIssues = mergeIssues(ticket.issues, report.issues);
+  ticket.issues = mergedIssues;
+  ticket.issue = mergedIssues[0] ?? null;
   ticket.outcome = outcome;
   // The outcome decides: every report that closes its ticket has one, so
   // `REPORT_STAGE` applies only to a report that never closes.

@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   CARD_SUMMARY_EXCERPT_LENGTH,
   ISSUE_ID_PATTERN,
+  MAX_ISSUES_PER_TICKET,
   NOTICE_EXCERPT_LENGTH,
   NOTICE_KEY_BYTES,
 } from "./constants.ts";
@@ -71,15 +72,85 @@ const REPORT_STAGE = {
 } as const satisfies Record<ReportState, TicketStage>;
 
 /**
- * Tickets stored before the request was forwarded word for word kept the
- * orchestrator's text under `brief`. It is the closest record of what the
- * user asked, so it becomes the request and no stored ticket is lost.
+ * Keeps only well-formed Linear identifiers, deduplicated in order and capped
+ * so storage, worker prompts, and UI chips stay bounded.
+ */
+function normalizeIssues(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    if (ISSUE_ID_PATTERN.test(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      clean.push(trimmed);
+      if (clean.length >= MAX_ISSUES_PER_TICKET) {
+        break;
+      }
+    }
+  }
+  return clean;
+}
+
+/** Appends newly discovered issue ids onto existing ones without dropping earlier links. */
+function mergeIssues(existing: readonly string[], incoming: readonly string[]): string[] {
+  return normalizeIssues([...existing, ...incoming]);
+}
+
+/**
+ * Primary identifier shown across threads, notices, CLI, and UI: the first
+ * linked Linear issue (with `+N` when multiple exist), falling back to the
+ * internal `T-n` id only when unlinked.
+ */
+function ticketDisplayKey(ticket: Pick<Ticket, "id" | "issues">): string {
+  const [primary] = ticket.issues;
+  if (primary === undefined) {
+    return ticket.id;
+  }
+  if (ticket.issues.length === 1) {
+    return primary;
+  }
+  return `${primary} +${ticket.issues.length - 1}`;
+}
+
+/** Human-facing ticket label that keeps the internal `T-n` visible beside linked Linear ids. */
+function ticketLabel(ticket: Pick<Ticket, "id" | "issues">): string {
+  return ticket.issues.length === 0 ? ticket.id : `${ticketDisplayKey(ticket)} (${ticket.id})`;
+}
+
+/** Title of a worker thread in bb's thread list: Linear-primary when linked, `T-n` otherwise. */
+function workerThreadTitle(ticket: Pick<Ticket, "id" | "issues" | "title">): string {
+  return `${ticketDisplayKey(ticket)}: ${ticket.title}`;
+}
+
+/** Extracts valid string issue identifiers from stored legacy `issue` and `issues` fields. */
+function collectStoredIssues(record: Record<string, unknown>): string[] {
+  const rawList = Array.isArray(record.issues)
+    ? record.issues.filter((item): item is string => typeof item === "string")
+    : [];
+  const rawSingle = typeof record.issue === "string" ? [record.issue] : [];
+  return normalizeIssues([...rawList, ...rawSingle]);
+}
+
+/**
+ * Migrates older stored tickets without losing data: copies legacy `brief`
+ * into `request`, promotes singular `issue` into `issues[]`, and drops any
+ * malformed stored identifier so one bad field never costs the user every ticket.
  */
 function migrateTicket(raw: unknown): unknown {
-  if (typeof raw !== "object" || raw === null || "request" in raw || !("brief" in raw)) {
+  if (typeof raw !== "object" || raw === null) {
     return raw;
   }
-  return { ...raw, request: raw.brief };
+  const record = raw as Record<string, unknown>;
+  const issues = collectStoredIssues(record);
+  const migrated: Record<string, unknown> = {
+    ...record,
+    issues,
+    issue: issues[0] ?? null,
+  };
+  if (!("request" in record) && "brief" in record) {
+    migrated.request = record.brief;
+  }
+  return migrated;
 }
 
 const ticketFieldsSchema = z.object({
@@ -103,13 +174,16 @@ const ticketFieldsSchema = z.object({
    */
   delivery: z.string().nullable().default(null),
   /**
-   * The tracker issue that a worker keeps for this ticket, such as
-   * `ASG-123`; null when no worker named one. A ticket has one issue, so
-   * it stays through later turns, a retry and a resume. A stored value
-   * that is no identifier is dropped, not refused: it reaches a worker's
-   * prompt, and one bad field must not cost the user every ticket.
+   * Primary Linear issue identifier (`issues[0] ?? null`), kept in sync for
+   * backwards compatibility with stored state and single-issue consumers.
    */
   issue: z.string().regex(ISSUE_ID_PATTERN).nullable().default(null).catch(null),
+  /**
+   * Ordered Linear issue identifiers linked to this ticket (first is primary).
+   * Persisted across turns, retries, and resumes; sanitized during load so a
+   * malformed stored entry cannot break loading the rest of the ticket store.
+   */
+  issues: z.array(z.string().regex(ISSUE_ID_PATTERN)).max(MAX_ISSUES_PER_TICKET).default([]),
   /**
    * Set by the report that will close the ticket, or by the close itself,
    * and cleared whenever work starts again. It has a meaning only while the
@@ -140,7 +214,10 @@ type Ticket = z.infer<typeof ticketFieldsSchema>;
 type NewTicket = Pick<
   Ticket,
   "title" | "request" | "note" | "projectId" | "projectName" | "createdProject" | "useWorktree"
->;
+> & {
+  /** Optional Linear issues attached or created before launching the worker. */
+  issues?: readonly string[];
+};
 
 const stateSchema = z.object({
   version: z.literal(1),
@@ -170,7 +247,9 @@ function cardExcerpt(text: string | null): string | null {
 export {
   cardExcerpt,
   excerpt,
+  mergeIssues,
   type NewTicket,
+  normalizeIssues,
   PERSON_STAGES,
   type PluginState,
   REPORT_STAGE,
@@ -183,4 +262,7 @@ export {
   type Ticket,
   type TicketOutcome,
   type TicketStage,
+  ticketDisplayKey,
+  ticketLabel,
+  workerThreadTitle,
 };

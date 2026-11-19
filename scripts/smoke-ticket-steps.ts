@@ -18,7 +18,7 @@ const DELIVERY = "branch dark-mode";
 /** A worker reports and ends its turn, which is when the report takes effect. */
 async function reportAndEndTurn(
   race: Race,
-  report: Record<string, string>,
+  report: Record<string, unknown>,
   threadId = workerId(1),
 ): Promise<void> {
   const result = await race.harness.callAgentTool(TOOL_REPORT, report, { threadId });

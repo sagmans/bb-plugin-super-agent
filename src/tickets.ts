@@ -116,6 +116,11 @@ class TicketStore {
     return this.state.tickets.find((ticket) => ticket.id === id);
   }
 
+  /** All stored tickets (open and recently closed) for read-only reference resolution. */
+  allTickets(): readonly Ticket[] {
+    return this.state.tickets;
+  }
+
   /** The open ticket a worker thread serves; a closed ticket's worker has no authority. */
   openTicketByWorker(threadId: string): Ticket | undefined {
     return findOpen(this.state, (ticket) => ticket.workerThreadId === threadId);

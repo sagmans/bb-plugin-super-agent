@@ -21,30 +21,29 @@ import {
   WORKER_DELETED_SUMMARY,
 } from "./constants.ts";
 import { failureCauseOf } from "./failure-cause.ts";
+import type { LinearBridge } from "./linear-bridge.ts";
+import { type CreateIssueDraft, LinearSync } from "./linear-sync.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
 import type { ResolvedProject } from "./projects.ts";
-import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
-import { isSettling } from "./ticket-transitions.ts";
+import { requireTicket } from "./ticket-refs.ts";
+import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
 import { WorkerControl } from "./worker-control.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
-import { releaseWorker, startWorker } from "./workers.ts";
+import { releaseWorker, startWorker, workerFinalWords } from "./workers.ts";
 
 /** What the plugin entry decides for the supervisor. */
 interface SupervisorSettings {
-  /** Read on each drain, because the setting can change while the plugin runs. */
   maxWorkers: () => number;
-  /** The most access a new worker may start with; read at each launch, for the same reason. */
   workerPermissionCeiling: () => PermissionMode;
-  /** What a new worker runs on; read at each launch too, and it throws for a stored value that cannot be used. */
   workerProfile: () => WorkerProfile;
-  /** See `WORKER_LOCK_WAIT_MS`; the smoke scenarios shorten it to reach the refusal. */
+  linearTracking: () => boolean;
+  linearBridge: LinearBridge;
   workerLockWaitMs: number;
-  /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so a step need not wait for bb's real window. */
   archiveUndoGraceMs: number;
 }
 
@@ -52,35 +51,29 @@ class Supervisor {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
   private readonly orchestrator: Orchestrator;
-  private readonly maxWorkers: () => number;
-  private readonly workerPermissionCeiling: () => PermissionMode;
-  private readonly workerProfile: () => WorkerProfile;
-  /** Messages and releases workers, one operation at a time for each ticket. */
+  private readonly settings: SupervisorSettings;
+  private readonly linear: LinearSync;
   private readonly control: WorkerControl;
-  /** Closes the ticket of a worker thread that the user archived. */
   private readonly archived: ArchivedWorkers;
+
   constructor(
     bb: BbPluginApi,
     store: TicketStore,
     orchestrator: Orchestrator,
-    {
-      maxWorkers,
-      workerPermissionCeiling,
-      workerProfile,
-      workerLockWaitMs,
-      archiveUndoGraceMs,
-    }: SupervisorSettings,
+    settings: SupervisorSettings,
   ) {
     this.bb = bb;
     this.store = store;
     this.orchestrator = orchestrator;
-    this.maxWorkers = maxWorkers;
-    this.workerPermissionCeiling = workerPermissionCeiling;
-    this.workerProfile = workerProfile;
-    this.control = new WorkerControl(bb, store, workerLockWaitMs);
+    this.settings = settings;
+    this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
+    this.control = new WorkerControl(bb, store, settings.workerLockWaitMs);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
-      undoGraceMs: archiveUndoGraceMs,
-      onClosed: (ticketId) => this.releaseAndDrain(ticketId),
+      undoGraceMs: settings.archiveUndoGraceMs,
+      onClosed: async (ticketId) => {
+        await this.linear.unlinkClosed(this.store.ticket(ticketId));
+        await this.releaseAndDrain(ticketId);
+      },
     });
   }
 
@@ -89,13 +82,20 @@ class Supervisor {
     this.archived.dispose();
   }
 
-  /** Records a ticket and starts it now or queues it; never waits for the worker. */
+  /** Records a ticket (creating a Linear issue first when asked) and starts or queues it at once. */
   async dispatch(args: {
     title: string;
     request: string;
     note: string | null;
     project: ResolvedProject;
+    issues?: readonly string[];
+    createIssue?: CreateIssueDraft;
   }): Promise<Ticket> {
+    const issues = await this.linear.prepareDispatchIssues(
+      args.project.id,
+      args.issues,
+      args.createIssue,
+    );
     const created = await this.store.createTicket({
       title: args.title,
       request: args.request,
@@ -105,61 +105,62 @@ class Supervisor {
       createdProject: args.project.created,
       // Parallel tickets on one repository must not share a checkout.
       useWorktree: args.project.hasGitRemote,
+      issues,
     });
     await this.drainQueue();
     return this.store.ticket(created.id) ?? created;
   }
 
+  /** Stores a worker report and incrementally binds any newly reported Linear issues. */
+  async recordWorkerReport(threadId: string, report: Report): Promise<Ticket | undefined> {
+    const previous = this.store.openTicketByWorker(threadId);
+    if (previous === undefined) {
+      return;
+    }
+    const recorded = await this.store.recordReport(previous.id, {
+      ...report,
+      issues: this.linear.enabled() ? report.issues : [],
+    });
+    if (recorded === undefined) {
+      return;
+    }
+    await this.linear.syncReported(threadId, previous.issues, recorded.issues);
+    return recorded;
+  }
+
   /** Starts queued tickets while worker slots are free; safe to run from many callers at once. */
   async drainQueue(): Promise<void> {
-    let next = await this.store.claimNextQueued(this.maxWorkers());
+    let next = await this.store.claimNextQueued(this.settings.maxWorkers());
     while (next !== undefined) {
       // biome-ignore lint/performance/noAwaitInLoops: one launch at a time keeps spawn load bounded; the claim, not this order, enforces the limit.
       await this.launch(next);
-      next = await this.store.claimNextQueued(this.maxWorkers());
+      next = await this.store.claimNextQueued(this.settings.maxWorkers());
     }
   }
 
-  /**
-   * Delivers a user follow-up to the ticket's worker, or restarts a ticket
-   * that has none. A closed ticket resumes with its own worker, so the work
-   * continues with the context it already has.
-   */
-  message(ticketId: string, text: string): Promise<Ticket> {
-    return this.thenDrain(ticketId, () => this.control.followUp(ticketId, text));
+  /** Delivers a user follow-up to the ticket's worker (`T-n` or Linear issue id), resuming if closed. */
+  async message(ticketRef: string, text: string): Promise<Ticket> {
+    const target = requireTicket(this.store, ticketRef);
+    const updated = await this.thenDrain(target.id, () => this.control.followUp(target.id, text));
+    await this.linear.rebindResumed(target, updated);
+    return updated;
   }
 
-  /**
-   * Tries a failed or blocked ticket again, when the user asks for it.
-   * The plugin never retries a ticket by itself: a worker that failed
-   * once may fail again, and each try costs a worker slot. bb can still
-   * run a failed turn again on its own (its provider-retry plugin); the
-   * ticket then follows the worker back to work.
-   */
-  retry(ticketId: string): Promise<Ticket> {
-    return this.thenDrain(ticketId, () => this.control.retry(ticketId, this.maxWorkers));
+  /** Tries a failed or blocked ticket (`T-n` or Linear issue id) again when the user asks. */
+  retry(ticketRef: string): Promise<Ticket> {
+    const target = requireTicket(this.store, ticketRef);
+    return this.thenDrain(target.id, () => this.control.retry(target.id, this.settings.maxWorkers));
   }
 
-  /** Runs one worker operation of a ticket, then starts whatever it queued or made room for. */
-  private async thenDrain(ticketId: string, operation: () => Promise<Ticket>): Promise<Ticket> {
-    let ticket: Ticket;
-    try {
-      ticket = await operation();
-    } finally {
-      // Runs outside the ticket's lock, because a launch settles through the same lock.
-      await this.drainQueue();
+  /** Closes a ticket, unlinks BB thread work without moving Linear status, and releases its worker. */
+  async close(ticketRef: string): Promise<Ticket> {
+    const target = requireTicket(this.store, ticketRef);
+    const closed = await this.store.close(target.id);
+    const ticket = closed ?? target;
+    if (closed !== undefined) {
+      await this.linear.unlinkClosed(closed);
     }
-    return this.store.ticket(ticketId) ?? ticket;
-  }
-
-  /** Closes a ticket and releases its worker runtime; the thread is kept for history. */
-  async close(ticketId: string): Promise<Ticket> {
-    const closed = await this.store.close(ticketId);
-    const ticket = closed ?? this.store.ticket(ticketId);
-    if (ticket === undefined) {
-      throw new SupervisorError(`No ticket ${ticketId}.`);
-    }
-    await this.releaseAndDrain(ticketId);
+    await this.releaseAndDrain(ticket.id);
     return ticket;
   }
 
@@ -172,38 +173,20 @@ class Supervisor {
     if (settled === undefined) {
       return;
     }
-    // Drain queued tickets immediately so slow notice retries never delay worker slots.
-    // Releasing a self-closed worker runs after notice delivery so a quick resume stays hot.
     const notify = endsQuietly(settled.ticket)
       ? Promise.resolve()
       : this.orchestrator.notify(settled.ticket, settledNote(settled.ticket, settled.reported));
+    const unlink = isOpen(settled.ticket)
+      ? Promise.resolve()
+      : this.linear.unlinkClosed(settled.ticket);
     await Promise.all([
       this.drainQueue(),
+      unlink,
       notify.then(() => this.control.releaseIfClosed(settled.ticket.id)),
     ]);
   }
 
-  /**
-   * Releases the worker of a ticket that may have closed, and starts
-   * queued tickets. The two run side by side: the slot is free as soon as
-   * the stage is saved, and the release can wait for a message that still
-   * holds the ticket's lock.
-   */
-  private async releaseAndDrain(ticketId: string): Promise<void> {
-    await Promise.all([this.control.releaseIfClosed(ticketId), this.drainQueue()]);
-  }
-
-  /**
-   * The ticket fails first, with bb's text, in the order in which bb sent
-   * its events. A lookup before that would let a later event of the same
-   * thread pass it, such as the start of a rerun, and the ticket of a
-   * worker at work would then fail. The cause comes after, from the
-   * thread (see `failureCauseOf`), and only for a ticket that nothing
-   * changed in between. It replaces bb's text, which can be from an older
-   * turn. Only the thread of a ticket that failed just now is read: bb
-   * reports the failed turns of every thread, and the others are not the
-   * plugin's to read.
-   */
+  /** Marks a worker turn failed first in event order, then enriches it with the cause from bb. */
   async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
     const failedNow = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
     if (failedNow === undefined) {
@@ -217,11 +200,7 @@ class Supervisor {
     ]);
   }
 
-  /**
-   * A deleted orchestrator is replaced when the user opens the chat
-   * again. A deleted worker's ticket fails (announced once) and drops the
-   * worker, so the next follow-up starts a new one.
-   */
+  /** Handles deleted orchestrator or worker threads so a later follow-up starts a replacement. */
   async onThreadDeleted(threadId: string): Promise<void> {
     await this.orchestrator.onDeleted(threadId);
     const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
@@ -239,14 +218,7 @@ class Supervisor {
     return this.archived.check(threadId);
   }
 
-  /**
-   * Catches up on events missed while the plugin was not loaded (a restart
-   * or an update): launches that never got a worker go back to the queue,
-   * finished or broken workers settle, workers deleted meanwhile fail
-   * their tickets, and the queue drains. Every open ticket with a worker is
-   * checked, not only working ones, because a ticket that waits on the user
-   * would otherwise keep a deleted worker forever.
-   */
+  /** Reconciles open tickets against bb after a reload or restart and drains the queue. */
   async reconcile(): Promise<void> {
     await this.store.requeueUnstarted();
     const linked = this.store.ticketsWithWorkers().flatMap((ticket) => ticket.workerThreadId ?? []);
@@ -254,15 +226,21 @@ class Supervisor {
     await this.drainQueue();
   }
 
-  /**
-   * Settles a worker from its current snapshot, for events this supervisor
-   * could not match: ones sent while the plugin was down, and ones sent
-   * between spawn and `attachWorker`. A new thread is `pending` or
-   * `starting` before its first turn, so `idle` means a turn has ended.
-   * Only a working ticket settles or fails here, so a live event that
-   * already settled the turn makes this a no-op, and a ticket that waits on
-   * the user reacts only to its worker being deleted.
-   */
+  private async thenDrain(ticketId: string, operation: () => Promise<Ticket>): Promise<Ticket> {
+    let ticket: Ticket;
+    try {
+      ticket = await operation();
+    } finally {
+      // Runs outside the ticket's lock, because a launch settles through the same lock.
+      await this.drainQueue();
+    }
+    return this.store.ticket(ticketId) ?? ticket;
+  }
+
+  private async releaseAndDrain(ticketId: string): Promise<void> {
+    await Promise.all([this.control.releaseIfClosed(ticketId), this.drainQueue()]);
+  }
+
   private async reconcileWorker(threadId: string): Promise<void> {
     try {
       const thread = await this.bb.sdk.threads.get({ threadId });
@@ -273,42 +251,23 @@ class Supervisor {
       } else if (thread.archivedAt !== null) {
         await this.onWorkerArchived(threadId);
       } else if (working && thread.status === THREAD_STATUS_IDLE) {
-        await this.onWorkerIdle(threadId, await this.finalWords(threadId));
+        await this.onWorkerIdle(threadId, await workerFinalWords(this.bb, threadId));
       } else if (working && thread.status === THREAD_STATUS_FAILED) {
         await this.onWorkerFailed(threadId, null);
       }
     } catch (cause) {
       if (isThreadGone(cause)) {
-        // bb hides deleted threads from lookups, so a delete missed while
-        // the plugin was down shows up only as this error.
         await this.onThreadDeleted(threadId);
         return;
       }
-      // One unreadable worker must not stop the others from recovering.
       this.bb.log.warn(withFields("worker reconcile failed", { threadId, cause: String(cause) }));
     }
   }
 
-  /** The worker's last message, so a missed turn end still shows the user what it said. */
-  private async finalWords(threadId: string): Promise<string | null> {
-    try {
-      return (await this.bb.sdk.threads.output({ threadId })).output;
-    } catch (cause) {
-      // The stage still settles; only the summary falls back to a placeholder.
-      this.bb.log.warn(
-        withFields("worker output lookup failed", { threadId, cause: String(cause) }),
-      );
-      return null;
-    }
-  }
-
-  /** Spawns the worker for a ticket that already holds a slot. */
   private async launch(ticket: Ticket): Promise<void> {
-    const ceiling = this.workerPermissionCeiling();
+    const ceiling = this.settings.workerPermissionCeiling();
     try {
-      // Read inside the guard: a stored value that cannot be used fails
-      // this ticket with a text that names the setting.
-      const profile = this.workerProfile();
+      const profile = this.settings.workerProfile();
       const thread = await startWorker(this.bb, ticket, { ceiling, profile });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
@@ -320,12 +279,9 @@ class Supervisor {
         }),
       );
       if (attached === undefined) {
-        // The ticket changed while the spawn ran: it closed, or it closed
-        // and a new message started another launch. This worker belongs to
-        // no ticket, so nothing may keep working in it.
         await releaseWorker(this.bb, thread.id, ticket.id);
       } else {
-        // Events sent before the worker id was recorded matched no ticket.
+        await this.linear.bindLaunched(thread.id, attached.issues);
         await this.reconcileWorker(thread.id);
       }
     } catch (cause) {
@@ -338,8 +294,6 @@ class Supervisor {
           cause: String(cause),
         }),
       );
-      // The cause's own words: `startWorker` words a start failure for the
-      // user, and the notice already says that the launch failed.
       const failed = await this.store.failLaunch(ticket, reasonOf(cause));
       if (failed !== undefined) {
         await this.orchestrator.notify(failed, NOTE_LAUNCH_FAILED);

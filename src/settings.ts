@@ -167,7 +167,7 @@ function defineSettings(bb: BbPluginApi) {
       type: "boolean",
       label: "Track tickets in Linear",
       description:
-        "Workers find or create a Linear issue for their ticket, keep it current, and report its identifier. The worker's harness must have Linear tools. Off: workers get no Linear rules and no issue is recorded.",
+        "Super Agent checks Linear before dispatching actionable work, attaches existing or newly created issue(s), uses Linear IDs as primary ticket keys, and binds worker threads automatically; workers own all Linear status transitions and comments. Off: no Linear rules, no issue creation, and no issue recording.",
       default: false,
     },
   });

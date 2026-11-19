@@ -16,6 +16,7 @@ import {
   TICKETS_CHANGED_CHANNEL,
   WORKER_LOCK_WAIT_MS,
 } from "./src/constants.ts";
+import { CliLinearBridge, type LinearBridge } from "./src/linear-bridge.ts";
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
 import { registerRpc } from "./src/rpc.ts";
@@ -99,6 +100,8 @@ interface PluginOptions {
   contextCooldownMs?: number;
   /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so an archive step does not wait for bb's real window. */
   archiveUndoGraceMs?: number;
+  /** Override for Linear CLI calls so smoke scenarios stay offline and deterministic. */
+  linearBridge?: LinearBridge;
 }
 
 function watchSettings(
@@ -152,6 +155,8 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     maxWorkers: readers.maxWorkers,
     workerPermissionCeiling: readers.workerPermissionMode,
     workerProfile: readers.workerProfile,
+    linearTracking: readers.tools.linearTracking,
+    linearBridge: options.linearBridge ?? new CliLinearBridge(bb.log),
     workerLockWaitMs: options.workerLockWaitMs ?? WORKER_LOCK_WAIT_MS,
     archiveUndoGraceMs: options.archiveUndoGraceMs ?? ARCHIVE_UNDO_GRACE_MS,
   });

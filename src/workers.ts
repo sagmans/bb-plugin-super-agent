@@ -20,7 +20,7 @@ import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { defaultSource } from "./projects.ts";
 import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
-import type { Ticket } from "./ticket-model.ts";
+import { type Ticket, workerThreadTitle } from "./ticket-model.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
 /** What the settings decide for one worker start. */
@@ -80,7 +80,7 @@ async function startWorker(bb: BbPluginApi, ticket: Ticket, { ceiling, profile }
         bb.sdk.threads.spawn({
           projectId: ticket.projectId,
           environment,
-          title: `${ticket.id}: ${ticket.title}`,
+          title: workerThreadTitle(ticket),
           prompt: workerPrompt(ticket),
           permissionMode,
           ...profile,
@@ -196,4 +196,14 @@ async function reviveWorker(bb: BbPluginApi, threadId: string, ticketId: string)
   }
 }
 
-export { releaseWorker, reviveWorker, startWorker };
+/** Reads a worker's latest assistant message so a missed turn end still shows what it said. */
+async function workerFinalWords(bb: BbPluginApi, threadId: string): Promise<string | null> {
+  try {
+    return (await bb.sdk.threads.output({ threadId })).output;
+  } catch (cause) {
+    bb.log.warn(withFields("worker output lookup failed", { threadId, cause: String(cause) }));
+    return null;
+  }
+}
+
+export { releaseWorker, reviveWorker, startWorker, workerFinalWords };

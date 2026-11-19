@@ -12,13 +12,15 @@ import {
   CLI_COMMAND_SHOW,
   CLI_COMMAND_STATUS,
   CLI_NAME,
-  TICKET_ID_PATTERN,
+  ISSUE_ID_EXAMPLE,
+  TICKET_REF_PATTERN,
 } from "./constants.ts";
 import type { Orchestrator } from "./orchestrator.ts";
-import { openTicketViews, ticketViewOf } from "./rpc.ts";
+import { openTicketViews, type TicketView, ticketViewOf } from "./rpc.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
-import type { Ticket } from "./ticket-model.ts";
+import { type Ticket, ticketLabel } from "./ticket-model.ts";
+import { requireTicket } from "./ticket-refs.ts";
 import type { TicketStore } from "./tickets.ts";
 
 /** Dependencies required by the Super Agent CLI subcommands. */
@@ -35,23 +37,29 @@ const JSON_OPTION = {
 };
 
 const TICKET_POSITIONAL = [
-  { name: "ticketId", description: "Ticket identifier such as T-12", required: true as const },
+  {
+    name: "ticketId",
+    description: `Ticket id (T-12) or Linear issue id (${ISSUE_ID_EXAMPLE})`,
+    required: true as const,
+  },
 ] as const;
 
-function parseTicketId(raw: string): string {
-  const id = raw.trim();
-  if (!TICKET_ID_PATTERN.test(id)) {
-    throw new PluginCliError(`Invalid ticket id "${id}".`, {
+function parseTicketRef(raw: string): string {
+  const ref = raw.trim();
+  if (!TICKET_REF_PATTERN.test(ref)) {
+    throw new PluginCliError(`Invalid ticket id "${ref}".`, {
       code: "invalid_ticket_id",
-      hint: "Ticket ids look like T-12. Run `bb super-agent status` to list open tickets.",
+      hint: `Ticket ids look like T-12 or a Linear issue id such as ${ISSUE_ID_EXAMPLE}. Run \`bb super-agent status\` to list open tickets.`,
     });
   }
-  return id;
+  return ref;
 }
 
-function asCliError(cause: unknown, code: string): never {
+function asCliError(cause: unknown, code: string, hint?: string): never {
   if (cause instanceof SupervisorError) {
-    throw new PluginCliError(cause.message, { code });
+    const error = new PluginCliError(cause.message, { code, hint });
+    error.cause = cause;
+    throw error;
   }
   throw cause;
 }
@@ -59,18 +67,27 @@ function asCliError(cause: unknown, code: string): never {
 /** Formats optional ticket fields cleanly for human-readable `show` output. */
 function formatTicketLines(ticket: Ticket): string[] {
   const ending = ticket.outcome === null ? "" : `: ${ticket.outcome}`;
+  const issuesValue = ticket.issues.length === 0 ? null : ticket.issues.join(", ");
   const optionalFields: readonly [string, string | null][] = [
-    ["Issue", ticket.issue],
+    ["Issues", issuesValue],
     ["Worker", ticket.workerThreadId],
     ["Delivery", ticket.delivery],
     ["Question", ticket.question],
     ["Summary", ticket.summary],
   ];
   return [
-    `${ticket.id} [${ticket.stage}${ending}] ${ticket.title}`,
+    `${ticketLabel(ticket)} [${ticket.stage}${ending}] ${ticket.title}`,
     `Project: ${ticket.projectName}`,
     ...optionalFields.flatMap(([label, value]) => (value === null ? [] : [`${label}: ${value}`])),
   ];
+}
+
+/** Formats one open ticket line for human-readable `status` output. */
+function formatStatusTicketLine(ticket: TicketView): string {
+  const key = ticket.issues.length === 0 ? ticket.id : `${ticket.displayKey} (${ticket.id})`;
+  const worker = ticket.workerThreadId === null ? "" : ` ${ticket.workerThreadId}`;
+  const extra = ticket.issues.length > 1 ? ` [${ticket.issues.join(", ")}]` : "";
+  return `${key} [${ticket.stage}] ${ticket.title} (${ticket.projectName})${worker}${extra}`;
 }
 
 const TOKENS_PER_K = 1000;
@@ -106,10 +123,7 @@ function statusCommand({ store, orchestrator, maxWorkers }: CliDeps) {
         `Orchestrator: ${status.orchestratorThreadId ?? "(not created yet)"} (notices: ${status.noticeMode})`,
         `Workers: ${status.working}/${status.maxConcurrentWorkers} busy`,
         ...contextLine,
-        ...status.tickets.map(
-          (ticket) =>
-            `${ticket.id} [${ticket.stage}] ${ticket.title} (${ticket.projectName}) ${ticket.workerThreadId ?? ""}${ticket.issue === null ? "" : ` ${ticket.issue}`}`,
-        ),
+        ...status.tickets.map(formatStatusTicketLine),
       ];
       return { exitCode: 0, stdout: lines.join("\n") };
     },
@@ -118,17 +132,16 @@ function statusCommand({ store, orchestrator, maxWorkers }: CliDeps) {
 
 function showCommand({ store }: CliDeps) {
   return cliCommand({
-    summary: "Show full details of one ticket",
+    summary: "Show full details of one ticket (by T-n or Linear issue id)",
     positionals: TICKET_POSITIONAL,
     options: JSON_OPTION,
     run({ positionals, options }) {
-      const id = parseTicketId(positionals.ticketId);
-      const ticket = store.ticket(id);
-      if (ticket === undefined) {
-        throw new PluginCliError(`No ticket ${id}.`, {
-          code: "ticket_not_found",
-          hint: "Run `bb super-agent status` to list open tickets.",
-        });
+      const ref = parseTicketRef(positionals.ticketId);
+      let ticket: Ticket;
+      try {
+        ticket = requireTicket(store, ref);
+      } catch (cause) {
+        asCliError(cause, "ticket_not_found", "Run `bb super-agent status` to list open tickets.");
       }
       const stdout = options.json
         ? JSON.stringify({ ...ticketViewOf(ticket), request: ticket.request })
@@ -140,16 +153,16 @@ function showCommand({ store }: CliDeps) {
 
 function closeCommand({ supervisor }: CliDeps) {
   return cliCommand({
-    summary: "Close a ticket and release its worker",
+    summary: "Close a ticket (by T-n or Linear issue id) and release its worker",
     positionals: TICKET_POSITIONAL,
     options: JSON_OPTION,
     async run({ positionals, options }) {
-      const id = parseTicketId(positionals.ticketId);
+      const ref = parseTicketRef(positionals.ticketId);
       try {
-        const closed = await supervisor.close(id);
+        const closed = await supervisor.close(ref);
         const stdout = options.json
           ? JSON.stringify({ closed: true, ticket: ticketViewOf(closed) })
-          : `Closed ${closed.id}.`;
+          : `Closed ${ticketLabel(closed)}.`;
         return { exitCode: 0, stdout };
       } catch (cause) {
         asCliError(cause, "close_refused");
@@ -160,16 +173,16 @@ function closeCommand({ supervisor }: CliDeps) {
 
 function retryCommand({ supervisor }: CliDeps) {
   return cliCommand({
-    summary: "Try a failed or blocked ticket again",
+    summary: "Try a failed or blocked ticket (by T-n or Linear issue id) again",
     positionals: TICKET_POSITIONAL,
     options: JSON_OPTION,
     async run({ positionals, options }) {
-      const id = parseTicketId(positionals.ticketId);
+      const ref = parseTicketRef(positionals.ticketId);
       try {
-        const retried = await supervisor.retry(id);
+        const retried = await supervisor.retry(ref);
         const stdout = options.json
           ? JSON.stringify({ retried: true, ticket: ticketViewOf(retried) })
-          : `Retrying ${retried.id} (${retried.stage}).`;
+          : `Retrying ${ticketLabel(retried)} (${retried.stage}).`;
         return { exitCode: 0, stdout };
       } catch (cause) {
         asCliError(cause, "retry_refused");
