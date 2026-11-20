@@ -6,32 +6,12 @@
  */
 
 import { LINEAR_FINISHED_STATE_TYPES } from "./constants.ts";
-import type { CreateLinearIssueInput, LinearBridge, LinearIssueState } from "./linear-bridge.ts";
-import { normalizeIssues, type Ticket } from "./ticket-model.ts";
+import type { CreateLinearIssueInput, LinearBridge } from "./linear-bridge.ts";
+import { normalizeIssues, type Ticket, type UnfinishedIssue } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
 
 /** Issue creation details supplied by the router; `bbProjectId` comes from the resolved BB project. */
 type CreateIssueDraft = Omit<CreateLinearIssueInput, "bbProjectId">;
-
-/** One linked issue that keeps an accepted ticket open, with the state it was read in. */
-interface UnfinishedIssue {
-  issue: string;
-  state: LinearIssueState;
-}
-
-/**
- * The unfinished issues for a worker prompt: validated ids and Linear's
- * fixed state types only, so no text from Linear reaches the worker as
- * the plugin's own words.
- */
-function unfinishedForWorker(unfinished: readonly UnfinishedIssue[]): string {
-  return unfinished.map(({ issue, state }) => `${issue} (${state.type})`).join(", ");
-}
-
-/** The unfinished issues for the user, with the team's own state names. */
-function unfinishedForUser(unfinished: readonly UnfinishedIssue[]): string {
-  return unfinished.map(({ issue, state }) => `${issue} is ${state.name}`).join(", ");
-}
 
 class LinearSync {
   private readonly linearTracking: () => boolean;
@@ -132,10 +112,4 @@ class LinearSync {
   }
 }
 
-export {
-  type CreateIssueDraft,
-  LinearSync,
-  type UnfinishedIssue,
-  unfinishedForUser,
-  unfinishedForWorker,
-};
+export { type CreateIssueDraft, LinearSync };

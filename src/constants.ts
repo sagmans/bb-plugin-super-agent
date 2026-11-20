@@ -293,8 +293,14 @@ export const LINEAR_ASSIGNEE_SELF = "me";
  * `State: In Review (started)`. The type in brackets is Linear's own
  * category, which stays the same whatever a team names its columns.
  */
-export const LINEAR_ISSUE_STATE_PATTERN =
-  /^State: (?<name>[^\n]{1,80}) \((?<type>[a-z]{1,20})\)$/mu;
+/** Where the free-text description starts in `bb linear issue` output. */
+export const LINEAR_ISSUE_DESCRIPTION_MARKER = "\nDescription:";
+export const LINEAR_STATE_NAME_MAX_LENGTH = 80;
+export const LINEAR_STATE_TYPE_MAX_LENGTH = 20;
+export const LINEAR_ISSUE_STATE_PATTERN = new RegExp(
+  `^State: (?<name>[^\\n]{1,${LINEAR_STATE_NAME_MAX_LENGTH}}) \\((?<type>[a-z]{1,${LINEAR_STATE_TYPE_MAX_LENGTH}})\\)$`,
+  "mu",
+);
 /** Linear state types that end an issue; an accepted ticket closes only when every issue has one. */
 export const LINEAR_FINISHED_STATE_TYPES: ReadonlySet<string> = new Set(["completed", "canceled"]);
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
@@ -502,10 +508,17 @@ export const RETRY_MESSAGE =
  * untrusted text from Linear.
  */
 export const acceptFinishMessage = (pending: string): string =>
-  `The user accepted this result. Before the ticket closes, its Linear issues must be finished. Not finished yet: ${pending}. Post the final outcome and evidence on each issue, then move it to the team's completed state. If the user must decide something first, report state "question" with one concrete question. When every issue is finished, report state "ready" again.`;
-/** Why an accepted ticket did not close, shown on its card and sent in its notice. */
+  `The user accepted this result. Before the ticket closes, its Linear issues must be finished. Not finished yet: ${pending}. Post the final outcome and evidence on each issue, then move it to the team's completed state. If an issue should stay open (for example, a follow-up meant for later), or the user must decide something first, do not move it: report state "question" with one concrete question. When every issue is finished, report state "ready" again.`;
+/** Why an accepted ticket did not close, shown on its card. */
 export const acceptHoldText = (pending: string): string =>
-  `Accepted, but not closed: Linear issues are not finished (${pending}). Accept again to ask the worker once more.`;
+  `Accepted, but not closed: Linear issues are not finished (${pending}). Accept again to ask the worker once more, or close anyway to leave them as they are.`;
+/** Labels that say who wrote words folded into the request of a ticket waiting for a new worker. */
+export const FOLLOW_UP_LABEL = "Follow-up from the user:";
+export const ACCEPT_NOTE_LABEL = "Note from the Super Agent plugin, sent when the user accepted:";
+/** What the orchestrator tool and the CLI say after a close request. */
+export const closedText = (label: string): string => `Closed ${label}.`;
+export const acceptingText = (label: string, stage: string): string =>
+  `Accepted ${label}, but a Linear issue is not finished, so it stays open: its worker was asked to finish the issues first, and the ticket closes when it reports ready. It is ${stage}. To close it without that, close it again with force.`;
 /** The notice note when an accepted ticket closed after its worker finished the Linear issues. */
 export const NOTE_ACCEPTED = "accepted; its Linear issues are finished and the ticket closed";
 /** The notice note when an accepted ticket stays open because a Linear issue is still not finished. */

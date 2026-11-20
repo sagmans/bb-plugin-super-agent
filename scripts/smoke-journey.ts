@@ -270,6 +270,7 @@ async function answerThenClose({ harness }: Scenario): Promise<void> {
   );
   assert.deepEqual(await harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID }), {
     closed: true,
+    accepted: false,
   });
   const status = await harness.runCli([CLI_COMMAND_STATUS, CLI_JSON_FLAG]);
   assert.equal(status.exitCode, 0);

@@ -9,6 +9,8 @@ import { z } from "zod";
 import {
   CARD_SUMMARY_EXCERPT_LENGTH,
   ISSUE_ID_PATTERN,
+  LINEAR_STATE_NAME_MAX_LENGTH,
+  LINEAR_STATE_TYPE_MAX_LENGTH,
   MAX_ISSUES_PER_TICKET,
   NOTICE_EXCERPT_LENGTH,
   NOTICE_KEY_BYTES,
@@ -155,6 +157,20 @@ function migrateTicket(raw: unknown): unknown {
   return migrated;
 }
 
+/**
+ * A linked Linear issue that keeps an accepted ticket open, as it was read.
+ * `type` is Linear's fixed state category; `name` is the team's own column
+ * name, untrusted text kept only for the user to read.
+ */
+const unfinishedIssueSchema = z.object({
+  issue: z.string().regex(ISSUE_ID_PATTERN),
+  state: z.object({
+    name: z.string().max(LINEAR_STATE_NAME_MAX_LENGTH),
+    type: z.string().max(LINEAR_STATE_TYPE_MAX_LENGTH),
+  }),
+});
+type UnfinishedIssue = z.infer<typeof unfinishedIssueSchema>;
+
 const ticketFieldsSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -216,10 +232,17 @@ const ticketFieldsSchema = z.object({
    */
   acceptPending: z.boolean().default(false),
   /**
-   * Why an accepted ticket is still open: its worker came back `ready`, but
-   * a Linear issue is not finished. Shown to the user; null otherwise.
+   * Why an accepted ticket is still open: the issues that were not
+   * finished when its worker came back `ready`. Stored as data, so the
+   * words shown to the user can change without touching stored tickets;
+   * null when nothing holds the ticket.
    */
-  acceptHold: z.string().nullable().default(null),
+  acceptHold: z
+    .array(unfinishedIssueSchema)
+    .max(MAX_ISSUES_PER_TICKET)
+    .nullable()
+    .default(null)
+    .catch(null),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -346,5 +369,6 @@ export {
   type TicketStage,
   ticketDisplayKey,
   ticketLabel,
+  type UnfinishedIssue,
   workerThreadTitle,
 };

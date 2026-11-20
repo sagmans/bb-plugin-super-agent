@@ -42,12 +42,23 @@ async function readyTicket(settings: Record<string, unknown> = TRACKING_ON): Pro
   return race;
 }
 
-/** The user's Accept, through the same RPC the inbox button calls. */
-async function accept(race: Race): Promise<void> {
-  const result = (await race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID })) as {
-    closed: boolean;
-  };
-  assert.equal(result.closed, true, "Accept was refused");
+/** What the inbox learns from one close request. */
+type CloseOutcome = "closed" | "accepted";
+
+/**
+ * The user's Accept (or Close anyway, with `force`), through the same RPC
+ * the inbox buttons call, checked against the outcome the RPC reports.
+ */
+async function accept(race: Race, expected: CloseOutcome, force = false): Promise<void> {
+  const result = (await race.harness.callRpc("ticket_close", {
+    ticketId: FIRST_TICKET_ID,
+    force,
+  })) as { closed: boolean; accepted: boolean };
+  assert.deepEqual(
+    result,
+    { closed: expected === "closed", accepted: expected === "accepted" },
+    "the RPC reported the wrong outcome",
+  );
 }
 
 /** Finish requests the worker got: the messages sent to it after its first turn. */
@@ -59,7 +70,7 @@ async function acceptWithFinishedIssuesClosesAtOnce(): Promise<void> {
     // biome-ignore lint/performance/noAwaitInLoops: each state needs its own fresh host, run one by one for readable failures.
     const race = await readyTicket();
     race.linearCalls.states.set(ISSUE, state);
-    await accept(race);
+    await accept(race, "closed");
     assert.deepEqual(await openStages(race.harness), {}, `${state.type} issue kept ticket open`);
     assert.equal(finishRequests(race).length, 0, "a finished issue still asked the worker");
     assert.equal(threadCalls(race.harness, ARCHIVE, WORKER), 1, "worker was not archived");
@@ -69,7 +80,7 @@ async function acceptWithFinishedIssuesClosesAtOnce(): Promise<void> {
 async function acceptWithOpenIssueAsksWorkerThenClosesOnReady(): Promise<void> {
   const race = await readyTicket();
   race.linearCalls.states.set(ISSUE, IN_REVIEW);
-  await accept(race);
+  await accept(race, "accepted");
   const ticket = (await openTickets(race.harness))[FIRST_TICKET_ID];
   assert.equal(ticket?.stage, "working", "an unfinished issue did not send the ticket back");
   assert.equal(threadCalls(race.harness, ARCHIVE, WORKER), 0, "worker archived before issue done");
@@ -90,7 +101,7 @@ async function acceptWithOpenIssueAsksWorkerThenClosesOnReady(): Promise<void> {
 async function readyWithIssueStillOpenStaysOpenWithReason(): Promise<void> {
   const race = await readyTicket();
   race.linearCalls.states.set(ISSUE, IN_REVIEW);
-  await accept(race);
+  await accept(race, "accepted");
   // No delivery: on its own this report would close the ticket.
   await reportAndEndTurn(race, { state: "ready", summary: "Done, I think." });
   const held = (await openTickets(race.harness))[FIRST_TICKET_ID];
@@ -102,7 +113,7 @@ async function readyWithIssueStillOpenStaysOpenWithReason(): Promise<void> {
     "the user was not told the accepted ticket stayed open",
   );
 
-  await accept(race);
+  await accept(race, "accepted");
   assert.equal(finishRequests(race).length, 2, "a second Accept did not ask the worker again");
   const again = (await openTickets(race.harness))[FIRST_TICKET_ID];
   assert.equal(again?.acceptHold, null, "the old reason stayed while the worker works");
@@ -111,7 +122,7 @@ async function readyWithIssueStillOpenStaysOpenWithReason(): Promise<void> {
 async function questionWaitsAndUserWordsClearAcceptance(): Promise<void> {
   const race = await readyTicket();
   race.linearCalls.states.set(ISSUE, IN_REVIEW);
-  await accept(race);
+  await accept(race, "accepted");
   await reportAndEndTurn(race, {
     state: "question",
     summary: "Release notes are missing.",
@@ -134,7 +145,7 @@ async function stopNeverReadsOrWaitsOnLinear(): Promise<void> {
   const race = await startRace({ maxWorkers: SPARE_SLOTS, settings: TRACKING_ON });
   await race.dispatchRequest({ title: "Fix login", request: "Fix it.", issues: [ISSUE] });
   race.linearCalls.states.set(ISSUE, IN_REVIEW);
-  await accept(race);
+  await accept(race, "closed");
   assert.deepEqual(await openStages(race.harness), {}, "Stop of working ticket did not close");
   assert.equal(race.linearCalls.stateReads.length, 0, "Stop read Linear");
 }
@@ -142,15 +153,30 @@ async function stopNeverReadsOrWaitsOnLinear(): Promise<void> {
 async function trackingOffOrUnreadableClosesAtOnce(): Promise<void> {
   const off = await readyTicket({});
   off.linearCalls.states.set(ISSUE, IN_REVIEW);
-  await accept(off);
+  await accept(off, "closed");
   assert.deepEqual(await openStages(off.harness), {}, "tracking off kept ticket open");
   assert.equal(off.linearCalls.stateReads.length, 0, "tracking off still read Linear");
 
   // No state staged: the read fails, as in a Linear outage, and the close fails open.
   const outage = await readyTicket();
-  await accept(outage);
+  await accept(outage, "closed");
   assert.deepEqual(await openStages(outage.harness), {}, "a Linear outage blocked the close");
   assert.deepEqual(outage.linearCalls.stateReads, [ISSUE], "Accept did not try to read Linear");
+}
+
+async function closeAnywayLeavesHeldIssuesAsTheyAre(): Promise<void> {
+  const race = await readyTicket();
+  race.linearCalls.states.set(ISSUE, IN_REVIEW);
+  await accept(race, "accepted");
+  // The worker leaves the issue open: it is a follow-up meant for later.
+  await reportAndEndTurn(race, READY_TO_REVIEW);
+  assert.notEqual((await openTickets(race.harness))[FIRST_TICKET_ID]?.acceptHold, null);
+  const reads = race.linearCalls.stateReads.length;
+  await accept(race, "closed", true);
+  assert.deepEqual(await openStages(race.harness), {}, "Close anyway kept the ticket open");
+  assert.equal(race.linearCalls.stateReads.length, reads, "Close anyway still read Linear");
+  assert.equal(finishRequests(race).length, 1, "Close anyway asked the worker again");
+  assert.equal(threadCalls(race.harness, ARCHIVE, WORKER), 1, "worker was not archived");
 }
 
 const STEPS: readonly Step[] = [
@@ -169,6 +195,7 @@ const STEPS: readonly Step[] = [
   ],
   ["stop never reads or waits on Linear", stopNeverReadsOrWaitsOnLinear],
   ["tracking off or unreadable Linear closes at once", trackingOffOrUnreadableClosesAtOnce],
+  ["close anyway leaves held issues as they are", closeAnywayLeavesHeldIssuesAsTheyAre],
 ];
 
 function runAccept(): Promise<void> {

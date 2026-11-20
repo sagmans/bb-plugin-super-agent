@@ -13,7 +13,6 @@ import { ArchivedWorkers } from "./archived-workers.ts";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
   acceptFinishMessage,
-  acceptHoldText,
   NOTE_ACCEPT_HELD,
   NOTE_ACCEPTED,
   NOTE_LAUNCH_FAILED,
@@ -26,16 +25,12 @@ import {
 } from "./constants.ts";
 import { failureCauseOf } from "./failure-cause.ts";
 import type { LinearBridge } from "./linear-bridge.ts";
-import {
-  type CreateIssueDraft,
-  LinearSync,
-  unfinishedForUser,
-  unfinishedForWorker,
-} from "./linear-sync.ts";
+import { type CreateIssueDraft, LinearSync } from "./linear-sync.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
 import type { ResolvedProject } from "./projects.ts";
+import { type CloseResult, unfinishedForWorker } from "./ticket-format.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
 import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
@@ -169,24 +164,23 @@ class Supervisor {
    * when a linked Linear issue is not finished, the ticket stays open and
    * its worker is asked to finish the issues first (see `finishAccepted`).
    * Closing any other stage stops work the user no longer wants, which
-   * finishes no issue.
+   * finishes no issue. `force` is the user's choice to close a result
+   * whose issues should stay as they are, so it skips the Linear check.
    */
-  async close(ticketRef: string): Promise<Ticket> {
+  async close(ticketRef: string, { force = false } = {}): Promise<CloseResult> {
     const target = requireTicket(this.store, ticketRef);
-    if (target.stage === "ready") {
+    if (target.stage === "ready" && !force) {
       const unfinished = await this.linear.unfinishedIssues(target);
       if (unfinished.length > 0) {
-        const text = acceptFinishMessage(unfinishedForWorker(unfinished));
-        return this.thenDrain(target.id, () => this.control.accept(target.id, text));
+        return this.acceptUnfinished(target, acceptFinishMessage(unfinishedForWorker(unfinished)));
       }
     }
     const closed = await this.store.close(target.id);
-    const ticket = closed ?? target;
     if (closed !== undefined) {
       await this.linear.unlinkClosed(closed);
     }
-    await this.releaseAndDrain(ticket.id);
-    return ticket;
+    await this.releaseAndDrain(target.id);
+    return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
   }
 
   /** A worker ended its turn: settle the stage, free the slot immediately, and queue the notice. */
@@ -251,7 +245,12 @@ class Supervisor {
   async reconcile(): Promise<void> {
     await this.store.requeueUnstarted();
     const linked = this.store.ticketsWithWorkers().flatMap((ticket) => ticket.workerThreadId ?? []);
-    await Promise.all(linked.map((threadId) => this.reconcileWorker(threadId)));
+    await Promise.all([
+      ...linked.map((threadId) => this.reconcileWorker(threadId)),
+      // A restart between an accepted turn's end and its Linear check
+      // would leave the ticket waiting with no reason and no notice.
+      ...this.store.unsettledAccepts().map((ticket) => this.finishAccepted(ticket)),
+    ]);
     await this.drainQueue();
   }
 
@@ -276,10 +275,7 @@ class Supervisor {
   private async finishAccepted(ticket: Ticket): Promise<void> {
     const unfinished = await this.linear.unfinishedIssues(ticket);
     if (unfinished.length > 0) {
-      const held = await this.store.holdAccept(
-        ticket,
-        acceptHoldText(unfinishedForUser(unfinished)),
-      );
+      const held = await this.store.holdAccept(ticket, unfinished);
       if (held !== undefined) {
         await this.orchestrator.notify(held, NOTE_ACCEPT_HELD);
       }
@@ -293,6 +289,25 @@ class Supervisor {
       this.linear.unlinkClosed(closed),
       this.orchestrator.notify(closed, NOTE_ACCEPTED).then(() => this.releaseAndDrain(closed.id)),
     ]);
+  }
+
+  /**
+   * Sends an accepted ticket back to its worker. The ticket may have
+   * closed during the Linear check (its worker's own turn closed it), and
+   * the claim is then refused; the user's wish holds, so that is reported
+   * as closed, not as an error.
+   */
+  private async acceptUnfinished(target: Ticket, text: string): Promise<CloseResult> {
+    try {
+      const ticket = await this.thenDrain(target.id, () => this.control.accept(target.id, text));
+      return { kind: "accepting", ticket };
+    } catch (cause) {
+      const now = this.store.ticket(target.id);
+      if (now !== undefined && !isOpen(now)) {
+        return { kind: "closed", ticket: now };
+      }
+      throw cause;
+    }
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

@@ -42,7 +42,7 @@ interface TriageTicketCardProps {
   onOpenSession: (threadId: string) => void;
   onReply: (ticketId: string, text: string) => Promise<boolean>;
   onRetry: (ticketId: string) => Promise<boolean>;
-  onClose: (ticketId: string) => Promise<boolean>;
+  onClose: (ticketId: string, force?: boolean) => Promise<boolean>;
 }
 
 function replyPlaceholder(stage: TicketView["stage"]): string {
@@ -207,6 +207,12 @@ function CardActions({
     setBusy(false);
   }, [onClose, ticket.id]);
 
+  const handleCloseAnyway = useCallback(async () => {
+    setBusy(true);
+    await onClose(ticket.id, true);
+    setBusy(false);
+  }, [onClose, ticket.id]);
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {ticket.workerThreadId === null ? null : (
@@ -228,6 +234,11 @@ function CardActions({
         </Button>
       ) : null}
       <CloseOrStopControl stage={ticket.stage} busy={busy} onClose={handleClose} />
+      {ticket.acceptHold === null ? null : (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={handleCloseAnyway}>
+          <span>Close anyway</span>
+        </Button>
+      )}
     </div>
   );
 }

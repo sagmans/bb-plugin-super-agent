@@ -6,8 +6,15 @@
  * of bb's own shape, so it stays a link (see `workerThreadRef`).
  */
 
-import { THREAD_ID_PATTERN, THREAD_MENTION_PREFIX, TOOL_DETAIL } from "./constants.ts";
-import { cardExcerpt, type Ticket, ticketLabel } from "./ticket-model.ts";
+import {
+  acceptHoldText,
+  acceptingText,
+  closedText,
+  THREAD_ID_PATTERN,
+  THREAD_MENTION_PREFIX,
+  TOOL_DETAIL,
+} from "./constants.ts";
+import { cardExcerpt, type Ticket, ticketLabel, type UnfinishedIssue } from "./ticket-model.ts";
 import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import { asData } from "./untrusted.ts";
 
@@ -73,14 +80,44 @@ function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLine
 }
 
 /**
- * What a close request did, for the orchestrator tool and the CLI. An
- * Accept of a ticket whose Linear issues are not finished leaves it open
- * while its worker finishes them, and the caller must not say "Closed".
+ * What a close request did: it closed the ticket, or it accepted a result
+ * whose Linear issues are not finished, which leaves the ticket open
+ * while its worker finishes them. Said by the supervisor, never guessed
+ * from the ticket's stage afterwards, which may have changed since.
  */
-function closeResultText(ticket: Ticket): string {
-  return isOpen(ticket)
-    ? `Accepted ${ticketLabel(ticket)}, but a Linear issue is not finished, so it stays open: its worker was asked to finish the issues first, and the ticket closes when it reports ready. It is ${ticket.stage}.`
-    : `Closed ${ticketLabel(ticket)}.`;
+interface CloseResult {
+  kind: "closed" | "accepting";
+  ticket: Ticket;
 }
 
-export { closeResultText, formatTicketLine, workerThreadRef };
+/** What the orchestrator tool and the CLI say about a close request. */
+function closeResultText({ kind, ticket }: CloseResult): string {
+  return kind === "closed"
+    ? closedText(ticketLabel(ticket))
+    : acceptingText(ticketLabel(ticket), ticket.stage);
+}
+
+/**
+ * The unfinished issues for a worker prompt: validated ids and Linear's
+ * fixed state types only, so no text from Linear reaches the worker as
+ * the plugin's own words.
+ */
+function unfinishedForWorker(unfinished: readonly UnfinishedIssue[]): string {
+  return unfinished.map(({ issue, state }) => `${issue} (${state.type})`).join(", ");
+}
+
+/** Why an accepted ticket is held, for the user, with the team's own state names. */
+function acceptHoldReason(unfinished: readonly UnfinishedIssue[]): string {
+  return acceptHoldText(
+    unfinished.map(({ issue, state }) => `${issue} is ${state.name}`).join(", "),
+  );
+}
+
+export {
+  acceptHoldReason,
+  type CloseResult,
+  closeResultText,
+  formatTicketLine,
+  unfinishedForWorker,
+  workerThreadRef,
+};

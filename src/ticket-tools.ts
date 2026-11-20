@@ -109,9 +109,15 @@ function registerCloseTool({
     description:
       "Close a ticket (by T-n or Linear issue id) that is finished or no longer wanted, and stop its worker. Closing a ready ticket accepts it: if a linked Linear issue is not finished, the ticket stays open and its worker is asked to finish the issue first.",
     presentation: { label: { pending: "Closing ticket", completed: "Closed ticket" } },
-    parameters: z.object({ ticketId: ticketIdSchema }),
-    async run({ ticketId }) {
-      return closeResultText(await supervisor.close(ticketId));
+    parameters: z.object({
+      ticketId: ticketIdSchema,
+      force: z
+        .boolean()
+        .optional()
+        .describe("Only when the user says to close without finishing the ticket's Linear issues."),
+    }),
+    async run({ ticketId, force }) {
+      return closeResultText(await supervisor.close(ticketId, { force }));
     },
   });
 }

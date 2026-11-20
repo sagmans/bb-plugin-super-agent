@@ -21,6 +21,7 @@ import {
   LINEAR_CLI_MAX_BUFFER_BYTES,
   LINEAR_CLI_TIMEOUT_MS,
   LINEAR_CREATED_ID_PATTERN,
+  LINEAR_ISSUE_DESCRIPTION_MARKER,
   LINEAR_ISSUE_STATE_PATTERN,
   LINEAR_NO_LEADING_DASH_PATTERN,
   LINEAR_PRIORITY_MAX,
@@ -149,9 +150,16 @@ function parseCreatedIssueId(stdout: string): string | null {
   return candidate !== undefined && ISSUE_ID_PATTERN.test(candidate) ? candidate : null;
 }
 
-/** Reads the workflow state from `bb linear issue` output; null when the line is missing. */
+/**
+ * Reads the workflow state from `bb linear issue` output; null when the
+ * line is missing. Only the facts above the description are read: the
+ * description is free text anyone can write, and a `State:` line in it
+ * must not pass for the issue's real state.
+ */
 function parseIssueState(stdout: string): LinearIssueState | null {
-  const groups = LINEAR_ISSUE_STATE_PATTERN.exec(stdout)?.groups;
+  const end = stdout.indexOf(LINEAR_ISSUE_DESCRIPTION_MARKER);
+  const facts = end === -1 ? stdout : stdout.slice(0, end);
+  const groups = LINEAR_ISSUE_STATE_PATTERN.exec(facts)?.groups;
   if (groups?.name === undefined || groups.type === undefined) {
     return null;
   }

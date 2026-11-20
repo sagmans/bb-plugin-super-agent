@@ -94,8 +94,13 @@ const rpcContract = defineRpcContract({
     output: z.object({ delivered: z.boolean(), reason: z.string().nullable() }),
   },
   ticket_close: {
-    input: z.object({ ticketId: z.string().regex(TICKET_REF_PATTERN) }),
-    output: z.object({ closed: z.boolean() }),
+    // `force` closes an accepted result without finishing its Linear issues.
+    input: z.object({
+      ticketId: z.string().regex(TICKET_REF_PATTERN),
+      force: z.boolean().optional(),
+    }),
+    // `accepted`: the ticket stays open while its worker finishes its Linear issues.
+    output: z.object({ closed: z.boolean(), accepted: z.boolean() }),
   },
   ticket_retry: {
     input: z.object({ ticketId: z.string().regex(TICKET_REF_PATTERN) }),
@@ -193,13 +198,13 @@ function registerRpc({ bb, store, orchestrator, supervisor, maxWorkers }: RpcDep
         throw cause;
       }
     },
-    ticket_close: async ({ ticketId }) => {
+    ticket_close: async ({ ticketId, force }) => {
       try {
-        await supervisor.close(ticketId);
-        return { closed: true };
+        const result = await supervisor.close(ticketId, { force });
+        return { closed: result.kind === "closed", accepted: result.kind === "accepting" };
       } catch (cause) {
         if (cause instanceof SupervisorError) {
-          return { closed: false };
+          return { closed: false, accepted: false };
         }
         throw cause;
       }

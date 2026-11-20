@@ -37,7 +37,13 @@ import {
   type Retry,
   revertClaim,
 } from "./ticket-claims.ts";
-import { type NewTicket, type PluginState, stateSchema, type Ticket } from "./ticket-model.ts";
+import {
+  type NewTicket,
+  type PluginState,
+  stateSchema,
+  type Ticket,
+  type UnfinishedIssue,
+} from "./ticket-model.ts";
 import { TicketStateError } from "./ticket-state-error.ts";
 import {
   addTicket,
@@ -183,6 +189,13 @@ class TicketStore {
       .filter((ticket) => !isOpen(ticket))
       .sort(byUpdatedAt)
       .slice(-limit);
+  }
+
+  /** Accepted tickets whose worker came back `ready` but whose Linear check never ran. */
+  unsettledAccepts(): readonly Ticket[] {
+    return this.openTickets().filter(
+      (ticket) => ticket.acceptPending && ticket.stage === "ready" && ticket.acceptHold === null,
+    );
   }
 
   /** Tickets holding a worker slot. */
@@ -363,10 +376,13 @@ class TicketStore {
    * `holdAccept`. Undefined: the ticket changed since `seen` (the user
    * wrote, or it closed), so the reason no longer describes it.
    */
-  async holdAccept(seen: Ticket, reason: string): Promise<Ticket | undefined> {
+  async holdAccept(
+    seen: Ticket,
+    unfinished: readonly UnfinishedIssue[],
+  ): Promise<Ticket | undefined> {
     const changed = await this.changeOpen(
       (ticket) => ticket.id === seen.id && isUnchangedSince(ticket, seen),
-      (ticket) => holdAccept(ticket, reason),
+      (ticket) => holdAccept(ticket, unfinished),
     );
     return changed?.ticket;
   }

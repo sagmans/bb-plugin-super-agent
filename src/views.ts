@@ -9,6 +9,7 @@ import { z } from "zod";
 import { INBOX_MAX_CLOSED_SHOWN, MAX_SESSION_PRIMARY_KEYS } from "./constants.ts";
 import type { SuperAgentSession } from "./session-model.ts";
 import { canRetry } from "./ticket-claims.ts";
+import { acceptHoldReason } from "./ticket-format.ts";
 import {
   PERSON_STAGES,
   TICKET_OUTCOMES,
@@ -33,7 +34,7 @@ const ticketViewSchema = z.object({
   summary: z.string().nullable(),
   question: z.string().nullable(),
   delivery: z.string().nullable(),
-  /** Why an accepted ticket is still open; see `Ticket.acceptHold`. */
+  /** Why an accepted ticket is still open, in words for the user; see `Ticket.acceptHold`. */
   acceptHold: z.string().nullable(),
   issue: z.string().nullable(),
   issues: z.array(z.string()),
@@ -73,7 +74,7 @@ function ticketViewOf(ticket: Ticket): TicketView {
     summary: ticket.summary,
     question: ticket.question,
     delivery: ticket.delivery,
-    acceptHold: ticket.acceptHold,
+    acceptHold: ticket.acceptHold === null ? null : acceptHoldReason(ticket.acceptHold),
     issue: ticket.issue,
     issues: [...ticket.issues],
     orchestratorThreadId: ticket.orchestratorThreadId,

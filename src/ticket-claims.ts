@@ -6,6 +6,7 @@
  * undone: a failed send puts back exactly what the claim changed.
  */
 
+import { ACCEPT_NOTE_LABEL, FOLLOW_UP_LABEL } from "./constants.ts";
 import { type PluginState, RETRY_STAGES, type Ticket, type TicketStage } from "./ticket-model.ts";
 import { CLOSED_STAGE, hasFreeSlot, touch } from "./ticket-transitions.ts";
 
@@ -33,10 +34,16 @@ type Claim =
  * How a retry was applied: as a claim, refused because of the ticket's
  * stage, or `busy` because its worker would run past the worker limit.
  */
-type Retry = Accept | { kind: "busy" };
+type Retry = Claim | Refused | { kind: "busy" };
 
 /** How an Accept was applied: as a claim, or refused because the ticket is no longer `ready`. */
-type Accept = Claim | { kind: "refused"; stage: TicketStage };
+type Accept = Claim | Refused;
+
+/** A claim refused because of the ticket's stage, which the caller names to the user. */
+interface Refused {
+  kind: "refused";
+  stage: TicketStage;
+}
 
 /**
  * What a claim does to the request of a ticket that has no worker. Its
@@ -118,11 +125,15 @@ function claimTicket(ticket: Ticket | undefined, fold: Fold, acceptance: Accepta
   };
 }
 
-/** Puts the plugin's words for the worker into the request of a ticket that has no worker. */
-const foldFollowUp =
-  (text: string): Fold =>
+/**
+ * Puts words for the worker into the request of a ticket that has no
+ * worker, under a label that says who wrote them: the next worker reads
+ * the request alone, and must not take the plugin's words for the user's.
+ */
+const foldWords =
+  (label: string, text: string): Fold =>
   (waiting) => {
-    waiting.request = `${waiting.request}\n\nFollow-up from the user:\n${text}`;
+    waiting.request = `${waiting.request}\n\n${label}\n${text}`;
   };
 
 /**
@@ -131,7 +142,7 @@ const foldFollowUp =
  * the caller sends.
  */
 function applyFollowUp(ticket: Ticket | undefined, text: string): Claim {
-  return claimTicket(ticket, foldFollowUp(text), "clear");
+  return claimTicket(ticket, foldWords(FOLLOW_UP_LABEL, text), "clear");
 }
 
 /**
@@ -145,7 +156,7 @@ function applyAccept(ticket: Ticket | undefined, text: string): Accept {
   if (ticket !== undefined && ticket.stage !== "ready") {
     return { kind: "refused", stage: ticket.stage };
   }
-  return claimTicket(ticket, foldFollowUp(text), "set");
+  return claimTicket(ticket, foldWords(ACCEPT_NOTE_LABEL, text), "set");
 }
 
 /** A retry adds no words: the request stays as the user wrote it. */

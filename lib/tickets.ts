@@ -206,7 +206,8 @@ interface CreatedSession {
 
 /** All ticket, session, and orchestrator actions exposed to the UI. */
 interface TicketActions {
-  close: (ticketId: string) => Promise<boolean>;
+  /** `force` closes an accepted result without finishing its Linear issues. */
+  close: (ticketId: string, force?: boolean) => Promise<boolean>;
   retry: (ticketId: string) => Promise<boolean>;
   reply: (ticketId: string, text: string) => Promise<boolean>;
   createSession: (
@@ -242,9 +243,9 @@ async function runOkAction(
 
 function buildTicketActions(rpc: PluginRpc): TicketActions {
   return {
-    close: async (ticketId) => {
+    close: async (ticketId, force = false) => {
       try {
-        await rpc.call("ticket_close", { ticketId });
+        await rpc.call("ticket_close", { ticketId, force });
         clearActionError();
         return true;
       } catch (cause) {

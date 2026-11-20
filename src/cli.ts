@@ -269,14 +269,24 @@ function closeCommand({ supervisor }: CliDeps) {
     summary:
       "Close a ticket (by T-n or Linear issue id) and release its worker; a ready ticket first gets its Linear issues finished",
     positionals: TICKET_POSITIONAL,
-    options: JSON_OPTION,
+    options: {
+      ...JSON_OPTION,
+      force: {
+        type: "boolean" as const,
+        description: "Close a ready ticket without finishing its Linear issues",
+      },
+    },
     async run({ positionals, options }) {
       const ref = parseTicketRef(positionals.ticketId);
       try {
-        const closed = await supervisor.close(ref);
+        const result = await supervisor.close(ref, { force: options.force === true });
         const stdout = options.json
-          ? JSON.stringify({ closed: true, ticket: ticketViewOf(closed) })
-          : closeResultText(closed);
+          ? JSON.stringify({
+              closed: result.kind === "closed",
+              accepted: result.kind === "accepting",
+              ticket: ticketViewOf(result.ticket),
+            })
+          : closeResultText(result);
         return { exitCode: 0, stdout };
       } catch (cause) {
         asCliError(cause, "close_refused");

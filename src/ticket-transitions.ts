@@ -18,6 +18,7 @@ import {
   type ReportState,
   type Ticket,
   type TicketOutcome,
+  type UnfinishedIssue,
 } from "./ticket-model.ts";
 
 /** What a worker says about its turn, as the report tool received it. */
@@ -282,8 +283,8 @@ function closeTicket(ticket: Ticket): void {
  * is still not finished. The ticket waits for the user again with the
  * reason in view; `acceptPending` stays, so the next Accept asks again.
  */
-function holdAccept(ticket: Ticket, reason: string): void {
-  ticket.acceptHold = reason;
+function holdAccept(ticket: Ticket, unfinished: readonly UnfinishedIssue[]): void {
+  ticket.acceptHold = [...unfinished];
   touch(ticket);
 }
 
