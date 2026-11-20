@@ -23,6 +23,8 @@ cluttering bb's main thread list.
   capacity status.
 - **Compact sidebar footer** with **New Super Agent Thread**, a workspace
   shortcut, top waiting tickets, and active thread plus worker counts.
+- **New Super Agent thread command** in bb's command palette, bound to
+  Mod+Alt+N by default, opening the bare draft composer from anywhere.
 - **Native worker thread surfaces**: each worker thread row shows its primary
   ticket or Linear issue key and stage, the thread context card links to both
   the Triage Inbox and originating Super Agent thread alongside delivery and

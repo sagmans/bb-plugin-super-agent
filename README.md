@@ -11,12 +11,16 @@ The idea comes from
 
 ## Flow
 
-1. Click **New Super Agent Thread** in the sidebar footer or workspace
-   sidebar to open the bare draft composer. No thread exists until you send,
+1. Press `Mod+Alt+N`, run **New Super Agent thread** from the command
+   palette, or click **New Super Agent Thread** in the sidebar footer or
+   workspace sidebar (Bot icon in the rail) to open the bare draft composer.
+   No thread exists until you send,
    and there are no model, provider, reasoning, or project pickers — every
    thread uses your configured Super Agent defaults.
 2. When you send, the plugin starts a hidden Super Agent thread inside the
-   **Super Agent** workspace (never cluttering bb's main thread list). The
+   **Super Agent** workspace (never cluttering bb's main thread list; a
+   pinned chat left from the single-chat version is hidden and unpinned on
+   load). The
    orchestrator picks a matching project, or names a new one, and dispatches
    a ticket that holds your own words. It adds no requirements. The only text
    it can add is a routing note of at most 30 words. Its turn then ends.
