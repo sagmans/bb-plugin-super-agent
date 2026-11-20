@@ -1,0 +1,156 @@
+/**
+ * Upload state for files attached in the new Super Agent thread composer.
+ *
+ * Files go to bb's personal project, because every Super Agent thread lives
+ * there and bb resolves an attachment path against the thread's project. The
+ * composer sends only the finished uploads' metadata to `session_create`;
+ * the server checks it again (see `src/session-attachments.ts`).
+ */
+
+import { useSdk } from "@get-bb/plugin-sdk/app";
+// biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
+import { useCallback, useMemo, useRef, useState } from "react";
+import { MAX_SESSION_ATTACHMENTS, PERSONAL_PROJECT_KIND } from "../src/constants.ts";
+import type { SessionAttachment } from "../src/session-attachments.ts";
+import { messageOf } from "./action-errors.ts";
+
+/** One file the user added, from pick, paste, or drop until it is sent or removed. */
+type AttachmentUpload = { id: string; name: string } & (
+  | { status: "uploading" }
+  | { status: "ready"; attachment: SessionAttachment }
+  | { status: "failed"; error: string }
+);
+
+interface AttachmentUploads {
+  uploads: readonly AttachmentUpload[];
+  /** Finished uploads, in the order the user added them. */
+  ready: readonly SessionAttachment[];
+  uploading: boolean;
+  failed: boolean;
+  /** Why the last add was refused (too many files), or null. */
+  limitError: string | null;
+  addFiles: (files: readonly File[]) => void;
+  remove: (id: string) => void;
+  clear: () => void;
+}
+
+type BrowserSdk = ReturnType<typeof useSdk>;
+
+async function personalProjectId(sdk: BrowserSdk): Promise<string> {
+  const projects = await sdk.projects.list({ includePersonal: true });
+  const personal = projects.find((project) => project.kind === PERSONAL_PROJECT_KIND);
+  if (personal === undefined) {
+    throw new Error("bb has no personal project to hold Super Agent attachments.");
+  }
+  return personal.id;
+}
+
+/** Keeps only the fields `session_create` accepts; the destination project is the source. */
+function toSessionAttachment(
+  uploaded: Awaited<ReturnType<BrowserSdk["projects"]["attachments"]["upload"]>>,
+): SessionAttachment {
+  return {
+    type: uploaded.type,
+    path: uploaded.path,
+    name: uploaded.name,
+    sizeBytes: uploaded.sizeBytes,
+    ...(uploaded.mimeType === undefined ? {} : { mimeType: uploaded.mimeType }),
+  };
+}
+
+function useAttachmentUploads(): AttachmentUploads {
+  const sdk = useSdk();
+  const [uploads, setUploads] = useState<readonly AttachmentUpload[]>([]);
+  const [limitError, setLimitError] = useState<string | null>(null);
+  const projectIdRef = useRef<Promise<string> | null>(null);
+  const nextIdRef = useRef(0);
+  // The list itself, readable synchronously: two quick adds must both see the
+  // other's files before React re-renders, or both would pass the limit check.
+  const uploadsRef = useRef<readonly AttachmentUpload[]>([]);
+
+  const commit = useCallback((next: readonly AttachmentUpload[]) => {
+    uploadsRef.current = next;
+    setUploads(next);
+  }, []);
+
+  /** Settles one upload; a no-op when the user removed it while it was uploading. */
+  const settle = useCallback(
+    (settled: AttachmentUpload) => {
+      commit(uploadsRef.current.map((item) => (item.id === settled.id ? settled : item)));
+    },
+    [commit],
+  );
+
+  const startUpload = useCallback(
+    async (id: string, file: File) => {
+      try {
+        projectIdRef.current ??= personalProjectId(sdk).catch((cause: unknown) => {
+          projectIdRef.current = null;
+          throw cause;
+        });
+        const projectId = await projectIdRef.current;
+        const uploaded = await sdk.projects.attachments.upload({
+          projectId,
+          clientFile: file,
+          ...(file.type === "" ? {} : { mimeType: file.type }),
+        });
+        settle({ id, name: file.name, status: "ready", attachment: toSessionAttachment(uploaded) });
+      } catch (cause) {
+        settle({ id, name: file.name, status: "failed", error: messageOf(cause) });
+      }
+    },
+    [sdk, settle],
+  );
+
+  const addFiles = useCallback(
+    (files: readonly File[]) => {
+      const room = MAX_SESSION_ATTACHMENTS - uploadsRef.current.length;
+      const accepted = files.slice(0, Math.max(room, 0));
+      setLimitError(
+        accepted.length < files.length
+          ? `Attach at most ${MAX_SESSION_ATTACHMENTS} files to one message.`
+          : null,
+      );
+      if (accepted.length === 0) {
+        return;
+      }
+      const added = accepted.map((file) => {
+        nextIdRef.current += 1;
+        return { id: `upload-${nextIdRef.current}`, file };
+      });
+      commit([
+        ...uploadsRef.current,
+        ...added.map(({ id, file }) => ({ id, name: file.name, status: "uploading" as const })),
+      ]);
+      for (const { id, file } of added) {
+        startUpload(id, file);
+      }
+    },
+    [commit, startUpload],
+  );
+
+  const remove = useCallback(
+    (id: string) => {
+      setLimitError(null);
+      commit(uploadsRef.current.filter((item) => item.id !== id));
+    },
+    [commit],
+  );
+
+  const clear = useCallback(() => {
+    setLimitError(null);
+    commit([]);
+  }, [commit]);
+
+  const ready = useMemo(
+    () => uploads.flatMap((item) => (item.status === "ready" ? [item.attachment] : [])),
+    [uploads],
+  );
+  const uploading = uploads.some((item) => item.status === "uploading");
+  const failed = uploads.some((item) => item.status === "failed");
+
+  return { uploads, ready, uploading, failed, limitError, addFiles, remove, clear };
+}
+
+export type { AttachmentUpload };
+export { useAttachmentUploads };

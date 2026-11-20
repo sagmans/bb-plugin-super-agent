@@ -12,6 +12,7 @@ import {
   MAX_MESSAGE_LENGTH,
   ORCHESTRATOR_BOOT_PROMPT,
   ORCHESTRATOR_TITLE,
+  PERSONAL_PROJECT_KIND,
   SESSION_VISIBILITY_HIDDEN,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
@@ -24,6 +25,7 @@ import {
 } from "./orchestrator-context.ts";
 import { SpawnGate, spawnHiddenSession } from "./orchestrator-spawn.ts";
 import type { PermissionMode } from "./permission-modes.ts";
+import type { SessionAttachment } from "./session-attachments.ts";
 import { deriveSessionTitle, type SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
@@ -128,9 +130,13 @@ class Orchestrator {
 
   /**
    * Creates a new hidden Super Agent session directly from the user's opening
-   * prompt, using the configured Super Agent profile and permission ceiling.
+   * prompt and any files uploaded for it, using the configured Super Agent
+   * profile and permission ceiling.
    */
-  async createSession(rawPrompt: string): Promise<SuperAgentSession> {
+  async createSession(
+    rawPrompt: string,
+    attachments: readonly SessionAttachment[] = [],
+  ): Promise<SuperAgentSession> {
     const trimmed = rawPrompt.trim();
     if (trimmed === "") {
       throw new SupervisorError("Enter a prompt to start a Super Agent thread.");
@@ -143,8 +149,13 @@ class Orchestrator {
     const prompt = withoutKey(trimmed, this.store.noticeKey);
     const title = deriveSessionTitle(prompt);
     const projectId = await this.personalProjectId();
-    const session = await this.spawnAndRegister({ projectId, title, prompt });
-    this.bb.log.info(withFields("super agent session created", { threadId: session.threadId }));
+    const session = await this.spawnAndRegister({ projectId, title, prompt, attachments });
+    this.bb.log.info(
+      withFields("super agent session created", {
+        threadId: session.threadId,
+        attachments: attachments.length,
+      }),
+    );
     return session;
   }
 
@@ -319,7 +330,7 @@ class Orchestrator {
 
   private async personalProjectId(): Promise<string> {
     const projects = await this.bb.sdk.projects.list({ includePersonal: true });
-    const personal = projects.find((project) => project.kind === "personal");
+    const personal = projects.find((project) => project.kind === PERSONAL_PROJECT_KIND);
     if (personal === undefined) {
       throw new SupervisorError("bb has no personal project to hold the Super Agent thread.");
     }
@@ -343,6 +354,7 @@ class Orchestrator {
       projectId,
       title: ORCHESTRATOR_TITLE,
       prompt: ORCHESTRATOR_BOOT_PROMPT,
+      attachments: [],
     });
     this.bb.log.info(withFields("orchestrator created", { threadId: session.threadId }));
     return session.threadId;
@@ -396,6 +408,7 @@ class Orchestrator {
     projectId: string;
     title: string;
     prompt: string;
+    attachments: readonly SessionAttachment[];
   }): Promise<SuperAgentSession> {
     const nonce = this.spawnGate.begin();
     let resolvedThreadId: string | undefined;
@@ -405,6 +418,7 @@ class Orchestrator {
         projectId: args.projectId,
         title: args.title,
         prompt: args.prompt,
+        attachments: args.attachments,
         spawnNonce: nonce,
         ceiling: this.permissionCeiling(),
         profile: this.profile(),

@@ -4,17 +4,26 @@
  * Intentionally omits provider, model, reasoning-effort, and project pickers so
  * dispatching a task stays friction-free and always honors the configured Super
  * Agent defaults. No thread exists until the user explicitly sends.
+ *
+ * Enter adds a newline and Cmd/Ctrl+Enter sends (see `lib/composer-keys.ts`).
+ * Files can be picked, pasted, or dropped; they upload at once and go out with
+ * the opening prompt.
  */
 
 import {
   useBbNavigate,
   experimental_VoiceInputTextarea as VoiceInputTextarea,
 } from "@get-bb/plugin-sdk/app";
+import type { KeyboardEvent, SubmitEvent } from "react";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
-import { type KeyboardEvent, type SubmitEvent, useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { AttachFilesButton, AttachmentList } from "@/components/composer-attachments.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
+import { useAttachmentIntake } from "@/lib/attachment-intake.ts";
+import { useAttachmentUploads } from "@/lib/attachment-uploads.ts";
+import { isSendShortcut, sendShortcutLabel } from "@/lib/composer-keys.ts";
 import { sessionSubPath } from "@/lib/session-routes.ts";
 import { useTicketActions } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, MAX_MESSAGE_LENGTH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
@@ -28,10 +37,18 @@ const SEND_ICON = "Send";
 type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
 type TextareaKeyEvent = KeyboardEvent<HTMLTextAreaElement>;
 
-function isPlainEnter(event: TextareaKeyEvent): boolean {
-  return (
-    event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
-  );
+/** What the footer hint says; uploads and voice input explain why Send waits. */
+function footerHint(voiceActive: boolean, uploading: boolean, uploadFailed: boolean): string {
+  if (voiceActive) {
+    return "Listening for voice input…";
+  }
+  if (uploading) {
+    return "Uploading attachments…";
+  }
+  if (uploadFailed) {
+    return "Remove failed attachments to send";
+  }
+  return `${sendShortcutLabel()} to send · Enter for newline`;
 }
 
 /** Title, defaults note, and the last action error above the composer form. */
@@ -60,21 +77,26 @@ function ComposerIntro({ actionError }: { actionError: string | null }) {
   );
 }
 
-/** Send hint and button; the hint changes while voice input is listening. */
+/** Attach button, send hint, and Send; the hint explains what Send is waiting for. */
 function ComposerFooter({
-  voiceActive,
+  hint,
   submitting,
   canSubmit,
+  onFiles,
 }: {
-  voiceActive: boolean;
+  hint: string;
   submitting: boolean;
   canSubmit: boolean;
+  onFiles: (files: readonly File[]) => void;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-      <p id={COMPOSER_HINT_ID} className="text-xs text-muted-foreground">
-        {voiceActive ? "Listening for voice input…" : "Enter to send · Shift+Enter for newline"}
-      </p>
+      <div className="flex min-w-0 items-center gap-2">
+        <AttachFilesButton disabled={submitting} onFiles={onFiles} />
+        <p id={COMPOSER_HINT_ID} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      </div>
       <Button type="submit" size="sm" variant="default" disabled={!canSubmit}>
         <Icon name={SEND_ICON} className="size-3.5" />
         <span>{submitting ? "Starting…" : "Send"}</span>
@@ -92,8 +114,12 @@ function NewSessionComposer() {
   const [submitting, setSubmitting] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const compositionEndAtRef = useRef(0);
+  const attachments = useAttachmentUploads();
+  const intake = useAttachmentIntake(attachments.addFiles, submitting);
 
-  const canSubmit = !(submitting || voiceActive) && prompt.trim() !== "";
+  const canSubmit =
+    !(submitting || voiceActive || attachments.uploading || attachments.failed) &&
+    prompt.trim() !== "";
 
   const handleCompositionEnd = useCallback(() => {
     compositionEndAtRef.current = Date.now();
@@ -101,7 +127,7 @@ function NewSessionComposer() {
 
   const handleKeyDown = useCallback(
     (event: TextareaKeyEvent) => {
-      if (!isPlainEnter(event)) {
+      if (!isSendShortcut(event)) {
         return;
       }
       const recentlyComposed =
@@ -121,22 +147,23 @@ function NewSessionComposer() {
     async (event: FormSubmitEvent) => {
       event.preventDefault();
       const text = prompt.trim();
-      if (text === "" || submitting || voiceActive) {
+      if (!canSubmit) {
         return;
       }
       setSubmitting(true);
-      const created = await createSession(text);
+      const created = await createSession(text, attachments.ready);
       setSubmitting(false);
       if (created === null) {
         return;
       }
       setPrompt("");
+      attachments.clear();
       navigate.toPluginPanel(INBOX_PANEL_PATH, {
         subPath: sessionSubPath(created.threadId),
         replace: true,
       });
     },
-    [prompt, submitting, voiceActive, createSession, navigate],
+    [prompt, canSubmit, createSession, attachments, navigate],
   );
 
   return (
@@ -147,7 +174,12 @@ function NewSessionComposer() {
         <form
           ref={formRef}
           onSubmit={handleSubmit}
-          className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-sm focus-within:ring-1 focus-within:ring-ring"
+          onDragOver={intake.onDragOver}
+          onDragLeave={intake.onDragLeave}
+          onDrop={intake.onDrop}
+          className={`flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-sm focus-within:ring-1 focus-within:ring-ring ${
+            intake.dragging ? "border-ring border-dashed" : "border-border"
+          }`}
         >
           <label htmlFor={COMPOSER_TEXTAREA_ID} className="sr-only">
             Prompt for new Super Agent thread
@@ -160,6 +192,7 @@ function NewSessionComposer() {
             onVoiceInputActiveChange={setVoiceActive}
             onCompositionEnd={handleCompositionEnd}
             onKeyDown={handleKeyDown}
+            onPaste={intake.onPaste}
             rows={COMPOSER_ROWS}
             maxLength={MAX_MESSAGE_LENGTH}
             disabled={submitting}
@@ -167,7 +200,18 @@ function NewSessionComposer() {
             placeholder="Describe the task you want Super Agent to route…"
             className="min-h-24 w-full resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
           />
-          <ComposerFooter voiceActive={voiceActive} submitting={submitting} canSubmit={canSubmit} />
+          <AttachmentList
+            uploads={attachments.uploads}
+            limitError={attachments.limitError}
+            disabled={submitting}
+            onRemove={attachments.remove}
+          />
+          <ComposerFooter
+            hint={footerHint(voiceActive, attachments.uploading, attachments.failed)}
+            submitting={submitting}
+            canSubmit={canSubmit}
+            onFiles={attachments.addFiles}
+          />
         </form>
       </div>
     </div>

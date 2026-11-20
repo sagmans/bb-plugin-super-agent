@@ -25,6 +25,7 @@ import {
 import type { NoticeMode } from "../src/notice-outbox.ts";
 import type { ContextAction } from "../src/orchestrator-context.ts";
 import type { rpcContract } from "../src/rpc.ts";
+import type { SessionAttachment } from "../src/session-attachments.ts";
 import type { SessionView, TicketView } from "../src/views.ts";
 import { clearActionError, messageOf, reportActionError } from "./action-errors.ts";
 import { parseSuperAgentRoute } from "./session-routes.ts";
@@ -208,7 +209,10 @@ interface TicketActions {
   close: (ticketId: string) => Promise<boolean>;
   retry: (ticketId: string) => Promise<boolean>;
   reply: (ticketId: string, text: string) => Promise<boolean>;
-  createSession: (prompt: string) => Promise<CreatedSession | null>;
+  createSession: (
+    prompt: string,
+    attachments?: readonly SessionAttachment[],
+  ) => Promise<CreatedSession | null>;
   archiveSession: (threadId: string) => Promise<boolean>;
   unarchiveSession: (threadId: string) => Promise<boolean>;
   contextAction: (action: ContextAction, threadId?: string) => Promise<boolean>;
@@ -276,9 +280,9 @@ function buildTicketActions(rpc: PluginRpc): TicketActions {
         return false;
       }
     },
-    createSession: async (prompt) => {
+    createSession: async (prompt, attachments = []) => {
       try {
-        const created = await rpc.call("session_create", { prompt });
+        const created = await rpc.call("session_create", { prompt, attachments: [...attachments] });
         clearActionError();
         await refreshInboxNow(rpc);
         return created;

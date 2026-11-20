@@ -272,6 +272,16 @@ export const LINEAR_ASSIGNEE_SELF = "me";
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
 export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;
+/**
+ * Bounds for files attached to a new Super Agent thread's opening prompt. bb
+ * enforces its own upload size limit; these only cap what the RPC accepts.
+ */
+export const MAX_SESSION_ATTACHMENTS = 10;
+export const MAX_ATTACHMENT_PATH_LENGTH = 1024;
+export const MAX_ATTACHMENT_NAME_LENGTH = 255;
+export const MAX_ATTACHMENT_MIME_LENGTH = 255;
+/** bb's project kind for the user's own projectless space, where Super Agent threads live. */
+export const PERSONAL_PROJECT_KIND = "personal";
 export const MAX_SUMMARY_LENGTH = 4000;
 export const MAX_QUESTION_LENGTH = 1000;
 

@@ -1,0 +1,91 @@
+/**
+ * Paste and drop intake for the new Super Agent thread composer.
+ *
+ * Kept apart from the upload state (`attachment-uploads.ts`) because it only
+ * decides which browser events carry files; the upload hook owns limits and
+ * upload status. The file picker button lives in
+ * `components/composer-attachments.tsx`.
+ */
+
+import type { ClipboardEvent, DragEvent } from "react";
+// biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
+import { useCallback, useState } from "react";
+
+const FILES_DRAG_TYPE = "Files";
+const PLAIN_TEXT_TYPE = "text/plain";
+
+type FormDragEvent = DragEvent<HTMLFormElement>;
+type TextareaClipboardEvent = ClipboardEvent<HTMLTextAreaElement>;
+
+interface AttachmentIntake {
+  /** True while files are dragged over the form, so it can show a drop target. */
+  dragging: boolean;
+  onPaste: (event: TextareaClipboardEvent) => void;
+  onDragOver: (event: FormDragEvent) => void;
+  onDragLeave: (event: FormDragEvent) => void;
+  onDrop: (event: FormDragEvent) => void;
+}
+
+function carriesFiles(event: FormDragEvent): boolean {
+  return event.dataTransfer.types.includes(FILES_DRAG_TYPE);
+}
+
+/**
+ * Paste and drop handlers for the composer. Only file payloads are taken; a
+ * text drag or a text paste keeps the browser's own behavior.
+ */
+function useAttachmentIntake(
+  addFiles: (files: readonly File[]) => void,
+  disabled: boolean,
+): AttachmentIntake {
+  const [dragging, setDragging] = useState(false);
+
+  const onPaste = useCallback(
+    (event: TextareaClipboardEvent) => {
+      const files = Array.from(event.clipboardData.files);
+      if (files.length === 0 || disabled) {
+        return;
+      }
+      // A pasted screenshot has no text; keep the text when the clipboard has both.
+      if (event.clipboardData.getData(PLAIN_TEXT_TYPE) === "") {
+        event.preventDefault();
+      }
+      addFiles(files);
+    },
+    [addFiles, disabled],
+  );
+
+  const onDragOver = useCallback((event: FormDragEvent) => {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    setDragging(true);
+  }, []);
+
+  const onDragLeave = useCallback((event: FormDragEvent) => {
+    // Moving onto a child also fires dragleave; only leaving the form counts.
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragging(false);
+    }
+  }, []);
+
+  const onDrop = useCallback(
+    (event: FormDragEvent) => {
+      if (!carriesFiles(event)) {
+        return;
+      }
+      // Always claim a file drop, so the browser never navigates to the file.
+      event.preventDefault();
+      setDragging(false);
+      if (!disabled) {
+        addFiles(Array.from(event.dataTransfer.files));
+      }
+    },
+    [addFiles, disabled],
+  );
+
+  return { dragging, onPaste, onDragOver, onDragLeave, onDrop };
+}
+
+export { useAttachmentIntake };

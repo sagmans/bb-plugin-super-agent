@@ -13,7 +13,10 @@ cluttering bb's main thread list.
   manual archive/restore), and dynamic page titles.
 - **Bare draft composer** for new Super Agent threads: opens instantly without
   creating a thread until you send, with zero model, provider, reasoning, or
-  project pickers so routing always uses your configured defaults.
+  project pickers so routing always uses your configured defaults. Files and
+  images can be picked, pasted, or dropped in.
+- **Send keys** in every Super Agent chat: Enter adds a newline and Cmd+Enter
+  (Ctrl+Enter off macOS) sends.
 - **Hidden thread chat view** with live linked worker chips, per-thread
   context meter with one-click **Compact** and **Clear** actions, and
   **Archive** / **Restore** controls.

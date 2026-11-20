@@ -18,6 +18,7 @@ import {
   TICKET_REF_PATTERN,
 } from "./constants.ts";
 import type { Orchestrator } from "./orchestrator.ts";
+import { sessionAttachmentsSchema } from "./session-attachments.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { TicketStore } from "./tickets.ts";
@@ -59,7 +60,10 @@ const rpcContract = defineRpcContract({
     output: z.object({ threadId: z.string() }),
   },
   session_create: {
-    input: z.object({ prompt: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH) }),
+    input: z.object({
+      prompt: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
+      attachments: sessionAttachmentsSchema.default([]),
+    }),
     output: z.object({ threadId: z.string(), title: z.string() }),
   },
   session_archive: {
@@ -157,9 +161,9 @@ interface RpcDeps {
 function registerRpc({ bb, store, orchestrator, supervisor, maxWorkers }: RpcDeps) {
   bb.rpc.register(rpcContract, {
     ensure_orchestrator: () => withRefusal(async () => ({ threadId: await orchestrator.ensure() })),
-    session_create: ({ prompt }) =>
+    session_create: ({ prompt, attachments }) =>
       withRefusal(async () => {
-        const session = await orchestrator.createSession(prompt);
+        const session = await orchestrator.createSession(prompt, attachments);
         return { threadId: session.threadId, title: session.title };
       }),
     session_archive: ({ threadId }) => runAction(() => orchestrator.archiveSession(threadId)),

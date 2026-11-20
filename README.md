@@ -84,13 +84,17 @@ shared inbox state feed:
     **Triage Inbox** item with Needs-you badge, **Active** and **Archived**
     thread tabs, instant search, linked ticket/issue key chips, and one-click
     **Archive** / **Restore** actions.
+  - **Send keys:** in every Super Agent chat, Enter adds a newline and
+    Cmd+Enter (Ctrl+Enter off macOS) sends.
   - **Bare draft composer (`new`):** distraction-free voice-enabled prompt
-    box with zero model, provider, reasoning, or project selectors. Leaving
-    without sending creates zero threads; sending opens the new hidden thread
-    in place.
+    box with zero model, provider, reasoning, or project selectors. Attach
+    files and images by picking, pasting, or dropping them. Leaving without
+    sending creates zero threads; sending opens the new hidden thread in
+    place.
   - **Hidden thread view (`thread/<id>`):** full native chat with inherited
-    permissions, linked worker ticket chips, per-thread context meter with
-    **Compact** and **Clear** buttons, and **Archive** / **Restore** toggle.
+    permissions and attachments, linked worker ticket chips, per-thread
+    context meter with **Compact** and **Clear** buttons, and **Archive** /
+    **Restore** toggle.
   - **Triage Inbox (root):** system health bar with worker load and active
     thread counts, **Needs you**, **In flight**, and **Closed** tabs, project
     and search filters, actionable ticket cards with Markdown summaries,

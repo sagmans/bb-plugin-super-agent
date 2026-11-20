@@ -13,6 +13,7 @@ import { ContextMeter } from "@/components/triage-health-bar.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
+import { useSendWithModEnter } from "@/lib/composer-keys.ts";
 import { SUBPATH_INBOX, SUBPATH_NEW } from "@/lib/session-routes.ts";
 import { STAGE_LABEL, useInbox, useSessions, useTicketActions } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, TICKETS_CHANGED_CHANNEL } from "../src/constants.ts";
@@ -193,6 +194,7 @@ function SessionChatView({ threadId }: { threadId: string }) {
   const { archiveSession, unarchiveSession, contextAction } = useTicketActions();
   const [contextBusy, setContextBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const sendKeysRef = useSendWithModEnter();
 
   const session = useMemo(
     () => sessions?.find((candidate) => candidate.threadId === threadId),
@@ -269,7 +271,7 @@ function SessionChatView({ threadId }: { threadId: string }) {
           {actionError}
         </p>
       )}
-      <div className="min-h-0 flex-1">
+      <div ref={sendKeysRef} className="min-h-0 flex-1">
         <ThreadChat
           key={threadId}
           threadId={threadId}

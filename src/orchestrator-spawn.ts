@@ -21,6 +21,7 @@ import {
 } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type PermissionMode, startWithin } from "./permission-modes.ts";
+import { type SessionAttachment, type SpawnArgs, sessionInput } from "./session-attachments.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
@@ -141,9 +142,22 @@ interface HiddenSpawnArgs {
   projectId: string;
   title: string;
   prompt: string;
+  /** Files uploaded for the opening prompt; empty keeps the plain-text spawn. */
+  attachments: readonly SessionAttachment[];
   spawnNonce: string;
   ceiling: PermissionMode;
   profile: WorkerProfile;
+}
+
+/**
+ * A text-only opening prompt goes as a plain `prompt`, the form the boot
+ * thread and the CLI have always sent; only files need structured `input`.
+ */
+function openingMessage(
+  prompt: string,
+  attachments: readonly SessionAttachment[],
+): { prompt: string; input?: never } | { input: NonNullable<SpawnArgs["input"]>; prompt?: never } {
+  return attachments.length === 0 ? { prompt } : { input: sessionInput(prompt, attachments) };
 }
 
 /** Starts a hidden Super Agent thread with its configured permission ceiling and profile. */
@@ -162,7 +176,7 @@ async function spawnHiddenSession(args: HiddenSpawnArgs): Promise<string> {
           // Hidden from bb's main thread list; managed inside the Super Agent workspace.
           visibility: SESSION_VISIBILITY_HIDDEN,
           title: args.title,
-          prompt: args.prompt,
+          ...openingMessage(args.prompt, args.attachments),
           permissionMode,
           ...args.profile,
           pluginMetadata: { role: ROLE_ORCHESTRATOR, spawnNonce: args.spawnNonce },
