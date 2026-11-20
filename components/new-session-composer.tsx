@@ -5,7 +5,7 @@
  * dispatching a task stays friction-free and always honors the configured Super
  * Agent defaults. No thread exists until the user explicitly sends.
  *
- * Enter adds a newline and Cmd/Ctrl+Enter sends (see `lib/composer-keys.ts`).
+ * Enter adds a newline; Cmd/Ctrl+Enter or Cmd/Ctrl+S sends (see `lib/composer-keys.ts`).
  * Files can be picked, pasted, or dropped; they upload at once and go out with
  * the opening prompt.
  */

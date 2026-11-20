@@ -100,7 +100,7 @@ shared inbox state feed:
     **Archive** / **Restore** actions.
   - **Send keys:** in every bb composer (thread chats, the New thread
     screen, and Super Agent chats), Enter adds a newline, and Cmd+Enter,
-    Ctrl+Enter, Cmd+S or Ctrl+S sends. In a thread chat, add Shift to get
+    Ctrl+Enter, Cmd+S or Ctrl+S sends. In a thread chat, add Alt to get
     bb's own Cmd+Enter action (queue or steer while a turn runs). While the
     plugin is enabled, this applies app-wide.
   - **Bare draft composer (`new`):** distraction-free voice-enabled prompt
