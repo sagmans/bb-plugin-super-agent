@@ -18,6 +18,7 @@ const REMOVE_ICON = "X";
 const UPLOADING_ICON = "LoaderCircle";
 const FAILED_ICON = "CircleAlert";
 const FILE_ICON = "File";
+
 /** Paperclip button that opens the system file picker; accepts any file type. */
 function AttachFilesButton({
   disabled,
@@ -113,7 +114,7 @@ function AttachmentChip({
   );
 }
 
-/** Added files above the footer; renders nothing while the list is empty. */
+/** Added files and the limit message above the footer; renders nothing when there is neither. */
 function AttachmentList({
   uploads,
   limitError,

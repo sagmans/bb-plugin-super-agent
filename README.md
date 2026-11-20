@@ -85,10 +85,11 @@ shared inbox state feed:
     thread tabs, instant search, linked ticket/issue key chips, and one-click
     **Archive** / **Restore** actions.
   - **Send keys:** in every Super Agent chat, Enter adds a newline and
-    Cmd+Enter (Ctrl+Enter off macOS) sends.
+    Cmd+Enter or Ctrl+Enter sends. In a thread chat, add Shift to get bb's
+    own Cmd+Enter action (queue or steer while a turn runs).
   - **Bare draft composer (`new`):** distraction-free voice-enabled prompt
     box with zero model, provider, reasoning, or project selectors. Attach
-    files and images by picking, pasting, or dropping them. Leaving without
+    up to 10 files and images by picking, pasting, or dropping them. Leaving without
     sending creates zero threads; sending opens the new hidden thread in
     place.
   - **Hidden thread view (`thread/<id>`):** full native chat with inherited

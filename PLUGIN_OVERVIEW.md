@@ -16,7 +16,8 @@ cluttering bb's main thread list.
   project pickers so routing always uses your configured defaults. Files and
   images can be picked, pasted, or dropped in.
 - **Send keys** in every Super Agent chat: Enter adds a newline and Cmd+Enter
-  (Ctrl+Enter off macOS) sends.
+  or Ctrl+Enter sends. In a thread chat, add Shift for bb's own Cmd+Enter
+  action.
 - **Hidden thread chat view** with live linked worker chips, per-thread
   context meter with one-click **Compact** and **Clear** actions, and
   **Archive** / **Restore** controls.

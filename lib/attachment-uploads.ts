@@ -10,7 +10,8 @@
 import { useSdk } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useMemo, useRef, useState } from "react";
-import { MAX_SESSION_ATTACHMENTS, PERSONAL_PROJECT_KIND } from "../src/constants.ts";
+import { MAX_SESSION_ATTACHMENTS } from "../src/constants.ts";
+import { personalProjectOf } from "../src/personal-project.ts";
 import type { SessionAttachment } from "../src/session-attachments.ts";
 import { messageOf } from "./action-errors.ts";
 
@@ -34,15 +35,23 @@ interface AttachmentUploads {
   clear: () => void;
 }
 
+/** An upload that cannot start; the chip shows its message as the failure reason. */
+class AttachmentUploadError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AttachmentUploadError";
+  }
+}
+
 type BrowserSdk = ReturnType<typeof useSdk>;
 
 async function personalProjectId(sdk: BrowserSdk): Promise<string> {
   const projects = await sdk.projects.list({ includePersonal: true });
-  const personal = projects.find((project) => project.kind === PERSONAL_PROJECT_KIND);
+  const personal = personalProjectOf(projects);
   if (personal === undefined) {
-    throw new Error("bb has no personal project to hold Super Agent attachments.");
+    throw new AttachmentUploadError("bb has no personal project to hold Super Agent attachments.");
   }
-  return personal.id;
+  return personal;
 }
 
 /** Keeps only the fields `session_create` accepts; the destination project is the source. */

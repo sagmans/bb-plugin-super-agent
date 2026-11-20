@@ -32,7 +32,7 @@ function carriesFiles(event: FormDragEvent): boolean {
 
 /**
  * Paste and drop handlers for the composer. Only file payloads are taken; a
- * text drag or a text paste keeps the browser's own behavior.
+ * text drag or a paste that has text keeps the browser's own behavior.
  */
 function useAttachmentIntake(
   addFiles: (files: readonly File[]) => void,
@@ -46,10 +46,12 @@ function useAttachmentIntake(
       if (files.length === 0 || disabled) {
         return;
       }
-      // A pasted screenshot has no text; keep the text when the clipboard has both.
-      if (event.clipboardData.getData(PLAIN_TEXT_TYPE) === "") {
-        event.preventDefault();
+      // A copy from a document or a sheet carries its text and a picture of
+      // it. The text is what the user pasted, so the picture is not attached.
+      if (event.clipboardData.getData(PLAIN_TEXT_TYPE) !== "") {
+        return;
       }
+      event.preventDefault();
       addFiles(files);
     },
     [addFiles, disabled],

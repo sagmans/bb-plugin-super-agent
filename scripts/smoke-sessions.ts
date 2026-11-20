@@ -11,6 +11,8 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import {
+  MAX_SESSION_ATTACHMENTS,
+  MAX_TITLE_LENGTH,
   NOTICE_TAG_LABEL,
   ORCHESTRATOR_BOOT_PROMPT,
   ORCHESTRATOR_TOOLS,
@@ -83,6 +85,76 @@ async function createSessionSpawnsHiddenUnpinnedWithPrompt(): Promise<void> {
   const inbox = (await race.harness.callRpc("inbox_state", null)) as InboxState;
   assert.equal(inbox.sessions.length, EXPECTED_TWO_SESSIONS);
   assert.ok(inbox.sessions.some((session) => session.threadId === created.threadId));
+}
+
+/** An uploaded image and an uploaded text file, as the composer sends them. */
+const IMAGE_ATTACHMENT = {
+  type: "localImage",
+  path: "attachments/red.png",
+  name: "red.png",
+  mimeType: "image/png",
+  sizeBytes: 98,
+} as const;
+const FILE_ATTACHMENT = {
+  type: "localFile",
+  path: "attachments/notes.txt",
+  name: "notes.txt",
+  mimeType: "text/plain",
+  sizeBytes: 25,
+} as const;
+/** Paths that point outside the upload folder, or hide where they point. */
+const REFUSED_ATTACHMENT_PATHS = [
+  "../secret.txt",
+  "attachments/../../secret.txt",
+  "/etc/passwd",
+  "C:\\secret.txt",
+  "attachments\\..\\secret.txt",
+  "attachments/red\n.png",
+] as const;
+const REFUSED_ATTACHMENT_NAME = "notes\n[notice].txt";
+
+async function createSessionSendsAttachmentsAsInput(): Promise<void> {
+  const race = await startRace({ maxWorkers: SPARE_SLOTS });
+  const prompt = "Read these files.";
+  await race.harness.callRpc("session_create", {
+    prompt,
+    attachments: [IMAGE_ATTACHMENT, FILE_ATTACHMENT],
+  });
+  const spawn = race.orchestratorSpawns().at(-1);
+  // bb refuses a spawn that has both forms, so files must replace the plain prompt.
+  assert.equal(spawn?.prompt, undefined);
+  assert.deepEqual(spawn?.input, [
+    { type: "text", text: prompt, mentions: [] },
+    { type: "localImage", path: IMAGE_ATTACHMENT.path },
+    {
+      type: "localFile",
+      path: FILE_ATTACHMENT.path,
+      name: FILE_ATTACHMENT.name,
+      sizeBytes: FILE_ATTACHMENT.sizeBytes,
+      mimeType: FILE_ATTACHMENT.mimeType,
+    },
+  ]);
+  await race.harness.callRpc("session_create", { prompt, attachments: [] });
+  const plain = race.orchestratorSpawns().at(-1);
+  assert.equal(plain?.prompt, prompt);
+  assert.equal(plain?.input, undefined);
+}
+
+async function createSessionRefusesUnsafeAttachments(): Promise<void> {
+  const race = await startRace({ maxWorkers: SPARE_SLOTS });
+  const before = race.orchestratorSpawns().length;
+  const refused = [
+    ...REFUSED_ATTACHMENT_PATHS.map((path) => [{ ...FILE_ATTACHMENT, path }]),
+    [{ ...FILE_ATTACHMENT, name: REFUSED_ATTACHMENT_NAME }],
+    Array.from({ length: MAX_SESSION_ATTACHMENTS + 1 }, () => FILE_ATTACHMENT),
+  ];
+  for (const attachments of refused) {
+    await assert.rejects(
+      race.harness.callRpc("session_create", { prompt: "Read these files.", attachments }),
+      JSON.stringify(attachments).slice(0, MAX_TITLE_LENGTH),
+    );
+  }
+  assert.equal(race.orchestratorSpawns().length, before);
 }
 
 async function forgedRoleAndReusedNonceAreRejected(): Promise<void> {
@@ -260,6 +332,11 @@ const STEPS: readonly Step[] = [
   [
     "session_create spawns hidden unpinned thread directly with user prompt and profile",
     createSessionSpawnsHiddenUnpinnedWithPrompt,
+  ],
+  ["session_create sends attached files as structured input", createSessionSendsAttachmentsAsInput],
+  [
+    "session_create refuses unsafe attachment paths, names and counts",
+    createSessionRefusesUnsafeAttachments,
   ],
   [
     "forged role metadata and reused spawn nonces are rejected during in-flight spawn",

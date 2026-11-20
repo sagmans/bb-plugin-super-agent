@@ -81,6 +81,8 @@ interface SpawnArgs extends SpawnRole, SpawnProfile {
   visibility?: string;
   title?: string;
   prompt?: string;
+  /** The structured first message, sent in place of `prompt` when files are attached. */
+  input?: unknown;
   pinned?: boolean;
   permissionMode?: string;
 }

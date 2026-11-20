@@ -12,7 +12,6 @@ import {
   MAX_MESSAGE_LENGTH,
   ORCHESTRATOR_BOOT_PROMPT,
   ORCHESTRATOR_TITLE,
-  PERSONAL_PROJECT_KIND,
   SESSION_VISIBILITY_HIDDEN,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
@@ -25,6 +24,7 @@ import {
 } from "./orchestrator-context.ts";
 import { SpawnGate, spawnHiddenSession } from "./orchestrator-spawn.ts";
 import type { PermissionMode } from "./permission-modes.ts";
+import { personalProjectOf } from "./personal-project.ts";
 import type { SessionAttachment } from "./session-attachments.ts";
 import { deriveSessionTitle, type SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
@@ -149,7 +149,16 @@ class Orchestrator {
     const prompt = withoutKey(trimmed, this.store.noticeKey);
     const title = deriveSessionTitle(prompt);
     const projectId = await this.personalProjectId();
-    const session = await this.spawnAndRegister({ projectId, title, prompt, attachments });
+    const session = await this.spawnAndRegister({
+      projectId,
+      title,
+      prompt,
+      // A file name reaches the orchestrator like the prompt, so it loses the notice key too.
+      attachments: attachments.map((attachment) => ({
+        ...attachment,
+        name: withoutKey(attachment.name, this.store.noticeKey),
+      })),
+    });
     this.bb.log.info(
       withFields("super agent session created", {
         threadId: session.threadId,
@@ -330,11 +339,11 @@ class Orchestrator {
 
   private async personalProjectId(): Promise<string> {
     const projects = await this.bb.sdk.projects.list({ includePersonal: true });
-    const personal = projects.find((project) => project.kind === PERSONAL_PROJECT_KIND);
+    const personal = personalProjectOf(projects);
     if (personal === undefined) {
       throw new SupervisorError("bb has no personal project to hold the Super Agent thread.");
     }
-    return personal.id;
+    return personal;
   }
 
   /** Walks surviving active sessions before spawning a fallback hidden orchestrator thread. */

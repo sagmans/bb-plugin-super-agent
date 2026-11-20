@@ -37,12 +37,26 @@ const attachmentPathSchema = z
     "Attachment path has control characters.",
   );
 
+/**
+ * A name or MIME type that bb shows to the orchestrator beside the file. A
+ * line break in it could pass as a new line of the prompt.
+ */
+function labelSchema(maxLength: number) {
+  return z
+    .string()
+    .max(maxLength)
+    .refine(
+      (label) => !CONTROL_CHARACTER_PATTERN.test(label),
+      "Control characters are not allowed.",
+    );
+}
+
 /** One uploaded file, in the shape `bb.sdk.projects.attachments.upload` returns. */
 const sessionAttachmentSchema = z.object({
   type: z.enum(["localFile", "localImage"]),
   path: attachmentPathSchema,
-  name: z.string().min(1).max(MAX_ATTACHMENT_NAME_LENGTH),
-  mimeType: z.string().max(MAX_ATTACHMENT_MIME_LENGTH).optional(),
+  name: labelSchema(MAX_ATTACHMENT_NAME_LENGTH).min(1),
+  mimeType: labelSchema(MAX_ATTACHMENT_MIME_LENGTH).optional(),
   sizeBytes: z.number().int().nonnegative(),
 });
 
@@ -77,5 +91,18 @@ function sessionInput(prompt: string, attachments: readonly SessionAttachment[])
   return parts;
 }
 
-export type { SessionAttachment, SpawnArgs };
-export { sessionAttachmentsSchema, sessionInput };
+/** The two forms bb takes for a thread's first message; it refuses both at once. */
+type OpeningMessage =
+  | { prompt: string; input?: never }
+  | { input: SpawnInputPart[]; prompt?: never };
+
+/**
+ * A text-only opening prompt goes as a plain `prompt`, the form the boot
+ * thread and the CLI have always sent; only files need structured `input`.
+ */
+function openingMessage(prompt: string, attachments: readonly SessionAttachment[]): OpeningMessage {
+  return attachments.length === 0 ? { prompt } : { input: sessionInput(prompt, attachments) };
+}
+
+export type { SessionAttachment };
+export { openingMessage, sessionAttachmentsSchema };
