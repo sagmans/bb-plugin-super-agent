@@ -27,6 +27,8 @@ import {
   upsertSession,
 } from "./session-model.ts";
 import {
+  type Accept,
+  applyAccept,
   applyFollowUp,
   applyRetry,
   type Claim,
@@ -45,6 +47,7 @@ import {
   claimNext,
   closeTicket,
   failTicket,
+  holdAccept,
   isOpen,
   isSettling,
   isUnchangedSince,
@@ -343,6 +346,42 @@ class TicketStore {
    */
   retry(id: string, limit: number): Promise<Retry> {
     return this.mutate((state) => applyRetry(state, id, limit));
+  }
+
+  /** Claims a `ready` ticket the user accepted; see `applyAccept` for the rule. */
+  accept(id: string, text: string): Promise<Accept> {
+    return this.mutate((state) =>
+      applyAccept(
+        state.tickets.find((candidate) => candidate.id === id),
+        text,
+      ),
+    );
+  }
+
+  /**
+   * Keeps an accepted ticket open with the reason in view; see
+   * `holdAccept`. Undefined: the ticket changed since `seen` (the user
+   * wrote, or it closed), so the reason no longer describes it.
+   */
+  async holdAccept(seen: Ticket, reason: string): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === seen.id && isUnchangedSince(ticket, seen),
+      (ticket) => holdAccept(ticket, reason),
+    );
+    return changed?.ticket;
+  }
+
+  /**
+   * Closes an accepted ticket once its Linear issues are finished.
+   * Undefined: the ticket changed since `seen`, so the check that allowed
+   * the close no longer describes it.
+   */
+  async closeAccepted(seen: Ticket): Promise<Ticket | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === seen.id && isUnchangedSince(ticket, seen),
+      closeTicket,
+    );
+    return changed?.ticket;
   }
 
   /** Undoes a claim whose worker could not be set to work, unless the ticket changed since. */

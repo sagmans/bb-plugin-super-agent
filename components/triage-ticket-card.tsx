@@ -302,6 +302,14 @@ function TriageTicketCard({
           <p className="whitespace-pre-wrap">{ticket.question}</p>
         </div>
       )}
+      {ticket.acceptHold === null ? null : (
+        <div className="rounded-md border border-border bg-secondary/50 px-3 py-2 text-sm text-foreground">
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">
+            Not closed yet
+          </span>
+          <p className="whitespace-pre-wrap">{ticket.acceptHold}</p>
+        </div>
+      )}
       {ticket.summary === null ? null : (
         <div className="text-sm text-muted-foreground">
           <Markdown content={ticket.summary} />

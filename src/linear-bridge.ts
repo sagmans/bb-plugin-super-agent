@@ -21,6 +21,7 @@ import {
   LINEAR_CLI_MAX_BUFFER_BYTES,
   LINEAR_CLI_TIMEOUT_MS,
   LINEAR_CREATED_ID_PATTERN,
+  LINEAR_ISSUE_STATE_PATTERN,
   LINEAR_NO_LEADING_DASH_PATTERN,
   LINEAR_PRIORITY_MAX,
   LINEAR_PRIORITY_MIN,
@@ -40,12 +41,24 @@ interface CreateLinearIssueInput {
   bbProjectId: string;
 }
 
+/**
+ * Where one Linear issue stands. `type` is Linear's fixed state category
+ * (`started`, `completed`, ...); `name` is the team's own column name,
+ * untrusted text kept only for the user to read.
+ */
+interface LinearIssueState {
+  name: string;
+  type: string;
+}
+
 /** Narrow interface injected into the supervisor so smoke scenarios stay offline and deterministic. */
 interface LinearBridge {
   createIssue: (input: CreateLinearIssueInput) => Promise<string | null>;
   bindThread: (threadId: string, issues: readonly string[]) => Promise<void>;
   addThreadIssues: (threadId: string, issues: readonly string[]) => Promise<void>;
   unlinkThread: (threadId: string, issues: readonly string[]) => Promise<void>;
+  /** The issue's workflow state; null when it cannot be read, so callers decide how to fail. */
+  issueState: (issue: string) => Promise<LinearIssueState | null>;
 }
 
 /**
@@ -136,6 +149,15 @@ function parseCreatedIssueId(stdout: string): string | null {
   return candidate !== undefined && ISSUE_ID_PATTERN.test(candidate) ? candidate : null;
 }
 
+/** Reads the workflow state from `bb linear issue` output; null when the line is missing. */
+function parseIssueState(stdout: string): LinearIssueState | null {
+  const groups = LINEAR_ISSUE_STATE_PATTERN.exec(stdout)?.groups;
+  if (groups?.name === undefined || groups.type === undefined) {
+    return null;
+  }
+  return { name: groups.name.trim(), type: groups.type };
+}
+
 function validIssues(issues: readonly string[]): string[] {
   return issues.filter((issue) => ISSUE_ID_PATTERN.test(issue));
 }
@@ -216,6 +238,22 @@ class CliLinearBridge implements LinearBridge {
     }
   }
 
+  async issueState(issue: string): Promise<LinearIssueState | null> {
+    if (!ISSUE_ID_PATTERN.test(issue)) {
+      return null;
+    }
+    try {
+      const state = parseIssueState(await execLinearCli(this.cliPath, ["issue", issue], {}));
+      if (state === null) {
+        this.log.warn(withFields("linear issue state missing from output", { issue }));
+      }
+      return state;
+    } catch (cause) {
+      this.log.warn(withFields("linear issue state read failed", { issue, cause: String(cause) }));
+      return null;
+    }
+  }
+
   /** Assigns a Linear project after creation; leaves the issue in No Project when omitted or null. */
   private async assignLinearProject(
     issueId: string,
@@ -275,6 +313,7 @@ function createNoopLinearBridge(): LinearBridge {
     bindThread: () => Promise.resolve(),
     addThreadIssues: () => Promise.resolve(),
     unlinkThread: () => Promise.resolve(),
+    issueState: () => Promise.resolve(null),
   };
 }
 
@@ -283,5 +322,7 @@ export {
   type CreateLinearIssueInput,
   createNoopLinearBridge,
   type LinearBridge,
+  type LinearIssueState,
   parseCreatedIssueId,
+  parseIssueState,
 };

@@ -78,6 +78,8 @@ function addTicket(state: PluginState, fields: NewTicket): Ticket {
     outcome: null,
     pendingStage: null,
     keepOpen: false,
+    acceptPending: false,
+    acceptHold: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -159,10 +161,18 @@ function closingOutcome(report: Report): TicketOutcome | null {
 /** The stage that waits for the user when a report may not close its ticket; see `keepOpen`. */
 const KEPT_OPEN_STAGE = "ready";
 
+/**
+ * Whether a report must leave its ticket open: a message may still wait
+ * behind the turn (see `keepOpen`), or the user accepted and the ticket
+ * may close only after its Linear issues are checked (see `acceptPending`).
+ */
+const mustStayOpen = (ticket: Ticket, report: Report) =>
+  ticket.keepOpen || (ticket.acceptPending && report.state === "ready");
+
 /** Stores a report; the stage it asks for applies only when the turn ends. */
 function recordReport(ticket: Ticket, report: Report): void {
   const closing = closingOutcome(report);
-  const outcome = ticket.keepOpen ? null : closing;
+  const outcome = mustStayOpen(ticket, report) ? null : closing;
   const openStage = closing === null ? REPORT_STAGE[report.state] : KEPT_OPEN_STAGE;
   ticket.summary = report.summary;
   ticket.question = report.state === "question" ? report.question : null;
@@ -262,6 +272,18 @@ function closeTicket(ticket: Ticket): void {
   ticket.question = null;
   ticket.pendingStage = null;
   ticket.keepOpen = false;
+  ticket.acceptPending = false;
+  ticket.acceptHold = null;
+  touch(ticket);
+}
+
+/**
+ * The worker of an accepted ticket came back `ready`, but a Linear issue
+ * is still not finished. The ticket waits for the user again with the
+ * reason in view; `acceptPending` stays, so the next Accept asks again.
+ */
+function holdAccept(ticket: Ticket, reason: string): void {
+  ticket.acceptHold = reason;
   touch(ticket);
 }
 
@@ -292,6 +314,7 @@ export {
   failTicket,
   hasCurrentResult,
   hasFreeSlot,
+  holdAccept,
   isOpen,
   isSettling,
   isUnchangedSince,

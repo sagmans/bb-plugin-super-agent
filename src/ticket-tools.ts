@@ -19,7 +19,7 @@ import {
   TOOL_TICKETS,
 } from "./constants.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { formatTicketLine, workerThreadRef } from "./ticket-format.ts";
+import { closeResultText, formatTicketLine, workerThreadRef } from "./ticket-format.ts";
 import { excerpt, type Ticket, ticketLabel } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
 import { isOpen } from "./ticket-transitions.ts";
@@ -107,12 +107,11 @@ function registerCloseTool({
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_CLOSE,
     description:
-      "Close a ticket (by T-n or Linear issue id) that is finished or no longer wanted, and stop its worker.",
+      "Close a ticket (by T-n or Linear issue id) that is finished or no longer wanted, and stop its worker. Closing a ready ticket accepts it: if a linked Linear issue is not finished, the ticket stays open and its worker is asked to finish the issue first.",
     presentation: { label: { pending: "Closing ticket", completed: "Closed ticket" } },
     parameters: z.object({ ticketId: ticketIdSchema }),
     async run({ ticketId }) {
-      const ticket = await supervisor.close(ticketId);
-      return `Closed ${ticketLabel(ticket)}.`;
+      return closeResultText(await supervisor.close(ticketId));
     },
   });
 }

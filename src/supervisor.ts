@@ -12,6 +12,10 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { ArchivedWorkers } from "./archived-workers.ts";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
+  acceptFinishMessage,
+  acceptHoldText,
+  NOTE_ACCEPT_HELD,
+  NOTE_ACCEPTED,
   NOTE_LAUNCH_FAILED,
   NOTE_TURN_FAILED,
   NOTE_WORKER_DELETED,
@@ -22,7 +26,12 @@ import {
 } from "./constants.ts";
 import { failureCauseOf } from "./failure-cause.ts";
 import type { LinearBridge } from "./linear-bridge.ts";
-import { type CreateIssueDraft, LinearSync } from "./linear-sync.ts";
+import {
+  type CreateIssueDraft,
+  LinearSync,
+  unfinishedForUser,
+  unfinishedForWorker,
+} from "./linear-sync.ts";
 import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
@@ -154,9 +163,23 @@ class Supervisor {
     return this.thenDrain(target.id, () => this.control.retry(target.id, this.settings.maxWorkers));
   }
 
-  /** Closes a ticket, unlinks BB thread work without moving Linear status, and releases its worker. */
+  /**
+   * Closes a ticket, unlinks BB thread work without moving Linear status,
+   * and releases its worker. Closing a `ready` ticket accepts its result:
+   * when a linked Linear issue is not finished, the ticket stays open and
+   * its worker is asked to finish the issues first (see `finishAccepted`).
+   * Closing any other stage stops work the user no longer wants, which
+   * finishes no issue.
+   */
   async close(ticketRef: string): Promise<Ticket> {
     const target = requireTicket(this.store, ticketRef);
+    if (target.stage === "ready") {
+      const unfinished = await this.linear.unfinishedIssues(target);
+      if (unfinished.length > 0) {
+        const text = acceptFinishMessage(unfinishedForWorker(unfinished));
+        return this.thenDrain(target.id, () => this.control.accept(target.id, text));
+      }
+    }
     const closed = await this.store.close(target.id);
     const ticket = closed ?? target;
     if (closed !== undefined) {
@@ -173,6 +196,10 @@ class Supervisor {
     }
     const settled = await this.store.settleTurn(threadId, lastAssistantText);
     if (settled === undefined) {
+      return;
+    }
+    if (settled.ticket.acceptPending && settled.ticket.stage === "ready") {
+      await Promise.all([this.drainQueue(), this.finishAccepted(settled.ticket)]);
       return;
     }
     const notify = endsQuietly(settled.ticket)
@@ -237,6 +264,35 @@ class Supervisor {
       await this.drainQueue();
     }
     return this.store.ticket(ticketId) ?? ticket;
+  }
+
+  /**
+   * The worker of an accepted ticket came back `ready`. The ticket closes
+   * when its Linear issues are finished now; otherwise it stays open with
+   * the reason in view, and the user decides again. Either way the user
+   * hears of it. A ticket that changed during the Linear check is left
+   * to whatever changed it.
+   */
+  private async finishAccepted(ticket: Ticket): Promise<void> {
+    const unfinished = await this.linear.unfinishedIssues(ticket);
+    if (unfinished.length > 0) {
+      const held = await this.store.holdAccept(
+        ticket,
+        acceptHoldText(unfinishedForUser(unfinished)),
+      );
+      if (held !== undefined) {
+        await this.orchestrator.notify(held, NOTE_ACCEPT_HELD);
+      }
+      return;
+    }
+    const closed = await this.store.closeAccepted(ticket);
+    if (closed === undefined) {
+      return;
+    }
+    await Promise.all([
+      this.linear.unlinkClosed(closed),
+      this.orchestrator.notify(closed, NOTE_ACCEPTED).then(() => this.releaseAndDrain(closed.id)),
+    ]);
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

@@ -23,6 +23,7 @@ import {
 import type { Orchestrator } from "./orchestrator.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
+import { closeResultText } from "./ticket-format.ts";
 import { type Ticket, ticketLabel } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
 import type { TicketStore } from "./tickets.ts";
@@ -265,7 +266,8 @@ function showCommand({ store }: CliDeps) {
 
 function closeCommand({ supervisor }: CliDeps) {
   return cliCommand({
-    summary: "Close a ticket (by T-n or Linear issue id) and release its worker",
+    summary:
+      "Close a ticket (by T-n or Linear issue id) and release its worker; a ready ticket first gets its Linear issues finished",
     positionals: TICKET_POSITIONAL,
     options: JSON_OPTION,
     async run({ positionals, options }) {
@@ -274,7 +276,7 @@ function closeCommand({ supervisor }: CliDeps) {
         const closed = await supervisor.close(ref);
         const stdout = options.json
           ? JSON.stringify({ closed: true, ticket: ticketViewOf(closed) })
-          : `Closed ${ticketLabel(closed)}.`;
+          : closeResultText(closed);
         return { exitCode: 0, stdout };
       } catch (cause) {
         asCliError(cause, "close_refused");

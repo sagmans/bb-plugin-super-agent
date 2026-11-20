@@ -208,6 +208,18 @@ const ticketFieldsSchema = z.object({
    * the worker. Cleared when the turn ends.
    */
   keepOpen: z.boolean().default(false),
+  /**
+   * True from the user's Accept of a ticket whose Linear issues were not
+   * finished until the ticket closes. While it holds, a `ready` result
+   * closes the ticket only after its issues are checked again; a new
+   * message from the user clears it, because their words start new work.
+   */
+  acceptPending: z.boolean().default(false),
+  /**
+   * Why an accepted ticket is still open: its worker came back `ready`, but
+   * a Linear issue is not finished. Shown to the user; null otherwise.
+   */
+  acceptHold: z.string().nullable().default(null),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

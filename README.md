@@ -45,6 +45,18 @@ The idea comes from
    the worker without spending a router turn), reply inside the Super Agent
    thread, or open the worker thread and write there. Accept ready results
    with **Accept** or stop active work with a confirmed **Stop**.
+   - **Accept** closes the ticket, archives its worker, and unlinks the
+     worker thread from its Linear issues. With Linear tracking on, it
+     first reads each linked issue. If an issue is not completed or
+     canceled, the ticket stays open: the worker is asked to finish the
+     issue, or to ask you when a decision is needed. Its next `ready`
+     report closes the ticket when the issues are finished. If they are
+     still not finished, the card shows why, and **Accept** asks again.
+   - A new message from you cancels a pending Accept, because it starts
+     new work.
+   - When Linear cannot be read, **Accept** closes at once, so an outage
+     never blocks you.
+   - **Stop** never reads or changes Linear: it ends unfinished work.
 7. Archive finished Super Agent threads manually from the workspace sidebar,
    the session header, or the CLI (`bb super-agent archive <threadId>`).
    Restore them at any time with **Restore** or `bb super-agent unarchive`,

@@ -72,4 +72,15 @@ function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLine
   return `${base}${question}${summary}${delivery}`;
 }
 
-export { formatTicketLine, workerThreadRef };
+/**
+ * What a close request did, for the orchestrator tool and the CLI. An
+ * Accept of a ticket whose Linear issues are not finished leaves it open
+ * while its worker finishes them, and the caller must not say "Closed".
+ */
+function closeResultText(ticket: Ticket): string {
+  return isOpen(ticket)
+    ? `Accepted ${ticketLabel(ticket)}, but a Linear issue is not finished, so it stays open: its worker was asked to finish the issues first, and the ticket closes when it reports ready. It is ${ticket.stage}.`
+    : `Closed ${ticketLabel(ticket)}.`;
+}
+
+export { closeResultText, formatTicketLine, workerThreadRef };

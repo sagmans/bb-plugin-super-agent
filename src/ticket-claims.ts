@@ -10,7 +10,10 @@ import { type PluginState, RETRY_STAGES, type Ticket, type TicketStage } from ".
 import { CLOSED_STAGE, hasFreeSlot, touch } from "./ticket-transitions.ts";
 
 /** What a claim changed, so a failed send can put exactly that back. */
-type ClaimUndo = Pick<Ticket, "stage" | "question" | "pendingStage" | "outcome" | "keepOpen"> & {
+type ClaimUndo = Pick<
+  Ticket,
+  "stage" | "question" | "pendingStage" | "outcome" | "keepOpen" | "acceptPending" | "acceptHold"
+> & {
   /** The ticket's `updatedAt` right after the claim; any later change means "do not undo". */
   claimedAt: number;
 };
@@ -30,7 +33,10 @@ type Claim =
  * How a retry was applied: as a claim, refused because of the ticket's
  * stage, or `busy` because its worker would run past the worker limit.
  */
-type Retry = Claim | { kind: "refused"; stage: TicketStage } | { kind: "busy" };
+type Retry = Accept | { kind: "busy" };
+
+/** How an Accept was applied: as a claim, or refused because the ticket is no longer `ready`. */
+type Accept = Claim | { kind: "refused"; stage: TicketStage };
 
 /**
  * What a claim does to the request of a ticket that has no worker. Its
@@ -38,6 +44,21 @@ type Retry = Claim | { kind: "refused"; stage: TicketStage } | { kind: "busy" };
  * have to be in there.
  */
 type Fold = (ticket: Ticket) => void;
+
+/**
+ * How a claim changes the user's acceptance: an Accept sets it, a
+ * follow-up clears it (the user's new words start new work), and a retry
+ * keeps it (it carries no new words).
+ */
+type Acceptance = "set" | "clear" | "keep";
+
+function applyAcceptance(ticket: Ticket, acceptance: Acceptance): void {
+  if (acceptance !== "keep") {
+    ticket.acceptPending = acceptance === "set";
+  }
+  // Every claim starts a turn, and a hold explains only the turn before.
+  ticket.acceptHold = null;
+}
 
 /**
  * Claims a ticket for work the user asked for. A ticket without a worker
@@ -51,7 +72,7 @@ type Fold = (ticket: Ticket) => void;
  * ticket resumes: only the user writes here, so their message lifts their
  * own stop.
  */
-function claimTicket(ticket: Ticket | undefined, fold: Fold): Claim {
+function claimTicket(ticket: Ticket | undefined, fold: Fold, acceptance: Acceptance): Claim {
   if (ticket === undefined) {
     return { kind: "missing" };
   }
@@ -61,6 +82,7 @@ function claimTicket(ticket: Ticket | undefined, fold: Fold): Claim {
   }
   if (ticket.workerThreadId === null) {
     fold(ticket);
+    applyAcceptance(ticket, acceptance);
     ticket.stage = "queued";
     ticket.summary = null;
     ticket.delivery = null;
@@ -74,7 +96,10 @@ function claimTicket(ticket: Ticket | undefined, fold: Fold): Claim {
     pendingStage: ticket.pendingStage,
     outcome: ticket.outcome,
     keepOpen: ticket.keepOpen,
+    acceptPending: ticket.acceptPending,
+    acceptHold: ticket.acceptHold,
   };
+  applyAcceptance(ticket, acceptance);
   if (ticket.stage !== "working" || ticket.pendingStage === CLOSED_STAGE) {
     ticket.question = null;
     ticket.pendingStage = null;
@@ -93,15 +118,34 @@ function claimTicket(ticket: Ticket | undefined, fold: Fold): Claim {
   };
 }
 
+/** Puts the plugin's words for the worker into the request of a ticket that has no worker. */
+const foldFollowUp =
+  (text: string): Fold =>
+  (waiting) => {
+    waiting.request = `${waiting.request}\n\nFollow-up from the user:\n${text}`;
+  };
+
 /**
  * A user follow-up. A ticket without a worker gets the user's words in
  * its request, marked as theirs; a worker gets them as a message, which
  * the caller sends.
  */
 function applyFollowUp(ticket: Ticket | undefined, text: string): Claim {
-  return claimTicket(ticket, (waiting) => {
-    waiting.request = `${waiting.request}\n\nFollow-up from the user:\n${text}`;
-  });
+  return claimTicket(ticket, foldFollowUp(text), "clear");
+}
+
+/**
+ * The user accepted a `ready` result whose Linear issues are not
+ * finished: the worker is asked to finish them, and the ticket is marked
+ * so that its next `ready` result closes it. Only a `ready` ticket can be
+ * accepted; any other stage means the ticket changed after the user
+ * clicked, so the claim is refused and nothing changes.
+ */
+function applyAccept(ticket: Ticket | undefined, text: string): Accept {
+  if (ticket !== undefined && ticket.stage !== "ready") {
+    return { kind: "refused", stage: ticket.stage };
+  }
+  return claimTicket(ticket, foldFollowUp(text), "set");
 }
 
 /** A retry adds no words: the request stays as the user wrote it. */
@@ -131,7 +175,7 @@ function applyRetry(state: PluginState, id: string, limit: number): Retry {
   if (ticket !== undefined && ticket.workerThreadId !== null && !hasFreeSlot(state, limit)) {
     return { kind: "busy" };
   }
-  return claimTicket(ticket, keepRequest);
+  return claimTicket(ticket, keepRequest, "keep");
 }
 
 /**
@@ -149,10 +193,14 @@ function revertClaim(ticket: Ticket, undo: ClaimUndo): void {
   ticket.pendingStage = undo.pendingStage;
   ticket.outcome = undo.outcome;
   ticket.keepOpen = undo.keepOpen;
+  ticket.acceptPending = undo.acceptPending;
+  ticket.acceptHold = undo.acceptHold;
   touch(ticket);
 }
 
 export {
+  type Accept,
+  applyAccept,
   applyFollowUp,
   applyRetry,
   type Claim,

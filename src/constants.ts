@@ -288,6 +288,15 @@ export const LINEAR_PROJECT_NAME_MAX_LENGTH = 120;
 export const LINEAR_PRIORITY_MIN = 0;
 export const LINEAR_PRIORITY_MAX = 4;
 export const LINEAR_ASSIGNEE_SELF = "me";
+/**
+ * Reads the workflow state line of `bb linear issue <ID>`, such as
+ * `State: In Review (started)`. The type in brackets is Linear's own
+ * category, which stays the same whatever a team names its columns.
+ */
+export const LINEAR_ISSUE_STATE_PATTERN =
+  /^State: (?<name>[^\n]{1,80}) \((?<type>[a-z]{1,20})\)$/mu;
+/** Linear state types that end an issue; an accepted ticket closes only when every issue has one. */
+export const LINEAR_FINISHED_STATE_TYPES: ReadonlySet<string> = new Set(["completed", "canceled"]);
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
 export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;
@@ -485,6 +494,22 @@ export const BACKOFF_JITTER_SHARE = 0.5;
 /** What a worker reads when the user asks to try its ticket again and no failed turn can be run again. */
 export const RETRY_MESSAGE =
   "The user asked to try this ticket again. Continue the work, and report the result as before.";
+
+/**
+ * What a worker reads when the user accepts its result while a Linear
+ * issue of the ticket is not finished. Only validated issue ids and
+ * Linear's fixed state types go in, never a state name, which is
+ * untrusted text from Linear.
+ */
+export const acceptFinishMessage = (pending: string): string =>
+  `The user accepted this result. Before the ticket closes, its Linear issues must be finished. Not finished yet: ${pending}. Post the final outcome and evidence on each issue, then move it to the team's completed state. If the user must decide something first, report state "question" with one concrete question. When every issue is finished, report state "ready" again.`;
+/** Why an accepted ticket did not close, shown on its card and sent in its notice. */
+export const acceptHoldText = (pending: string): string =>
+  `Accepted, but not closed: Linear issues are not finished (${pending}). Accept again to ask the worker once more.`;
+/** The notice note when an accepted ticket closed after its worker finished the Linear issues. */
+export const NOTE_ACCEPTED = "accepted; its Linear issues are finished and the ticket closed";
+/** The notice note when an accepted ticket stays open because a Linear issue is still not finished. */
+export const NOTE_ACCEPT_HELD = "accepted, but a Linear issue is still not finished";
 /**
  * bb's error code for a rerun of a turn that already has one waiting. bb's
  * own provider-retry plugin queues such a rerun after a provider failure.

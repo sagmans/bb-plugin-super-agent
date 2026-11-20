@@ -11,7 +11,11 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import { pluginWith } from "../server.ts";
 import { STATE_KV_KEY, THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
-import type { CreateLinearIssueInput, LinearBridge } from "../src/linear-bridge.ts";
+import type {
+  CreateLinearIssueInput,
+  LinearBridge,
+  LinearIssueState,
+} from "../src/linear-bridge.ts";
 import type { CreateIssueDraft } from "../src/linear-sync.ts";
 import { type FakeThreadsOptions, fakeThreads, type Spawned } from "./smoke-race-threads.ts";
 import { isWorkerSpawn, PLUGIN_ID, type SpawnArgs } from "./smoke-support.ts";
@@ -50,6 +54,13 @@ interface LinearCallLog {
   bound: Array<{ threadId: string; issues: readonly string[] }>;
   added: Array<{ threadId: string; issues: readonly string[] }>;
   unlinked: Array<{ threadId: string; issues: readonly string[] }>;
+  /** Every state read, in order, so a scenario can tell whether Accept looked at Linear. */
+  stateReads: string[];
+  /**
+   * What each issue reads as; a scenario changes it to play the worker
+   * moving an issue. An issue not listed cannot be read, as in an outage.
+   */
+  states: Map<string, LinearIssueState>;
 }
 
 interface RaceOptions extends FakeThreadsOptions {
@@ -91,7 +102,14 @@ function recordingLinearBridge(createdIssueIds: readonly (string | null)[] = [])
   calls: LinearCallLog;
 } {
   const queue = [...createdIssueIds];
-  const calls: LinearCallLog = { created: [], bound: [], added: [], unlinked: [] };
+  const calls: LinearCallLog = {
+    created: [],
+    bound: [],
+    added: [],
+    unlinked: [],
+    stateReads: [],
+    states: new Map(),
+  };
   const bridge: LinearBridge = {
     createIssue: (input) => {
       calls.created.push(input);
@@ -108,6 +126,10 @@ function recordingLinearBridge(createdIssueIds: readonly (string | null)[] = [])
     unlinkThread: (threadId, issues) => {
       calls.unlinked.push({ threadId, issues: [...issues] });
       return Promise.resolve();
+    },
+    issueState: (issue) => {
+      calls.stateReads.push(issue);
+      return Promise.resolve(calls.states.get(issue) ?? null);
     },
   };
   return { bridge, calls };

@@ -73,6 +73,24 @@ class WorkerControl {
   }
 
   /**
+   * Asks the worker of a `ready` ticket the user accepted to finish its
+   * Linear issues before the ticket closes. A `ready` ticket is open, so
+   * its worker needs no wake. The caller drains the queue afterwards, as
+   * for `followUp`.
+   */
+  accept(ticketId: string, text: string): Promise<Ticket> {
+    return this.exclusive(ticketId, async () => {
+      const claim = await this.store.accept(ticketId, text);
+      if (claim.kind === "refused") {
+        throw new SupervisorError(
+          `Ticket ${ticketId} is ${claim.stage} now, so it was not accepted. Look at it again and accept it when it is ready.`,
+        );
+      }
+      return this.setToWork(ticketId, claim, (threadId) => this.sendText(threadId, text));
+    });
+  }
+
+  /**
    * Tries a failed or blocked ticket again. A worker whose last turn
    * failed in bb runs that turn again; any other worker is told to try
    * again; a ticket with no worker is queued for a new one. `readLimit`
