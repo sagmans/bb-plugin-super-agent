@@ -12,6 +12,7 @@ import { type ChangeEvent, useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
+import { OPENER_MARKER_PROPS } from "@/lib/archive-session-command.ts";
 import {
   parseSuperAgentRoute,
   SUBPATH_INBOX,
@@ -348,7 +349,7 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   const handleSearch = useCallback((event: InputChangeEvent) => setSearch(event.target.value), []);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-2">
+    <div {...OPENER_MARKER_PROPS} className="flex h-full min-h-0 flex-col gap-2 p-2">
       <Button
         variant={route.kind === "new" ? "default" : "secondary"}
         className="h-8 w-full justify-start"

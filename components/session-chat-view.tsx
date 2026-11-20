@@ -13,6 +13,7 @@ import { ContextMeter } from "@/components/triage-health-bar.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
+import { useArchiveShortcutTarget } from "@/lib/archive-session-command.ts";
 import { SUBPATH_INBOX, SUBPATH_NEW } from "@/lib/session-routes.ts";
 import { STAGE_LABEL, useInbox, useSessions, useTicketActions } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, TICKETS_CHANGED_CHANNEL } from "../src/constants.ts";
@@ -185,14 +186,48 @@ function MissingSessionState({
   );
 }
 
+/**
+ * Archive and restore for one session view. The header button and the
+ * archive shortcut both go through here, so they share one busy state and
+ * one archive path; the shortcut only ever archives.
+ */
+function useSessionArchive(threadId: string, session: SessionView | undefined) {
+  const { archiveSession, unarchiveSession } = useTicketActions();
+  const [archiveBusy, setArchiveBusy] = useState(false);
+
+  const runArchiveAction = useCallback((work: Promise<boolean>) => {
+    setArchiveBusy(true);
+    work.finally(() => setArchiveBusy(false));
+  }, []);
+  const archive = useCallback(
+    () => runArchiveAction(archiveSession(threadId)),
+    [runArchiveAction, archiveSession, threadId],
+  );
+  const handleToggleArchive = useCallback(() => {
+    if (session === undefined) {
+      return;
+    }
+    if (session.archivedAt === null) {
+      archive();
+    } else {
+      runArchiveAction(unarchiveSession(threadId));
+    }
+  }, [session, archive, runArchiveAction, unarchiveSession, threadId]);
+
+  const shortcutRootRef = useArchiveShortcutTarget(
+    session?.archivedAt === null && !archiveBusy,
+    archive,
+  );
+  return { archiveBusy, handleToggleArchive, shortcutRootRef };
+}
+
 function SessionChatView({ threadId }: { threadId: string }) {
   const navigate = useBbNavigate();
   const { inbox } = useInbox();
   const { sessions } = useSessions();
   const actionError = useActionError();
-  const { archiveSession, unarchiveSession, contextAction } = useTicketActions();
+  const { contextAction } = useTicketActions();
   const [contextBusy, setContextBusy] = useState(false);
-  const [archiveBusy, setArchiveBusy] = useState(false);
 
   const session = useMemo(
     () => sessions?.find((candidate) => candidate.threadId === threadId),
@@ -220,15 +255,10 @@ function SessionChatView({ threadId }: { threadId: string }) {
     [contextAction, refreshContext, threadId],
   );
 
-  const handleToggleArchive = useCallback(() => {
-    if (session === undefined) {
-      return;
-    }
-    setArchiveBusy(true);
-    const work =
-      session.archivedAt === null ? archiveSession(threadId) : unarchiveSession(threadId);
-    work.finally(() => setArchiveBusy(false));
-  }, [session, archiveSession, unarchiveSession, threadId]);
+  const { archiveBusy, handleToggleArchive, shortcutRootRef } = useSessionArchive(
+    threadId,
+    session,
+  );
 
   const openWorker = useCallback(
     (workerThreadId: string) => navigate.toThread(workerThreadId),
@@ -248,7 +278,7 @@ function SessionChatView({ threadId }: { threadId: string }) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={shortcutRootRef} className="flex h-full min-h-0 flex-col">
       {session === undefined ? null : (
         <SessionHeaderBar
           session={session}

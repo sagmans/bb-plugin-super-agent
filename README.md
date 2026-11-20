@@ -58,7 +58,8 @@ The idea comes from
      never blocks you.
    - **Stop** never reads or changes Linear: it ends unfinished work.
 7. Archive finished Super Agent threads manually from the workspace sidebar,
-   the session header, or the CLI (`bb super-agent archive <threadId>`).
+   the session header, the CLI (`bb super-agent archive <threadId>`), or
+   Cmd+Shift+A (Ctrl+Shift+A) in the open thread.
    Restore them at any time with **Restore** or `bb super-agent unarchive`,
    or simply send a follow-up in an archived thread to reactivate it.
 8. A later message about a closed ticket resumes it with the same worker,
@@ -98,6 +99,12 @@ shared inbox state feed:
     **Triage Inbox** item with Needs-you badge, **Active** and **Archived**
     thread tabs, instant search, linked ticket/issue key chips, and one-click
     **Archive** / **Restore** actions.
+  - **Archive shortcut:** Cmd+Shift+A (Ctrl+Shift+A) archives the open
+    Super Agent thread, like its **Archive** button. bb's own archive
+    shortcut does not reach this page. With two chats in split panes, it
+    acts on the one you last clicked or typed in, and it does nothing while
+    another pane or a dialog has focus. Rebind or disable **Archive Super
+    Agent thread** in bb's keyboard settings.
   - **Send keys:** in every bb composer (thread chats, the New thread
     screen, and Super Agent chats), Enter adds a newline, and Cmd+Enter,
     Ctrl+Enter, Cmd+S or Ctrl+S sends. In a thread chat, add Alt to get

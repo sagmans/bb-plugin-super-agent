@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
+import { OPENER_MARKER_PROPS } from "@/lib/archive-session-command.ts";
 import { parseSuperAgentRoute, SUBPATH_NEW, sessionSubPath } from "@/lib/session-routes.ts";
 import { compareByUrgency, useInbox, useTicketActions } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH } from "../src/constants.ts";
@@ -352,13 +353,15 @@ function TriageInboxView() {
 
 function TriageInbox({ subPath }: PluginNavPanelProps) {
   const route = parseSuperAgentRoute(subPath);
-  if (route.kind === "new") {
-    return <NewSessionComposer />;
-  }
   if (route.kind === "thread") {
     return <SessionChatView threadId={route.threadId} />;
   }
-  return <TriageInboxView />;
+  // Both open a chat in place, so a click here still counts as working in Super Agent.
+  return (
+    <div {...OPENER_MARKER_PROPS} className="contents">
+      {route.kind === "new" ? <NewSessionComposer /> : <TriageInboxView />}
+    </div>
+  );
 }
 
 export { TriageHeaderActions, TriageInbox };

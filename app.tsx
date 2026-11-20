@@ -9,6 +9,8 @@
  *   sends in every bb composer (`lib/composer-keys.ts`).
  * - "New Super Agent thread" palette command with a default shortcut, since
  *   a button beside bb's New thread would mean replacing bb's navigation.
+ * - "Archive Super Agent thread" command (Mod+Shift+A), since bb's own
+ *   archive shortcut does not reach the plugin's chat page.
  * - Native worker thread surfaces: row metadata badges, context-card rows
  *   linking back to both the Triage Inbox and originating Super Agent thread,
  *   and Accept / Stop / Retry header actions.
@@ -30,6 +32,7 @@ import {
 } from "@/components/thread-surfaces.tsx";
 import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
+import { archiveSessionCommand } from "@/lib/archive-session-command.ts";
 import { installSendKeys } from "@/lib/composer-keys.ts";
 import {
   NAVIGATOR_BRIDGE_OVERLAY_ID,
@@ -128,6 +131,7 @@ const pluginApp = definePluginApp((app) => {
     component: NavigatorBridge,
   });
   app.commands.register(newThreadCommand);
+  app.commands.register(archiveSessionCommand);
 
   // Every composer in bb, not only Super Agent chats, follows the same send keys.
   app.contentScripts.register({
