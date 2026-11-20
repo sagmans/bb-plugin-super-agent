@@ -266,7 +266,7 @@ export const MAX_SESSION_TICKETS_INDEX = 20;
 export const MAX_SESSION_RECENT_CLOSED_INDEX = 10;
 /** Hidden bb thread visibility so Super Agent chats live inside the plugin panel, not the main thread list. */
 export const SESSION_VISIBILITY_HIDDEN = "hidden" as const;
-/** bb thread visibility of the pre-upgrade single Super Agent chat, which the load pass hides. */
+/** bb's default thread visibility; the plugin only compares against hidden, so scenarios use this to stage a shown thread. */
 export const SESSION_VISIBILITY_VISIBLE = "visible" as const;
 /** Log message of the load-time legacy-chat check; smoke scenarios wait on it. */
 export const LEGACY_CONCEAL_CHECKED_LOG = "legacy super agent session checked";
