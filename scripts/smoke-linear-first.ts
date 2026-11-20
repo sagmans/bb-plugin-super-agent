@@ -99,16 +99,16 @@ async function createIssueOnDispatchBindsWorkerAndSupportsNoProject(): Promise<v
   assert.deepEqual(race.linearCalls.bound[1], { threadId: workerId(2), issues: [ISSUE_TWO] });
 }
 
-async function readOnlyDispatchStaysInternalWithZeroLinearCalls(): Promise<void> {
+async function dispatchWithoutIssuesMakesZeroLinearCalls(): Promise<void> {
   const race = await startRace({ maxWorkers: SPARE_SLOTS, settings: TRACKING_ON });
   const dispatched = await race.dispatchRequest({
-    title: "Explain caching",
-    request: "How does cache invalidation work here?",
+    title: "Explain rebase",
+    request: "What does git rebase --onto do?",
   });
   assert.equal(isToolError(dispatched), false, textOf(dispatched));
   assert.equal(race.linearCalls.created.length, 0);
   assert.equal(race.linearCalls.bound.length, 0);
-  assert.equal(race.workerSpawns()[0]?.title, `${FIRST_TICKET_ID}: Explain caching`);
+  assert.equal(race.workerSpawns()[0]?.title, `${FIRST_TICKET_ID}: Explain rebase`);
   const ticket = (await openTickets(race.harness))[FIRST_TICKET_ID];
   assert.equal(ticket?.displayKey, FIRST_TICKET_ID);
   assert.deepEqual(ticket?.issues, []);
@@ -283,8 +283,8 @@ const STEPS: readonly Step[] = [
     createIssueOnDispatchBindsWorkerAndSupportsNoProject,
   ],
   [
-    "read-only dispatch stays internal with zero Linear calls",
-    readOnlyDispatchStaysInternalWithZeroLinearCalls,
+    "dispatch without issues or createIssue makes zero Linear calls",
+    dispatchWithoutIssuesMakesZeroLinearCalls,
   ],
   ["multi-issue ticket resolves across tools and CLI", multiIssueTicketResolvesAcrossToolsAndCli],
   ["ambiguous Linear id fails closed", ambiguousLinearIdFailsClosed],
