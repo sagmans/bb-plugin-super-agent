@@ -17,12 +17,23 @@ import {
   MAX_ATTACHMENT_PATH_LENGTH,
   MAX_SESSION_ATTACHMENTS,
 } from "./constants.ts";
+import { withoutKey } from "./untrusted.ts";
 
-const ABSOLUTE_PATH_PATTERN = /^(?:[/\\]|[A-Za-z]:)/u;
+/**
+ * A root, a drive, or a scheme such as `file:`. bb reads a path of that form
+ * as a path on the machine and does not look for it in the upload folder, so
+ * the pattern is bb's own test for it.
+ */
+const ABSOLUTE_PATH_PATTERN = /^(?:[/\\]|[A-Za-z][A-Za-z0-9+.-]*:)/u;
 const PARENT_SEGMENT_PATTERN = /(?:^|[/\\])\.\.(?:[/\\]|$)/u;
-const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
+/**
+ * Control characters, line breaks and characters a person cannot see. A model
+ * reads the first two as a new line and the last can hide what a value says;
+ * `untrusted.ts` guards worker text against the same set.
+ */
+const UNSAFE_CHARACTER_PATTERN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
-/** A project-relative upload path: no absolute roots, parent hops, or control characters. */
+/** A project-relative upload path: no absolute roots, schemes, parent hops, or unsafe characters. */
 const attachmentPathSchema = z
   .string()
   .min(1)
@@ -33,8 +44,8 @@ const attachmentPathSchema = z
     "Attachment path must not leave its folder.",
   )
   .refine(
-    (path) => !CONTROL_CHARACTER_PATTERN.test(path),
-    "Attachment path has control characters.",
+    (path) => !UNSAFE_CHARACTER_PATTERN.test(path),
+    "Attachment path has control or invisible characters.",
   );
 
 /**
@@ -46,8 +57,8 @@ function labelSchema(maxLength: number) {
     .string()
     .max(maxLength)
     .refine(
-      (label) => !CONTROL_CHARACTER_PATTERN.test(label),
-      "Control characters are not allowed.",
+      (label) => !UNSAFE_CHARACTER_PATTERN.test(label),
+      "Control and invisible characters are not allowed.",
     );
 }
 
@@ -104,5 +115,23 @@ function openingMessage(prompt: string, attachments: readonly SessionAttachment[
   return attachments.length === 0 ? { prompt } : { input: sessionInput(prompt, attachments) };
 }
 
+/**
+ * Takes the notice key out of every label of an attachment. A label reaches
+ * the orchestrator beside the prompt, and the prompt loses the key the same
+ * way, so a caller that knows the key cannot forge a notice through a file.
+ */
+function withoutKeyInLabels(
+  attachments: readonly SessionAttachment[],
+  noticeKey: string,
+): SessionAttachment[] {
+  return attachments.map((attachment) => ({
+    ...attachment,
+    name: withoutKey(attachment.name, noticeKey),
+    ...(attachment.mimeType === undefined
+      ? {}
+      : { mimeType: withoutKey(attachment.mimeType, noticeKey) }),
+  }));
+}
+
 export type { SessionAttachment };
-export { openingMessage, sessionAttachmentsSchema };
+export { openingMessage, sessionAttachmentsSchema, withoutKeyInLabels };

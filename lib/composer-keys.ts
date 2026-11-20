@@ -52,6 +52,11 @@ function isPlainEnter(event: KeyPress): boolean {
   );
 }
 
+/** Enter with Alt and without Shift, whatever else is held. */
+function isAltEnter(event: KeyPress): boolean {
+  return event.key === ENTER_KEY && event.altKey && !event.shiftKey;
+}
+
 /** Cmd+Shift+Enter or Ctrl+Shift+Enter: the chord that stands in for the host's own Cmd+Enter. */
 function isHostModifierShortcut(event: KeyPress): boolean {
   return (
@@ -67,7 +72,8 @@ const HOST_SEND: HostModifiers = { shiftKey: false, ctrlKey: false, metaKey: fal
 
 /** What the host must see for a key press, or null when the press is not re-mapped. */
 function hostModifiersFor(event: KeyPress): HostModifiers | null {
-  if (isPlainEnter(event)) {
+  // The host sends on Enter with Alt held too, so that press must also become a newline.
+  if (isPlainEnter(event) || isAltEnter(event)) {
     return HOST_NEWLINE;
   }
   if (isSendShortcut(event)) {

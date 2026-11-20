@@ -25,7 +25,7 @@ import {
 import { SpawnGate, spawnHiddenSession } from "./orchestrator-spawn.ts";
 import type { PermissionMode } from "./permission-modes.ts";
 import { personalProjectOf } from "./personal-project.ts";
-import type { SessionAttachment } from "./session-attachments.ts";
+import { type SessionAttachment, withoutKeyInLabels } from "./session-attachments.ts";
 import { deriveSessionTitle, type SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { Ticket } from "./ticket-model.ts";
@@ -153,11 +153,7 @@ class Orchestrator {
       projectId,
       title,
       prompt,
-      // A file name reaches the orchestrator like the prompt, so it loses the notice key too.
-      attachments: attachments.map((attachment) => ({
-        ...attachment,
-        name: withoutKey(attachment.name, this.store.noticeKey),
-      })),
+      attachments: withoutKeyInLabels(attachments, this.store.noticeKey),
     });
     this.bb.log.info(
       withFields("super agent session created", {
