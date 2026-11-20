@@ -18,8 +18,21 @@ run_step 'typecheck' "$local_timeout" npm run typecheck
 run_step 'build' "$local_timeout" npm run build
 run_step 'smoke scenario' "$local_timeout" npm run smoke
 run_step 'dependency audit' "$network_timeout" npm run audit
-run_step 'shell analysis' "$local_timeout" shellcheck -x scripts/check .githooks/pre-commit.d/* .githooks/pre-push.d/*
-run_step 'shell format' "$local_timeout" shfmt -d -i 2 scripts/check .githooks/pre-commit.d .githooks/pre-push.d
+# Only tracked hook checks: git runs every file in .githooks/<hook>.d/, so a
+# developer may keep untracked local checks there that follow their own format.
+# A plain assignment on its own line, so set -e stops the check when git fails
+# instead of judging nothing. A read loop, not mapfile: macOS /bin/bash is 3.2.
+hook_list=$(git ls-files -- '.githooks/*.d/*')
+hooks=()
+while IFS= read -r file; do
+  if [[ -n "$file" ]]; then hooks+=("$file"); fi
+done <<<"$hook_list"
+[[ ${#hooks[@]} -gt 0 ]] || {
+  printf 'No tracked hook checks found.\n' >&2
+  exit 1
+}
+run_step 'shell analysis' "$local_timeout" shellcheck -x scripts/check "${hooks[@]}"
+run_step 'shell format' "$local_timeout" shfmt -d -i 2 scripts/check "${hooks[@]}"
 run_step 'static analysis' "$local_timeout" semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src components lib scripts
 run_step 'markdown' "$local_timeout" markdownlint-cli2 --config .githooks/lib/markdownlint.jsonc README.md PLUGIN_OVERVIEW.md skills/super-agent/SKILL.md
 printf 'All project checks passed.\n'
