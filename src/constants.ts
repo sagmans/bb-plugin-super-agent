@@ -199,13 +199,12 @@ export const WORKER_TOOLS = [TOOL_REPORT] as const;
 
 /**
  * JSON Schema keywords left out of the schema a tool shows to the model; see
- * `advertised-schema.ts`. Each one only restricts a value, so the registered
- * zod schema enforces it on the call and the model loses no structure.
+ * `advertised-schema.ts`. Each one only limits a value, so the registered zod
+ * schema enforces it on the call and the model loses no structure. Keywords
+ * that can carry structure are judged by their value in that module.
  */
 export const ADVERTISED_DROPPED_KEYWORDS = [
   "$schema",
-  "additionalProperties",
-  "allOf",
   "pattern",
   "minLength",
   "maxLength",
@@ -214,9 +213,6 @@ export const ADVERTISED_DROPPED_KEYWORDS = [
   "minimum",
   "maximum",
 ] as const;
-/** Separates the property names in a hidden-parameter path such as `createIssue.priority`. */
-export const ADVERTISED_PATH_SEPARATOR = ".";
-export const JSON_SCHEMA_NULL_TYPE = "null";
 /**
  * Most characters a tool's description and advertised schema may hold
  * together. Antigravity 1.5.13 loaded stub tools of up to 655 characters
@@ -225,12 +221,6 @@ export const JSON_SCHEMA_NULL_TYPE = "null";
  * the smallest deferred size, because the harness publishes no number.
  */
 export const ADVERTISED_TOOL_BUDGET_CHARS = 560;
-/**
- * `createIssue` fields that dispatch accepts but does not advertise. The
- * routing rules never ask for them and the team's defaults cover both, so
- * naming them would only spend the size budget.
- */
-export const DISPATCH_HIDDEN_PARAMETERS = ["createIssue.priority", "createIssue.teamKey"] as const;
 
 /** Input bounds: keep agent-supplied text from flooding storage or prompts. */
 export const MAX_TITLE_LENGTH = 120;

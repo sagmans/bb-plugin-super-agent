@@ -10,24 +10,39 @@
  * them out. Every call still passes the registered zod schema, which keeps
  * each limit and answers a bad value with its own message.
  *
- * Used by `tool-guard.ts` and `tools.ts`, which hand the result to
- * `bb.agents.configure` as a per-tool schema override.
+ * Every agent tool is registered through `registerAdvertisedTool`, so a new
+ * tool cannot be registered without its compact schema. `tool-guard.ts` and
+ * `tools.ts` pass the returned selections to `bb.agents.configure`.
  */
 
+import type {
+  BbPluginApi,
+  PluginAgentToolContext,
+  PluginAgentToolRegistrationBase,
+  PluginAgentToolResult,
+  PluginAgentToolSelection,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import {
-  ADVERTISED_DROPPED_KEYWORDS,
-  ADVERTISED_PATH_SEPARATOR,
-  JSON_SCHEMA_NULL_TYPE,
-} from "./constants.ts";
+import { ADVERTISED_DROPPED_KEYWORDS } from "./constants.ts";
+import { ToolRegistrationError } from "./tool-registration-error.ts";
 
 type JsonObject = Record<string, unknown>;
 
-/** Keywords whose value is a map from a property name to its schema. */
-const PROPERTY_MAP_KEYWORD = "properties";
-const REQUIRED_KEYWORD = "required";
+/** Keywords whose value maps a name to a schema: the names are data, not keywords. */
+const SCHEMA_MAP_KEYWORDS: ReadonlySet<string> = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "$defs",
+  "definitions",
+]);
+/** Keywords whose value is data of the tool, not a schema, so it stays as written. */
+const DATA_KEYWORDS: ReadonlySet<string> = new Set(["default", "const", "enum", "examples"]);
 const ALTERNATIVES_KEYWORD = "anyOf";
+const INTERSECTION_KEYWORD = "allOf";
+const EXTRA_PROPERTIES_KEYWORD = "additionalProperties";
 const TYPE_KEYWORD = "type";
+const NULL_TYPE = "null";
 
 const dropped: ReadonlySet<string> = new Set(ADVERTISED_DROPPED_KEYWORDS);
 
@@ -36,15 +51,21 @@ function isObject(node: unknown): node is JsonObject {
 }
 
 function isNullSchema(node: unknown): boolean {
-  return isObject(node) && node[TYPE_KEYWORD] === JSON_SCHEMA_NULL_TYPE;
+  return isObject(node) && node[TYPE_KEYWORD] === NULL_TYPE;
 }
 
 /**
  * A value that may also be null reads as "this value, or leave it out" to a
- * model, and an optional property already says that. A single remaining
- * alternative therefore takes the place of the union.
+ * model. That holds because every nullable tool parameter is also optional;
+ * a required nullable parameter would lose its only way to say "none".
+ * zod writes the union as `anyOf` or as a list of types, by the constraints.
  */
-function withoutNullAlternative(node: JsonObject): JsonObject {
+function withoutNull(node: JsonObject): JsonObject {
+  const types = node[TYPE_KEYWORD];
+  if (Array.isArray(types)) {
+    const kept = types.filter((type) => type !== NULL_TYPE);
+    return kept.length === 1 ? { ...node, [TYPE_KEYWORD]: kept[0] } : node;
+  }
   const alternatives = node[ALTERNATIVES_KEYWORD];
   if (!Array.isArray(alternatives)) {
     return node;
@@ -58,14 +79,39 @@ function withoutNullAlternative(node: JsonObject): JsonObject {
   return { ...only, ...rest };
 }
 
-/** Property names are data, not keywords, so only their schemas are compacted. */
-function compactProperties(properties: unknown): unknown {
-  if (!isObject(properties)) {
-    return properties;
+function compactMap(map: unknown): unknown {
+  if (!isObject(map)) {
+    return map;
   }
-  return Object.fromEntries(
-    Object.entries(properties).map(([name, schema]) => [name, compact(schema)]),
-  );
+  return Object.fromEntries(Object.entries(map).map(([name, schema]) => [name, compact(schema)]));
+}
+
+/**
+ * Says if a keyword adds nothing the model needs. A closed object and a
+ * stack of value limits only restrict; an intersection or an open object
+ * with a value schema carries structure, and no tool may lose that silently.
+ */
+function isDroppable(keyword: string, value: unknown): boolean {
+  if (keyword === EXTRA_PROPERTIES_KEYWORD) {
+    return value === false;
+  }
+  if (keyword === INTERSECTION_KEYWORD) {
+    const members = Array.isArray(value) ? value.map(compact) : [value];
+    if (members.every((member) => isObject(member) && Object.keys(member).length === 0)) {
+      return true;
+    }
+    throw new ToolRegistrationError(
+      "A tool parameter uses an intersection that the advertised schema cannot express.",
+    );
+  }
+  return dropped.has(keyword);
+}
+
+function compactValue(keyword: string, value: unknown): unknown {
+  if (DATA_KEYWORDS.has(keyword)) {
+    return value;
+  }
+  return SCHEMA_MAP_KEYWORDS.has(keyword) ? compactMap(value) : compact(value);
 }
 
 function compact(node: unknown): unknown {
@@ -75,59 +121,46 @@ function compact(node: unknown): unknown {
   if (!isObject(node)) {
     return node;
   }
-  const entries = Object.entries(withoutNullAlternative(node))
-    .filter(([keyword]) => !dropped.has(keyword))
-    .map(([keyword, value]) => [
-      keyword,
-      keyword === PROPERTY_MAP_KEYWORD ? compactProperties(value) : compact(value),
-    ]);
+  const entries = Object.entries(withoutNull(node))
+    .filter(([keyword, value]) => !isDroppable(keyword, value))
+    .map(([keyword, value]) => [keyword, compactValue(keyword, value)]);
   return Object.fromEntries(entries);
 }
 
-/** Removes one property, named by its path from the root, and its required mark. */
-function hide(root: JsonObject, path: string): void {
-  const names = path.split(ADVERTISED_PATH_SEPARATOR);
-  const last = names.pop();
-  let owner: unknown = root;
-  for (const name of names) {
-    owner =
-      isObject(owner) && isObject(owner[PROPERTY_MAP_KEYWORD])
-        ? owner[PROPERTY_MAP_KEYWORD][name]
-        : undefined;
-  }
-  if (last === undefined || !isObject(owner) || !isObject(owner[PROPERTY_MAP_KEYWORD])) {
-    // A path that names nothing is a stale list entry; it must not pass in silence.
-    throw new Error(`Advertised schema has no property "${path}" to hide.`);
-  }
-  if (!(last in owner[PROPERTY_MAP_KEYWORD])) {
-    throw new Error(`Advertised schema has no property "${path}" to hide.`);
-  }
-  delete owner[PROPERTY_MAP_KEYWORD][last];
-  const required = owner[REQUIRED_KEYWORD];
-  if (Array.isArray(required)) {
-    owner[REQUIRED_KEYWORD] = required.filter((name) => name !== last);
-  }
-}
-
-/**
- * Builds the schema a tool advertises from the zod schema that validates it.
- * `hidden` names properties the tool accepts but does not offer, as paths
- * such as `createIssue.priority`.
- */
-function advertisedParameters(schema: z.ZodType, hidden: readonly string[] = []): JsonObject {
+/** Builds the schema a tool advertises from a zod schema. */
+function advertisedParameters(schema: z.ZodType): JsonObject {
   const advertised = compact(z.toJSONSchema(schema));
   if (!isObject(advertised)) {
-    throw new Error("A tool's parameter schema must be an object schema.");
-  }
-  for (const path of hidden) {
-    hide(advertised, path);
+    throw new ToolRegistrationError("A tool's parameter schema must be an object schema.");
   }
   return advertised;
 }
 
-/** The size a harness weighs when it decides how to load a tool. */
-function advertisedSize(description: string, parameters: unknown): number {
-  return description.length + JSON.stringify(parameters).length;
+/** A tool registration, plus the schema to show when it differs from the validating one. */
+type AdvertisedTool<Schema extends z.ZodType> = PluginAgentToolRegistrationBase & {
+  parameters: Schema;
+  /**
+   * Shown to the model in place of `parameters`. It must accept only calls
+   * that `parameters` accepts; it exists to leave out fields a tool takes
+   * but the instructions never ask for.
+   */
+  advertised?: z.ZodType;
+  execute: (
+    params: z.output<Schema>,
+    context: PluginAgentToolContext,
+  ) => PluginAgentToolResult | Promise<PluginAgentToolResult>;
+};
+
+/**
+ * Registers an agent tool and returns its selection for
+ * `bb.agents.configure`, which carries the compact schema to advertise.
+ */
+function registerAdvertisedTool<Schema extends z.ZodType>(
+  bb: BbPluginApi,
+  { advertised, ...tool }: AdvertisedTool<Schema>,
+): PluginAgentToolSelection {
+  bb.agents.registerTool(tool);
+  return { name: tool.name, parameters: advertisedParameters(advertised ?? tool.parameters) };
 }
 
-export { advertisedParameters, advertisedSize };
+export { type AdvertisedTool, registerAdvertisedTool };

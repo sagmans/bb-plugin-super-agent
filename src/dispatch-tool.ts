@@ -7,7 +7,6 @@
 import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
-  DISPATCH_HIDDEN_PARAMETERS,
   ISSUE_ID_EXAMPLE,
   ISSUE_ID_PATTERN,
   LINEAR_CREATE_DESCRIPTION_MAX_LENGTH,
@@ -98,6 +97,31 @@ const createIssueSchema = z.object({
     .optional(),
 });
 
+/** What a dispatch call may hold; every field's rule is in the orchestrator instructions. */
+const dispatchParameters = z.object({
+  title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
+  request: z.string().trim().min(1).max(MAX_REQUEST_LENGTH),
+  note: noteSchema.optional(),
+  projectId: z.string().trim().min(1).optional(),
+  newProjectName: z
+    .string()
+    .trim()
+    .regex(PROJECT_NAME_PATTERN, "Use a lowercase slug: a-z, 0-9 and -.")
+    .optional(),
+  issues: issuesListSchema.optional(),
+  createIssue: createIssueSchema.optional(),
+});
+
+/**
+ * The dispatch schema the model sees. It leaves out the `createIssue` fields
+ * that the routing rules never ask for and the team's defaults cover; naming
+ * them would only spend the size a harness loads directly. A call that gives
+ * them is still accepted.
+ */
+const advertisedDispatchParameters = dispatchParameters.extend({
+  createIssue: createIssueSchema.omit({ priority: true, teamKey: true }).optional(),
+});
+
 interface DispatchToolContext {
   bb: BbPluginApi;
   store: TicketStore;
@@ -140,21 +164,9 @@ function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSele
     // field, and a long description pushes the tool over the size a harness
     // loads directly (see `advertised-schema.ts`).
     description: "Hand one task to a new worker thread and return at once.",
-    hiddenParameters: DISPATCH_HIDDEN_PARAMETERS,
+    advertised: advertisedDispatchParameters,
     presentation: { label: { pending: "Dispatching ticket", completed: "Dispatched ticket" } },
-    parameters: z.object({
-      title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
-      request: z.string().trim().min(1).max(MAX_REQUEST_LENGTH),
-      note: noteSchema.optional(),
-      projectId: z.string().trim().min(1).optional(),
-      newProjectName: z
-        .string()
-        .trim()
-        .regex(PROJECT_NAME_PATTERN, "Use a lowercase slug: a-z, 0-9 and -.")
-        .optional(),
-      issues: issuesListSchema.optional(),
-      createIssue: createIssueSchema.optional(),
-    }),
+    parameters: dispatchParameters,
     async run(
       { title, request, note, projectId, newProjectName, issues, createIssue },
       { threadId },

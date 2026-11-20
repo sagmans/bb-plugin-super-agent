@@ -9,11 +9,9 @@
 
 import assert from "node:assert/strict";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
-import { advertisedSize } from "../src/advertised-schema.ts";
 import {
   ADVERTISED_DROPPED_KEYWORDS,
   ADVERTISED_TOOL_BUDGET_CHARS,
-  DISPATCH_HIDDEN_PARAMETERS,
   LINEAR_PRIORITY_MAX,
   MAX_TITLE_LENGTH,
   ORCHESTRATOR_TOOLS,
@@ -47,11 +45,34 @@ const DISPATCH_PARAMETERS = [
   "issues",
   "createIssue",
 ] as const;
+const PROPERTIES_KEYWORD = "properties";
 const CREATE_ISSUE_PARAMETERS = ["title", "description", "linearProject"] as const;
 /** One character more than a ticket title may hold. */
 const OVERLONG_TITLE = "x".repeat(MAX_TITLE_LENGTH + 1);
 /** A team key the registered schema refuses: keys are upper case. */
 const INVALID_TEAM_KEY = "not a key";
+const VALID_TEAM_KEY = "ASG";
+
+/** The size a harness weighs when it decides how to load a tool. */
+function advertisedSize(tool: AdvertisedTool): number {
+  return tool.description.length + JSON.stringify(tool.inputSchema).length;
+}
+
+/** Every keyword in a schema; a property name is data and does not count. */
+function keywordsOf(node: unknown): string[] {
+  if (Array.isArray(node)) {
+    return node.flatMap(keywordsOf);
+  }
+  if (typeof node !== "object" || node === null) {
+    return [];
+  }
+  return Object.entries(node).flatMap(([keyword, value]) => [
+    keyword,
+    ...(keyword === PROPERTIES_KEYWORD
+      ? Object.values(value as object).flatMap(keywordsOf)
+      : keywordsOf(value)),
+  ]);
+}
 
 async function advertisedTools(race: Race, threadId: string): Promise<AdvertisedTool[]> {
   const config = await race.harness.resolveAgentConfiguration(
@@ -69,17 +90,18 @@ async function everyToolFitsTheBudget(): Promise<void> {
   await race.dispatch("a");
   const orchestrator = await advertisedTools(race, ORCHESTRATOR_ID);
   const worker = await advertisedTools(race, workerId(1));
+  // A refused selection leaves a role with no tool, and the loop below would then prove nothing.
   assert.equal(orchestrator.length, ORCHESTRATOR_TOOLS.length);
   assert.equal(worker.length, WORKER_TOOLS.length);
   for (const tool of [...orchestrator, ...worker]) {
-    const size = advertisedSize(tool.description, tool.inputSchema);
+    const size = advertisedSize(tool);
     assert.ok(
       size <= ADVERTISED_TOOL_BUDGET_CHARS,
       `${tool.name} advertises ${size} characters; the limit is ${ADVERTISED_TOOL_BUDGET_CHARS}`,
     );
-    const text = JSON.stringify(tool.inputSchema);
+    const keywords = new Set(keywordsOf(tool.inputSchema));
     for (const keyword of ADVERTISED_DROPPED_KEYWORDS) {
-      assert.ok(!text.includes(`"${keyword}":`), `${tool.name} still advertises ${keyword}`);
+      assert.ok(!keywords.has(keyword), `${tool.name} still advertises ${keyword}`);
     }
   }
 }
@@ -98,7 +120,6 @@ async function dispatchKeepsItsRoutingParameters(): Promise<void> {
   );
   // The union with null is gone, so the model sees one plain type.
   assert.deepEqual(createIssue.linearProject, { type: "string" });
-  assert.equal(DISPATCH_HIDDEN_PARAMETERS.length > 0, true);
 }
 
 async function validationStillRefusesBadInput(): Promise<void> {
@@ -117,7 +138,7 @@ async function validationStillRefusesBadInput(): Promise<void> {
   const accepted = await race.dispatchRequest({
     title: "b",
     request: "Do b.",
-    createIssue: { title: "Track b", priority: LINEAR_PRIORITY_MAX, teamKey: "ASG" },
+    createIssue: { title: "Track b", priority: LINEAR_PRIORITY_MAX, teamKey: VALID_TEAM_KEY },
   });
   assert.equal(isToolError(accepted), false, textOf(accepted));
   assert.equal(race.workerSpawns().length, 1);

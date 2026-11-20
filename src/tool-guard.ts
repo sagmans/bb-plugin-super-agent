@@ -3,12 +3,13 @@
  * registered through `registerOrchestratorTool`, which verifies the calling
  * thread against the server-side orchestrator allowlist before the tool runs.
  * The check cannot be forgotten in a new tool, because a tool body never sees
- * the call until the check has passed.
+ * the call until the check has passed. Registration goes on through
+ * `registerAdvertisedTool`, which owns the schema the model sees.
  */
 
 import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
-import { advertisedParameters } from "./advertised-schema.ts";
+import { registerAdvertisedTool } from "./advertised-schema.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 
 const NOT_ORCHESTRATOR = "Only a Super Agent orchestrator thread may use this tool.";
@@ -31,8 +32,8 @@ interface OrchestratorCallContext {
 /** An orchestrator tool: the body returns the reply text, or throws a refusal. */
 type OrchestratorTool<Schema extends z.ZodType> = RegistrationBase & {
   parameters: Schema;
-  /** Paths of parameters the tool accepts but does not advertise; see `advertised-schema.ts`. */
-  hiddenParameters?: readonly string[];
+  /** Shown to the model in place of `parameters`; see `AdvertisedTool`. */
+  advertised?: z.ZodType;
   run: (input: z.output<Schema>, context: OrchestratorCallContext) => string | Promise<string>;
 };
 
@@ -61,14 +62,14 @@ function asToolError(cause: unknown): ToolResult {
  * Registers a tool only an authorized Super Agent thread may call. Authority
  * comes strictly from the server-side store and in-flight spawn nonce gate,
  * never from client-writable thread metadata. Returns the tool's selection
- * for `bb.agents.configure`, which carries the compact schema to advertise.
+ * for `bb.agents.configure`.
  */
 function registerOrchestratorTool<Schema extends z.ZodType>(
   bb: BbPluginApi,
   authorizer: OrchestratorAuthorizer,
-  { run, hiddenParameters, ...tool }: OrchestratorTool<Schema>,
+  { run, ...tool }: OrchestratorTool<Schema>,
 ): PluginAgentToolSelection {
-  bb.agents.registerTool({
+  return registerAdvertisedTool(bb, {
     ...tool,
     async execute(input: z.output<Schema>, { threadId }) {
       if (!authorizer.isAuthorizedThread(threadId)) {
@@ -81,7 +82,6 @@ function registerOrchestratorTool<Schema extends z.ZodType>(
       }
     },
   });
-  return { name: tool.name, parameters: advertisedParameters(tool.parameters, hiddenParameters) };
 }
 
 export { type OrchestratorAuthorizer, ok, refuse, registerOrchestratorTool };

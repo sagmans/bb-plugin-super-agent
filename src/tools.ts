@@ -10,7 +10,7 @@
 
 import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { advertisedParameters } from "./advertised-schema.ts";
+import { registerAdvertisedTool } from "./advertised-schema.ts";
 import {
   DEFAULT_PROJECTS_LISTED,
   MAX_DELIVERY_LENGTH,
@@ -35,6 +35,7 @@ import { REPORT_STATES } from "./ticket-model.ts";
 import { registerTicketTools } from "./ticket-tools.ts";
 import type { TicketStore } from "./tickets.ts";
 import { ok, refuse, registerOrchestratorTool } from "./tool-guard.ts";
+import { ToolRegistrationError } from "./tool-registration-error.ts";
 import { asData, noticeTag } from "./untrusted.ts";
 
 /** The settings the tools read; each is read at its use, because it can change while the plugin runs. */
@@ -101,7 +102,7 @@ const reportParameters = z.object({
 });
 
 function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgentToolSelection {
-  bb.agents.registerTool({
+  return registerAdvertisedTool(bb, {
     name: TOOL_REPORT,
     description:
       "Report this ticket's state to the Super Agent. Call it once before you end each turn.",
@@ -131,7 +132,6 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgent
       return ok("Report recorded. End your turn now.");
     },
   });
-  return { name: TOOL_REPORT, parameters: advertisedParameters(reportParameters) };
 }
 
 /** The tools each role may call, as selections that carry the compact schema to advertise. */
@@ -190,16 +190,14 @@ function selectionsFor(
   registered: readonly PluginAgentToolSelection[],
 ): PluginAgentToolSelection[] {
   const byName = new Map(registered.map((selection) => [selection.name, selection]));
-  if (byName.size !== names.length) {
-    throw new Error(`Registered tools do not match the role's tool list: ${names.join(", ")}.`);
+  const ordered = names.flatMap((name) => byName.get(name) ?? []);
+  if (ordered.length !== names.length || registered.length !== names.length) {
+    const found = registered.map((selection) => selection.name);
+    throw new ToolRegistrationError(
+      `A role lists the tools ${names.join(", ")}, but the registered ones are ${found.join(", ")}.`,
+    );
   }
-  return names.map((name) => {
-    const selection = byName.get(name);
-    if (selection === undefined) {
-      throw new Error(`Tool ${name} is in a role's tool list but was not registered.`);
-    }
-    return selection;
-  });
+  return ordered;
 }
 
 function registerTools(context: ToolContext): void {
