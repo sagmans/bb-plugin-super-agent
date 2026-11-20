@@ -5,6 +5,8 @@
  *   thread view (`thread/<id>`), dynamic page title, and Needs-you badge.
  * - Compact sidebar footer disclosure for starting a new hidden thread (without
  *   creating anything on click) and quick top-3 urgent ticket access.
+ * - "New Super Agent thread" palette command with a default shortcut, since
+ *   a button beside bb's New thread would mean replacing bb's navigation.
  * - Native worker thread surfaces: row metadata badges, context-card rows
  *   linking back to both the Triage Inbox and originating Super Agent thread,
  *   and Accept / Stop / Retry header actions.
@@ -26,6 +28,11 @@ import {
 } from "@/components/thread-surfaces.tsx";
 import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
+import {
+  NAVIGATOR_BRIDGE_OVERLAY_ID,
+  NavigatorBridge,
+  newThreadCommand,
+} from "@/lib/new-thread-command.ts";
 import { isSectionHidden } from "@/lib/section-visibility.ts";
 import { closeTicketAction, retryTicketAction } from "@/lib/thread-actions.ts";
 import {
@@ -111,6 +118,12 @@ const pluginApp = definePluginApp((app) => {
       section.open();
     }
   });
+
+  app.slots.experimental_appOverlay({
+    id: NAVIGATOR_BRIDGE_OVERLAY_ID,
+    component: NavigatorBridge,
+  });
+  app.commands.register(newThreadCommand);
 
   registerThreadSurfaces(app);
 
