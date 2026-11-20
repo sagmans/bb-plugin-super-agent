@@ -34,6 +34,55 @@ function isPlainEnter(event: TextareaKeyEvent): boolean {
   );
 }
 
+/** Title, defaults note, and the last action error above the composer form. */
+function ComposerIntro({ actionError }: { actionError: string | null }) {
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2 text-foreground">
+          <Icon name={SIDEBAR_SECTION_ICON} className="size-5 shrink-0" />
+          <h1 className="text-lg font-semibold tracking-tight">New Super Agent Thread</h1>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Uses your configured Super Agent defaults. A hidden thread starts only when you send.
+        </p>
+      </div>
+
+      {actionError === null ? null : (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {actionError}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Send hint and button; the hint changes while voice input is listening. */
+function ComposerFooter({
+  voiceActive,
+  submitting,
+  canSubmit,
+}: {
+  voiceActive: boolean;
+  submitting: boolean;
+  canSubmit: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+      <p id={COMPOSER_HINT_ID} className="text-xs text-muted-foreground">
+        {voiceActive ? "Listening for voice input…" : "Enter to send · Shift+Enter for newline"}
+      </p>
+      <Button type="submit" size="sm" variant="default" disabled={!canSubmit}>
+        <Icon name={SEND_ICON} className="size-3.5" />
+        <span>{submitting ? "Starting…" : "Send"}</span>
+      </Button>
+    </div>
+  );
+}
+
 function NewSessionComposer() {
   const navigate = useBbNavigate();
   const { createSession } = useTicketActions();
@@ -93,24 +142,7 @@ function NewSessionComposer() {
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto p-4 md:p-6">
       <div className="flex w-full max-w-2xl flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 text-foreground">
-            <Icon name={SIDEBAR_SECTION_ICON} className="size-5 shrink-0" />
-            <h1 className="text-lg font-semibold tracking-tight">New Super Agent Thread</h1>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Uses your configured Super Agent defaults. A hidden thread starts only when you send.
-          </p>
-        </div>
-
-        {actionError === null ? null : (
-          <p
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            {actionError}
-          </p>
-        )}
+        <ComposerIntro actionError={actionError} />
 
         <form
           ref={formRef}
@@ -135,17 +167,7 @@ function NewSessionComposer() {
             placeholder="Describe the task you want Super Agent to route…"
             className="min-h-24 w-full resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-            <p id={COMPOSER_HINT_ID} className="text-xs text-muted-foreground">
-              {voiceActive
-                ? "Listening for voice input…"
-                : "Enter to send · Shift+Enter for newline"}
-            </p>
-            <Button type="submit" size="sm" variant="default" disabled={!canSubmit}>
-              <Icon name={SEND_ICON} className="size-3.5" />
-              <span>{submitting ? "Starting…" : "Send"}</span>
-            </Button>
-          </div>
+          <ComposerFooter voiceActive={voiceActive} submitting={submitting} canSubmit={canSubmit} />
         </form>
       </div>
     </div>

@@ -181,6 +181,85 @@ function SessionListContent({
   );
 }
 
+/** The Triage Inbox entry with its Needs-you count. */
+function TriageInboxLink({
+  active,
+  needsYouCount,
+  onOpen,
+}: {
+  active: boolean;
+  needsYouCount: number;
+  onOpen: () => void;
+}) {
+  return (
+    <nav aria-label="Super Agent" className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-current={active ? "page" : undefined}
+        onClick={onOpen}
+        className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
+          active
+            ? "bg-state-active font-medium text-foreground"
+            : "text-foreground/90 hover:bg-state-hover hover:text-foreground"
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon name={INBOX_ICON} className="size-4 shrink-0" />
+          <span className="truncate">Triage Inbox</span>
+        </span>
+        {needsYouCount === 0 ? null : (
+          <span className="shrink-0 rounded-full border border-border bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+            {needsYouCount}
+          </span>
+        )}
+      </button>
+    </nav>
+  );
+}
+
+/** Inputs of the Active / Archived toggle and title filter. */
+interface SessionFiltersProps {
+  bucket: SessionBucket;
+  activeCount: number;
+  archivedCount: number;
+  search: string;
+  onSelectActive: () => void;
+  onSelectArchived: () => void;
+  onSearch: (event: InputChangeEvent) => void;
+}
+
+/** Active / Archived bucket toggle and the thread title filter. */
+function SessionFilters(props: SessionFiltersProps) {
+  const { bucket, activeCount, archivedCount, search, onSelectActive, onSelectArchived, onSearch } =
+    props;
+  const showsActive = bucket === "active";
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+      <fieldset className="m-0 grid grid-cols-2 gap-1 border-0 p-0">
+        <legend className="sr-only">Super Agent thread status filter</legend>
+        <BucketButton
+          pressed={showsActive}
+          label={`Active (${activeCount})`}
+          onSelect={onSelectActive}
+        />
+        <BucketButton
+          pressed={!showsActive}
+          label={`Archived (${archivedCount})`}
+          onSelect={onSelectArchived}
+        />
+      </fieldset>
+      <Input
+        aria-label="Search Super Agent threads"
+        type="search"
+        value={search}
+        onChange={onSearch}
+        placeholder="Filter threads…"
+        className="h-7 w-full text-xs"
+      />
+    </div>
+  );
+}
+
 function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   const navigate = useBbNavigate();
   const route = parseSuperAgentRoute(subPath);
@@ -249,60 +328,21 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
         <span className="truncate">New Super Agent Thread</span>
       </Button>
 
-      <nav aria-label="Super Agent" className="flex flex-col gap-1">
-        <button
-          type="button"
-          aria-current={route.kind === "inbox" ? "page" : undefined}
-          onClick={openInbox}
-          className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
-            route.kind === "inbox"
-              ? "bg-state-active font-medium text-foreground"
-              : "text-foreground/90 hover:bg-state-hover hover:text-foreground"
-          }`}
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Icon name={INBOX_ICON} className="size-4 shrink-0" />
-            <span className="truncate">Triage Inbox</span>
-          </span>
-          {needsYouCount === 0 ? null : (
-            <span className="shrink-0 rounded-full border border-border bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-              {needsYouCount}
-            </span>
-          )}
-        </button>
-      </nav>
+      <TriageInboxLink
+        active={route.kind === "inbox"}
+        needsYouCount={needsYouCount}
+        onOpen={openInbox}
+      />
 
-      <div className="flex flex-col gap-1.5 border-t border-border pt-2">
-        <fieldset className="m-0 grid grid-cols-2 gap-1 border-0 p-0">
-          <legend className="sr-only">Super Agent thread status filter</legend>
-          <Button
-            size="sm"
-            variant={bucket === "active" ? "secondary" : "ghost"}
-            aria-pressed={bucket === "active"}
-            className="h-7 px-2 text-xs"
-            onClick={selectActive}
-          >
-            Active ({activeSessions.length})
-          </Button>
-          <Button
-            size="sm"
-            variant={bucket === "archived" ? "secondary" : "ghost"}
-            aria-pressed={bucket === "archived"}
-            className="h-7 px-2 text-xs"
-            onClick={selectArchived}
-          >
-            Archived ({archivedSessions.length})
-          </Button>
-        </fieldset>
-        <Input
-          aria-label="Search Super Agent threads"
-          type="search"
-          value={search}
-          onChange={handleSearch}
-          placeholder="Filter threads…"
-          className="h-7 w-full text-xs"
-        />
-      </div>
+      <SessionFilters
+        bucket={bucket}
+        activeCount={activeSessions.length}
+        archivedCount={archivedSessions.length}
+        search={search}
+        onSelectActive={selectActive}
+        onSelectArchived={selectArchived}
+        onSearch={handleSearch}
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SessionListContent
@@ -316,6 +356,30 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
         />
       </div>
     </div>
+  );
+}
+
+/** One Active / Archived toggle; pressed shows the bucket on screen. */
+function BucketButton({
+  pressed,
+  label,
+  onSelect,
+}: {
+  pressed: boolean;
+  label: string;
+  onSelect: () => void;
+}) {
+  const variant = pressed ? "secondary" : "ghost";
+  return (
+    <Button
+      size="sm"
+      variant={variant}
+      aria-pressed={pressed}
+      className="h-7 px-2 text-xs"
+      onClick={onSelect}
+    >
+      {label}
+    </Button>
   );
 }
 
