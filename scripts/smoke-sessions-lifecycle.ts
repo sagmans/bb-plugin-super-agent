@@ -19,6 +19,9 @@ import {
   CLI_COMMAND_STATUS,
   CLI_COMMAND_UNARCHIVE,
   CLI_JSON_FLAG,
+  LEGACY_CONCEAL_CHECKED_LOG,
+  SESSION_VISIBILITY_HIDDEN,
+  SESSION_VISIBILITY_VISIBLE,
   STATE_KV_KEY,
 } from "../src/constants.ts";
 import type { InboxState } from "../src/rpc.ts";
@@ -43,13 +46,11 @@ import {
   runSteps,
   type Step,
   textOf,
+  waitUntil,
 } from "./smoke-support.ts";
 import { DELIVERY, reportAndEndTurn } from "./smoke-ticket-steps.ts";
 
 const LEGACY_ORCHESTRATOR_ID = "thr_legacy_single_chat";
-/** Poll budget for the un-awaited load-time conceal pass against the fake host. */
-const CONCEAL_POLL_MS = 5;
-const CONCEAL_POLL_ATTEMPTS = 200;
 const SECOND_SESSION_ID = "thr_session_second";
 const THIRD_SESSION_ID = "thr_session_third";
 const PERSONAL_PROJECT_ID = "proj_lifecycle_personal";
@@ -231,32 +232,24 @@ function threadFixture(fields: { visibility: string; pinnedAt: number | null; de
   });
 }
 
-/** Polls until `ready` holds, so the un-awaited load-time pass is observed without a fixed sleep. */
-async function eventually(ready: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < CONCEAL_POLL_ATTEMPTS && !ready(); attempt += 1) {
-    // biome-ignore lint/performance/noAwaitInLoops: polling must wait between checks.
-    await pause(CONCEAL_POLL_MS);
-  }
-}
-
 /** A pre-upgrade chat was a visible, pinned bb thread; load must hide and unpin it, and only it. */
 async function loadConcealsOnlyTheLegacyPinnedThread(): Promise<void> {
   const { bb, harness } = makeLifecycleHost({
-    get: threadFixture({ visibility: "visible", pinnedAt: LEGACY_TIMESTAMP }),
+    get: threadFixture({ visibility: SESSION_VISIBILITY_VISIBLE, pinnedAt: LEGACY_TIMESTAMP }),
     update: () => ({}),
     unpin: () => ({}),
   });
   try {
     await bb.storage.kv.set(STATE_KV_KEY, migratedStateWithNewSession());
     await pluginWith({ noticeCoalesceMs: 0 })(bb);
-    await eventually(() => harness.sdk.callsTo("threads.update").length > 0);
+    await waitUntil(() => concealChecked(harness), "legacy conceal check");
     assert.equal(threadCalls(harness, "threads.unpin", LEGACY_ORCHESTRATOR_ID), 1);
     const updates = harness.sdk.callsTo("threads.update") as [
       { threadId: string; visibility?: string },
     ][];
     assert.deepEqual(
       updates.map(([args]) => args),
-      [{ threadId: LEGACY_ORCHESTRATOR_ID, visibility: "hidden" }],
+      [{ threadId: LEGACY_ORCHESTRATOR_ID, visibility: SESSION_VISIBILITY_HIDDEN }],
     );
     assert.equal(threadCalls(harness, "threads.get", SECOND_SESSION_ID), 0);
   } finally {
@@ -267,13 +260,13 @@ async function loadConcealsOnlyTheLegacyPinnedThread(): Promise<void> {
 /** A legacy chat already hidden needs no change; one bb deleted is dropped from the store. */
 async function loadSkipsHiddenAndDropsDeletedLegacyThread(): Promise<void> {
   const hidden = makeLifecycleHost({
-    get: threadFixture({ visibility: "hidden", pinnedAt: null }),
+    get: threadFixture({ visibility: SESSION_VISIBILITY_HIDDEN, pinnedAt: null }),
   });
   try {
     await hidden.bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
     await pluginWith({ noticeCoalesceMs: 0 })(hidden.bb);
-    await eventually(() => hidden.harness.sdk.callsTo("threads.get").length > 0);
-    await pause(CONCEAL_POLL_MS);
+    await waitUntil(() => concealChecked(hidden.harness), "hidden legacy conceal check");
+    assert.equal(threadCalls(hidden.harness, "threads.get", LEGACY_ORCHESTRATOR_ID), 1);
     assert.equal(hidden.harness.sdk.callsTo("threads.update").length, 0);
     assert.equal(hidden.harness.sdk.callsTo("threads.unpin").length, 0);
   } finally {
@@ -281,25 +274,30 @@ async function loadSkipsHiddenAndDropsDeletedLegacyThread(): Promise<void> {
   }
 
   const deleted = makeLifecycleHost({
-    get: threadFixture({ visibility: "visible", pinnedAt: LEGACY_TIMESTAMP, deleted: true }),
+    get: threadFixture({
+      visibility: SESSION_VISIBILITY_VISIBLE,
+      pinnedAt: LEGACY_TIMESTAMP,
+      deleted: true,
+    }),
   });
   try {
     await deleted.bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
     await pluginWith({ noticeCoalesceMs: 0 })(deleted.bb);
-    const sessionsLeft = async () =>
-      ((await deleted.harness.callRpc("inbox_state", null)) as InboxState).sessions.length;
-    for (let attempt = 0; attempt < CONCEAL_POLL_ATTEMPTS; attempt += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: polling must wait between checks.
-      if ((await sessionsLeft()) === 0) {
-        break;
-      }
-      await pause(CONCEAL_POLL_MS);
-    }
-    assert.equal(await sessionsLeft(), 0);
+    await waitUntil(
+      async () =>
+        ((await deleted.harness.callRpc("inbox_state", null)) as InboxState).sessions.length === 0,
+      "deleted legacy session dropped",
+    );
     assert.equal(deleted.harness.sdk.callsTo("threads.update").length, 0);
+    assert.equal(deleted.harness.sdk.callsTo("threads.unpin").length, 0);
   } finally {
     await deleted.harness.dispose();
   }
+}
+
+/** True once the load-time pass logged its check of the legacy chat. */
+function concealChecked(harness: { logEntries: readonly { message: string }[] }): boolean {
+  return harness.logEntries.some((entry) => entry.message.startsWith(LEGACY_CONCEAL_CHECKED_LOG));
 }
 
 async function archiveTransientErrorPreservesNoticesAndBackoffStopsOnArchive(): Promise<void> {

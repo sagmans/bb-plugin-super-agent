@@ -8,6 +8,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { RetryPolicy } from "./backoff.ts";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
+  LEGACY_CONCEAL_CHECKED_LOG,
   MAX_MESSAGE_LENGTH,
   ORCHESTRATOR_BOOT_PROMPT,
   ORCHESTRATOR_TITLE,
@@ -29,6 +30,9 @@ import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { withoutKey } from "./untrusted.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
+
+/** A thread as bb's SDK returns it; the SDK does not export this type by name. */
+type BbThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
 
 /** What the plugin entry decides for the orchestrator. */
 interface OrchestratorSettings {
@@ -208,7 +212,7 @@ class Orchestrator {
       return;
     }
     try {
-      const thread = await this.probeSession(threadId);
+      const thread = await this.liveThreadOrDrop(threadId);
       if (thread === null) {
         return;
       }
@@ -220,11 +224,8 @@ class Orchestrator {
       if (wasVisible) {
         await this.bb.sdk.threads.update({ threadId, visibility: SESSION_VISIBILITY_HIDDEN });
       }
-      if (wasVisible || wasPinned) {
-        this.bb.log.info(
-          withFields("legacy super agent session concealed", { threadId, wasVisible, wasPinned }),
-        );
-      }
+      // Logged even with nothing to change: one line per load is the record that the check ran.
+      this.bb.log.info(withFields(LEGACY_CONCEAL_CHECKED_LOG, { threadId, wasVisible, wasPinned }));
     } catch (cause) {
       this.bb.log.warn(
         withFields("legacy super agent session conceal failed", {
@@ -349,20 +350,20 @@ class Orchestrator {
 
   /** Verifies one stored active session against bb, reconciling archived or deleted drift. */
   private async syncLiveCandidate(threadId: string): Promise<boolean> {
-    let thread: Awaited<ReturnType<Orchestrator["probeSession"]>>;
     try {
-      thread = await this.probeSession(threadId);
+      const thread = await this.liveThreadOrDrop(threadId);
+      if (thread === null) {
+        return false;
+      }
+      if (thread.archivedAt === null) {
+        return true;
+      }
+      await this.onArchived(threadId);
+      return false;
     } catch (cause) {
+      // A refusal lets the caller retry; a failed lookup or reconcile write never orphans history.
       throw new SupervisorError("Could not look up the Super Agent thread. Try again.", { cause });
     }
-    if (thread === null) {
-      return false;
-    }
-    if (thread.archivedAt === null) {
-      return true;
-    }
-    await this.onArchived(threadId);
-    return false;
   }
 
   /**
@@ -370,7 +371,7 @@ class Orchestrator {
    * it or no longer has it. Returns null in that case. Other failures throw so
    * a transient error never orphans history.
    */
-  private async probeSession(threadId: string) {
+  private async liveThreadOrDrop(threadId: string): Promise<BbThread | null> {
     try {
       const thread = await this.bb.sdk.threads.get({ threadId });
       if (thread.deletedAt === null) {

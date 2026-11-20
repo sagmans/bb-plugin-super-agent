@@ -266,6 +266,10 @@ export const MAX_SESSION_TICKETS_INDEX = 20;
 export const MAX_SESSION_RECENT_CLOSED_INDEX = 10;
 /** Hidden bb thread visibility so Super Agent chats live inside the plugin panel, not the main thread list. */
 export const SESSION_VISIBILITY_HIDDEN = "hidden" as const;
+/** bb thread visibility of the pre-upgrade single Super Agent chat, which the load pass hides. */
+export const SESSION_VISIBILITY_VISIBLE = "visible" as const;
+/** Log message of the load-time legacy-chat check; smoke scenarios wait on it. */
+export const LEGACY_CONCEAL_CHECKED_LOG = "legacy super agent session checked";
 /** Maximum length of a derived session title shown in the Super Agent sidebar and page header. */
 export const MAX_SESSION_TITLE_LENGTH = 80;
 /** Archived sessions beyond this count are pruned from storage, oldest update first. */
