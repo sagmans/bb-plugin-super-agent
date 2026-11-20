@@ -16,33 +16,27 @@ import {
   threadCalls,
 } from "./smoke-race-queries.ts";
 import { FIRST_TICKET_ID, isToolError, runSteps, type Step, textOf } from "./smoke-support.ts";
-import { DELIVERY, followUp, reportAndEndTurn } from "./smoke-ticket-steps.ts";
+import {
+  closeByUser,
+  DONE,
+  followUp,
+  IN_REVIEW,
+  READY_TO_REVIEW,
+  readyTicket as readyIssueTicket,
+  reportAndEndTurn,
+} from "./smoke-ticket-steps.ts";
 
 const TRACKING_ON = { linearTracking: true };
 const ISSUE = "ASG-601";
-/** A team's own column name; it must reach the user but never the worker's prompt. */
-const IN_REVIEW: LinearIssueState = { name: "In Review", type: "started" };
-const DONE: LinearIssueState = { name: "Done", type: "completed" };
 const CANCELED: LinearIssueState = { name: "Won't do", type: "canceled" };
-const READY_TO_REVIEW = { state: "ready", summary: "Shipped.", delivery: DELIVERY };
 const ARCHIVE = "threads.archive";
 const WORKER = workerId(1);
 
 /** A ticket linked to `ISSUE` whose worker reported a result to review. */
-async function readyTicket(settings: Record<string, unknown> = TRACKING_ON): Promise<Race> {
-  const race = await startRace({ maxWorkers: SPARE_SLOTS, settings });
-  const dispatched = await race.dispatchRequest({
-    title: "Fix login",
-    request: "Fix the login loop.",
-    issues: [ISSUE],
-  });
-  assert.equal(isToolError(dispatched), false, textOf(dispatched));
-  await reportAndEndTurn(race, READY_TO_REVIEW);
-  assert.deepEqual(await openStages(race.harness), { [FIRST_TICKET_ID]: "ready" });
-  return race;
-}
+const readyTicket = (settings: Record<string, unknown> = TRACKING_ON) =>
+  readyIssueTicket(ISSUE, settings);
 
-/** What the inbox learns from one close request. */
+/** The one field of the close answer that a step expects to be true. */
 type CloseOutcome = "closed" | "accepted";
 
 /**
@@ -50,12 +44,8 @@ type CloseOutcome = "closed" | "accepted";
  * the inbox buttons call, checked against the outcome the RPC reports.
  */
 async function accept(race: Race, expected: CloseOutcome, force = false): Promise<void> {
-  const result = (await race.harness.callRpc("ticket_close", {
-    ticketId: FIRST_TICKET_ID,
-    force,
-  })) as { closed: boolean; accepted: boolean };
   assert.deepEqual(
-    result,
+    await closeByUser(race, FIRST_TICKET_ID, force),
     { closed: expected === "closed", accepted: expected === "accepted" },
     "the RPC reported the wrong outcome",
   );

@@ -61,9 +61,11 @@ class ArchivedWorkers {
   /**
    * bb says a thread is archived: an event, or a lookup at load. The
    * worker of an open ticket closes that ticket as the Close button does,
-   * without a notice, once the archive can no longer be undone; a later
-   * message resumes it. The plugin's own archive of a released worker
-   * finds its ticket closed already and changes nothing.
+   * once the archive can no longer be undone; a later message resumes
+   * it. The close sends no notice, unless it was its thread's last open
+   * ticket (see `Supervisor.promptIdleOwner`). The plugin's own archive
+   * of a released worker finds its ticket closed already and changes
+   * nothing.
    */
   async check(threadId: string): Promise<void> {
     const ticket = this.store.openTicketByWorker(threadId);

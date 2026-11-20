@@ -62,6 +62,20 @@ The idea comes from
    Cmd+Shift+A (Ctrl+Shift+A) in the open thread.
    Restore them at any time with **Restore** or `bb super-agent unarchive`,
    or simply send a follow-up in an archived thread to reactivate it.
+   - A Super Agent thread also archives itself. When the last open ticket
+     of a thread closes (**Accept**, **Stop**, **Close anyway**, an
+     archived worker thread, or a result that closes itself), the plugin
+     asks that thread to check its chat. The thread archives itself when
+     nothing else is pending, and asks you first when it cannot tell.
+     Restore it as any archived thread.
+   - The plugin itself never decides the archive. Its part is the safety
+     rule: a thread cannot archive itself while one of its tickets is
+     open, and it cannot archive another thread.
+   - A `dropped` ticket stays silent, and `inbox-only` mode spends no chat
+     turn, so neither asks the thread. Archive such a thread manually.
+   - When you resume a closed ticket whose thread is archived, the thread
+     comes back, so the result of the resumed work reaches it. A thread
+     that dispatches a ticket also comes back, also after your own archive.
 8. A later message about a closed ticket resumes it with the same worker,
    so the work continues with the context it has. bb removes the worktree
    of a released worker; the resume restores it first. A worker that
@@ -464,6 +478,12 @@ Last, it runs the retry, stateless router, and coalescing cases:
   workers without waking the router;
 - burst completions fold into one digest notice, `inbox-only` sends zero chat
   turns, and slow notice delivery never delays draining queued tickets;
+- the close of a thread's last open ticket asks that thread to check
+  whether it is finished, any other close of yours stays silent and keeps
+  a notice that waits, the thread archives only itself, Undo, a follow-up,
+  a resumed ticket or a new dispatch brings it back, and a thread with an
+  open ticket is never archived, also when the ticket opens during the
+  archive;
 - Linear-first dispatch attaches existing issues or creates missing ones (in
   a matched project or No Project), skips creation for quick everyday questions,
   supports multi-issue keys and Linear-ID lookups with fail-closed ambiguity

@@ -8,6 +8,10 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { RetryPolicy } from "./backoff.ts";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
 import {
+  ARCHIVE_NOT_ACTIVE_TEXT,
+  ARCHIVE_THREAD_GONE_TEXT,
+  archiveRefusedText,
+  archiveRevertFailedText,
   LEGACY_CONCEAL_CHECKED_LOG,
   MAX_MESSAGE_LENGTH,
   ORCHESTRATOR_BOOT_PROMPT,
@@ -28,7 +32,7 @@ import { personalProjectOf } from "./personal-project.ts";
 import { type SessionAttachment, withoutKeyInLabels } from "./session-attachments.ts";
 import { deriveSessionTitle, type SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
-import type { Ticket } from "./ticket-model.ts";
+import { type Ticket, ticketLabel } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { withoutKey } from "./untrusted.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
@@ -177,6 +181,11 @@ class Orchestrator {
 
   /** Manually archives a Super Agent thread in bb first so transient errors keep notices intact. */
   async archiveSession(threadId: string): Promise<void> {
+    await this.archiveInBb(threadId);
+  }
+
+  /** `archiveSession`, and whether bb still had the thread; a gone thread loses its session instead. */
+  private async archiveInBb(threadId: string): Promise<"archived" | "gone"> {
     if (this.store.session(threadId) === undefined) {
       throw new SupervisorError("Super Agent thread not found.");
     }
@@ -185,7 +194,7 @@ class Orchestrator {
     } catch (cause) {
       if (isThreadGone(cause)) {
         await this.onDeleted(threadId);
-        return;
+        return "gone";
       }
       throw new SupervisorError(`Could not archive Super Agent thread: ${reasonOf(cause)}`, {
         cause,
@@ -193,6 +202,60 @@ class Orchestrator {
     }
     await this.onArchived(threadId);
     this.bb.log.info(withFields("super agent session archived", { threadId }));
+    return "archived";
+  }
+
+  /**
+   * A Super Agent thread archives itself, after a close left it with no
+   * open ticket. The thread judges whether anything else is pending; this
+   * is the part that judgment cannot override: a thread that still
+   * answers for an open ticket stays active, because an archived thread
+   * gets no notices. The caller passes the id of the calling thread, so
+   * no thread can archive another. The user's own archive (button,
+   * shortcut, CLI) does not come through here and keeps its free choice.
+   */
+  async archiveOwnSession(threadId: string): Promise<void> {
+    if (!this.store.isActiveSession(threadId)) {
+      throw new SupervisorError(ARCHIVE_NOT_ACTIVE_TEXT);
+    }
+    this.refuseArchiveWithOpenTickets(threadId, "before");
+    if ((await this.archiveInBb(threadId)) === "gone") {
+      throw new SupervisorError(ARCHIVE_THREAD_GONE_TEXT);
+    }
+    try {
+      // bb's archive takes time, and a ticket can open in it (a resume
+      // from the inbox, a dispatch in the same turn). One that opens
+      // later brings the thread back itself, through `reviveSession`.
+      this.refuseArchiveWithOpenTickets(threadId, "after");
+    } catch (refusal) {
+      await this.revertOwnArchive(threadId);
+      throw refusal;
+    }
+    this.bb.log.info(withFields("super agent session archived itself", { threadId }));
+  }
+
+  /**
+   * A ticket opened (a resume, a dispatch) whose Super Agent thread is
+   * archived. The thread comes back, or the result of that work would
+   * reach nobody: an archived thread gets no notices. A thread that
+   * cannot come back (deleted, or bb refuses) must not fail the caller,
+   * whose ticket already exists; it stays visible in the Triage Inbox.
+   */
+  async reviveSession(threadId: string): Promise<void> {
+    const session = this.store.session(threadId);
+    if (session === undefined || this.store.isActiveSession(threadId)) {
+      return;
+    }
+    try {
+      await this.unarchiveSession(threadId);
+    } catch (cause) {
+      this.bb.log.warn(
+        withFields("super agent session not restored for an opened ticket", {
+          threadId,
+          cause: reasonOf(cause),
+        }),
+      );
+    }
   }
 
   /** Restores an archived Super Agent thread in bb and returns it to the Active list. */
@@ -311,6 +374,15 @@ class Orchestrator {
     return this.outbox.enqueue(ticket, note);
   }
 
+  /**
+   * Tells a ticket's Super Agent thread that the user closed its last
+   * open ticket, so the thread can decide to archive itself. The outbox
+   * sends nothing when the thread has an open ticket at delivery.
+   */
+  notifyIfIdle(ticket: Ticket, note: string): Promise<void> {
+    return this.outbox.enqueueIfIdle(ticket, note);
+  }
+
   /** Reads token usage only for a registered Super Agent thread (defaulting to latest active). */
   readContext(threadId?: string): Promise<OrchestratorContextView | null> {
     const targetId = threadId ?? this.store.orchestratorThreadId;
@@ -331,6 +403,47 @@ class Orchestrator {
     }
     await this.context.apply(targetId, action);
     return targetId;
+  }
+
+  /**
+   * Takes back a self-archive that a newly opened ticket made wrong. When
+   * bb refuses, the thread stays archived with an open ticket, the one
+   * state the safety rule exists to prevent; nothing here can repair it,
+   * so the failure names that state for the log and for the user.
+   */
+  private async revertOwnArchive(threadId: string): Promise<void> {
+    try {
+      await this.unarchiveSession(threadId);
+    } catch (cause) {
+      const open = this.store.openTicketsOwnedBy(threadId);
+      this.bb.log.error(
+        withFields("super agent self-archive not reverted", {
+          threadId,
+          open: open.map((ticket) => ticket.id).join(","),
+          cause: reasonOf(cause),
+        }),
+      );
+      throw new SupervisorError(
+        archiveRevertFailedText(open.map(ticketLabel).join(", "), reasonOf(cause)),
+        { cause },
+      );
+    }
+  }
+
+  /** The safety check of `archiveOwnSession`; `phase` tells the two checks apart in the log. */
+  private refuseArchiveWithOpenTickets(threadId: string, phase: "before" | "after"): void {
+    const open = this.store.openTicketsOwnedBy(threadId);
+    if (open.length === 0) {
+      return;
+    }
+    this.bb.log.warn(
+      withFields("super agent self-archive refused: open tickets", {
+        threadId,
+        phase,
+        open: open.map((ticket) => ticket.id).join(","),
+      }),
+    );
+    throw new SupervisorError(archiveRefusedText(open.map(ticketLabel).join(", ")));
   }
 
   private async personalProjectId(): Promise<string> {

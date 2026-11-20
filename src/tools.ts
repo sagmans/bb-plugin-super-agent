@@ -12,6 +12,7 @@ import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { registerAdvertisedTool } from "./advertised-schema.ts";
 import {
+  ARCHIVED_SELF_TEXT,
   DEFAULT_PROJECTS_LISTED,
   MAX_DELIVERY_LENGTH,
   MAX_PROJECT_QUERY_LENGTH,
@@ -21,6 +22,7 @@ import {
   ORCHESTRATOR_TOOLS,
   ROLE_WORKER,
   TICKET_ID_PATTERN,
+  TOOL_ARCHIVE_SELF,
   TOOL_PROJECTS,
   TOOL_REPORT,
   UNKNOWN_TICKET_ID,
@@ -84,6 +86,29 @@ function registerProjectsTool({ bb, store, orchestrator }: ToolContext): PluginA
         lines.push(`Showing ${projects.length} of ${total} projects. Pass query to narrow down.`);
       }
       return lines.join("\n");
+    },
+  });
+}
+
+/**
+ * Lets a Super Agent thread archive itself once its tickets are closed.
+ * It takes no thread id: the target is always the calling thread, which
+ * `registerOrchestratorTool` has already checked against server-side
+ * state, so a thread cannot archive another one. The open-ticket refusal
+ * lives in `Orchestrator.archiveOwnSession`.
+ */
+function registerArchiveSelfTool({ bb, orchestrator }: ToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
+    name: TOOL_ARCHIVE_SELF,
+    description:
+      "Archive this Super Agent thread, and only this one, when it has no open tickets and nothing else is pending in this chat. It is refused while a ticket is open. The user can undo it, and a later message here brings the thread back.",
+    presentation: {
+      label: { pending: "Archiving this thread", completed: "Archived this thread" },
+    },
+    parameters: z.object({}),
+    async run(_input, { threadId }) {
+      await orchestrator.archiveOwnSession(threadId);
+      return ARCHIVED_SELF_TEXT;
     },
   });
 }
@@ -209,6 +234,7 @@ function registerTools(context: ToolContext): void {
     registerProjectsTool(context),
     registerDispatchTool(context),
     ...registerTicketTools(context),
+    registerArchiveSelfTool(context),
   ]);
   const worker = selectionsFor(WORKER_TOOLS, [registerReportTool(context)]);
   registerToolSelection(context, { orchestrator, worker });

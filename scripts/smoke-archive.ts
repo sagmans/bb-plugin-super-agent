@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { SESSION_IDLE_PROMPT } from "../src/constants.ts";
 import {
   ARCHIVED_LONG_AGO,
   disposeRaces,
@@ -93,11 +94,11 @@ async function archivedWorkerClosesItsTicket(): Promise<void> {
     1,
     "the worker kept running",
   );
-  assert.equal(
-    orchestratorMessages(race.harness).length,
-    noticesBefore,
-    "the user's own close took the user's attention",
-  );
+  // The close of a thread's last ticket asks that thread whether it is
+  // finished; smoke-self-archive.ts shows that any other close stays silent.
+  const notices = orchestratorMessages(race.harness).slice(noticesBefore);
+  assert.equal(notices.length, 1, "the last ticket's close sent more than its one request");
+  assert.ok(notices[0]?.includes(SESSION_IDLE_PROMPT), "the thread was not asked to check");
   archivedAt = null;
   const resumed = await followUp(race, "Port 8080.");
   assert.equal(isToolError(resumed), false, textOf(resumed));

@@ -155,9 +155,25 @@ class TicketStore {
     return this.state.sessions.some((candidate) => candidate.threadId === threadId);
   }
 
-  /** Tickets dispatched by one Super Agent session (both open and closed). */
+  /** Tickets one Super Agent session answers for (both open and closed); see `ownerThreadId`. */
   ticketsForSession(threadId: string): readonly Ticket[] {
-    return this.state.tickets.filter((ticket) => ticket.orchestratorThreadId === threadId);
+    return this.state.tickets.filter((ticket) => this.ownerThreadId(ticket) === threadId);
+  }
+
+  /**
+   * The Super Agent thread that answers for a ticket: the one that
+   * dispatched it, or the migrated pre-upgrade chat for a ticket from
+   * before sessions. Notices, the thread's own ticket index and the
+   * self-archive check share this one rule, so a thread is asked about
+   * exactly the tickets that it sees and that block it.
+   */
+  ownerThreadId(ticket: Pick<Ticket, "orchestratorThreadId">): string | null {
+    return ticket.orchestratorThreadId ?? this.legacySessionId();
+  }
+
+  /** The open tickets a Super Agent thread answers for; while any exists, it must stay active. */
+  openTicketsOwnedBy(threadId: string): readonly Ticket[] {
+    return this.ticketsForSession(threadId).filter(isOpen);
   }
 
   /** The secret part of the notice tag. */

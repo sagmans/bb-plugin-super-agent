@@ -53,7 +53,10 @@ A worker reports once at the end of each turn (`ready`, `question`, `blocked`,
 Agent thread. By default, burst completions coalesce per thread (`batched`),
 or you can silence chat notices completely (`inbox-only`) and triage from the
 inbox. Archived Super Agent threads stay quiet until restored manually or
-woken by a follow-up message. Answering a worker from the inbox goes straight
+woken by a follow-up message. When the last open ticket of a thread closes,
+the plugin asks that thread to check its chat: it archives itself when
+nothing else is pending and asks you when it cannot tell. A thread with an
+open ticket never archives itself. Answering a worker from the inbox goes straight
 to the worker thread without spending a router turn.
 
 A limit (`8` by default) controls concurrent workers while extra tickets wait

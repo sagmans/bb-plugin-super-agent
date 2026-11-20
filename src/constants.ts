@@ -199,6 +199,8 @@ export const TOOL_CLOSE = "super_agent_close";
 export const TOOL_RETRY = "super_agent_retry";
 export const TOOL_PROJECTS = "super_agent_projects";
 export const TOOL_REPORT = "super_agent_report";
+/** No thread parameter by design: the tool can only ever act on the thread that calls it. */
+export const TOOL_ARCHIVE_SELF = "super_agent_archive_thread";
 
 export const ORCHESTRATOR_TOOLS = [
   TOOL_DISPATCH,
@@ -208,6 +210,7 @@ export const ORCHESTRATOR_TOOLS = [
   TOOL_CLOSE,
   TOOL_RETRY,
   TOOL_PROJECTS,
+  TOOL_ARCHIVE_SELF,
 ] as const;
 export const WORKER_TOOLS = [TOOL_REPORT] as const;
 
@@ -476,7 +479,37 @@ export const NOTE_NO_REPORT = "ended its turn without a report";
 export const NOTE_TURN_FAILED = "turn failed";
 export const NOTE_WORKER_DELETED = "worker thread deleted";
 export const NOTE_LAUNCH_FAILED = "could not start";
-/** Why a ticket closed when the user archived its worker thread; kept in the log only. */
+/**
+ * The note for a close that is otherwise silent, because the user made
+ * it. Such a close sends a notice only when it leaves the owning Super
+ * Agent thread with no open ticket, so the thread can decide to archive
+ * itself. See also `WORKER_ARCHIVED_REASON`.
+ */
+export const NOTE_CLOSED_ON_REQUEST = "closed on request";
+/**
+ * Added to the plugin's own first line of a notice when its Super Agent
+ * thread has no open ticket left. It states the fact and names the tool;
+ * how to decide is in the orchestrator instructions, in one place. The
+ * archive tool refuses a thread with an open ticket whatever it decides.
+ */
+export const SESSION_IDLE_PROMPT = `This Super Agent thread has no open tickets left: decide now, as your rules say, whether to archive it with ${TOOL_ARCHIVE_SELF}.`;
+/** What the archive tool answers; the turn must end, because the thread is archived now. */
+export const ARCHIVED_SELF_TEXT =
+  "Archived this Super Agent thread. End your turn now with one short line; the user can undo the archive or write here again to bring it back.";
+/** Why the archive tool refused; `open` holds ticket labels the plugin made itself. */
+export const archiveRefusedText = (open: string): string =>
+  `Not archived: this Super Agent thread still has open tickets (${open}). Leave the thread active.`;
+/** The archive tool's answer to a thread that is not an active Super Agent session. */
+export const ARCHIVE_NOT_ACTIVE_TEXT = "Not archived: this is not an active Super Agent thread.";
+/** The archive tool's answer when the thread stayed archived although a ticket opened meanwhile. */
+export const archiveRevertFailedText = (open: string, reason: string): string =>
+  `This Super Agent thread is archived although tickets opened meanwhile (${open}), and it could not be restored: ${reason}. Tell the user to restore this thread.`;
+/** The archive tool's answer when bb no longer has the thread. */
+export const ARCHIVE_THREAD_GONE_TEXT = "Not archived: bb no longer has this thread.";
+/**
+ * Why a ticket closed when the user archived its worker thread: in the
+ * log, and as the note of the notice when that was the thread's last one.
+ */
 export const WORKER_ARCHIVED_REASON = "the user archived the worker thread";
 /**
  * How long bb lets the user undo an archive; a running turn keeps running

@@ -19,9 +19,12 @@ interface FakeThreadsOptions {
   workerEvents?: () => unknown;
   retryWorker?: () => Promise<unknown>;
   unarchiveWorker?: () => Promise<unknown>;
+  unarchiveOrchestrator?: () => Promise<unknown>;
   archiveDestroysWorkspace?: boolean;
   restoreWorkspace?: () => Promise<unknown>;
   sendToOrchestrator?: () => Promise<unknown>;
+  /** Runs while bb archives a Super Agent thread, to stage what happens in that time. */
+  archiveOrchestrator?: () => Promise<unknown>;
   orchestratorStatus?: () => string;
   orchestratorContext?: () => unknown;
   respawnOrchestrator?: (args: SpawnArgs) => Promise<Spawned>;
@@ -104,13 +107,18 @@ function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
         ? (options.sendToOrchestrator?.() ?? Promise.resolve({}))
         : (options.sendToWorker?.() ?? Promise.resolve({})),
     retry: () => options.retryWorker?.() ?? Promise.resolve({}),
-    archive: ({ threadId }: { threadId: string }) => {
+    archive: async ({ threadId }: { threadId: string }) => {
       if (options.archiveDestroysWorkspace) {
         destroyed.add(threadId);
       }
+      if (routerIds.has(threadId)) {
+        await options.archiveOrchestrator?.();
+      }
       return {};
     },
-    unarchive: () => options.unarchiveWorker?.() ?? Promise.resolve({}),
+    unarchive: ({ threadId }: { threadId: string }) =>
+      (routerIds.has(threadId) ? options.unarchiveOrchestrator?.() : options.unarchiveWorker?.()) ??
+      Promise.resolve({}),
     restoreEnvironment: async ({ threadId }: { threadId: string }) => {
       await options.restoreWorkspace?.();
       destroyed.delete(threadId);

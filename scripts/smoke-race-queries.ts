@@ -5,6 +5,7 @@
  */
 
 import type { FakePluginHarness } from "@get-bb/plugin-sdk/testing";
+import type { InboxState } from "../src/rpc.ts";
 import type { TicketView } from "../src/views.ts";
 import { ORCHESTRATOR_ID } from "./smoke-race-host.ts";
 
@@ -41,4 +42,21 @@ function threadCalls(harness: FakePluginHarness, method: string, threadId: strin
   ).length;
 }
 
-export { messagesSentTo, openStages, openTickets, orchestratorMessages, threadCalls };
+/** Whether the plugin lists a Super Agent thread as archived, as the sidebar reads it. */
+async function sessionArchived(harness: FakePluginHarness, threadId: string): Promise<boolean> {
+  const inbox = (await harness.callRpc("inbox_state", null)) as InboxState;
+  const session = inbox.sessions.find((candidate) => candidate.threadId === threadId);
+  if (session === undefined) {
+    throw new Error(`${threadId} is not a Super Agent thread`);
+  }
+  return session.archivedAt !== null;
+}
+
+export {
+  messagesSentTo,
+  openStages,
+  openTickets,
+  orchestratorMessages,
+  sessionArchived,
+  threadCalls,
+};

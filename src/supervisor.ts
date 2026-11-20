@@ -15,12 +15,14 @@ import {
   acceptFinishMessage,
   NOTE_ACCEPT_HELD,
   NOTE_ACCEPTED,
+  NOTE_CLOSED_ON_REQUEST,
   NOTE_LAUNCH_FAILED,
   NOTE_TURN_FAILED,
   NOTE_WORKER_DELETED,
   THREAD_STATUS_FAILED,
   THREAD_STATUS_IDLE,
   TURN_FAILED_SUMMARY,
+  WORKER_ARCHIVED_REASON,
   WORKER_DELETED_SUMMARY,
 } from "./constants.ts";
 import { failureCauseOf } from "./failure-cause.ts";
@@ -75,8 +77,10 @@ class Supervisor {
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
       onClosed: async (ticketId) => {
-        await this.linear.unlinkClosed(this.store.ticket(ticketId));
+        const closed = this.store.ticket(ticketId);
+        await this.linear.unlinkClosed(closed);
         await this.releaseAndDrain(ticketId);
+        this.promptIdleOwner(closed, WORKER_ARCHIVED_REASON);
       },
     });
   }
@@ -113,6 +117,10 @@ class Supervisor {
       orchestratorThreadId: args.orchestratorThreadId,
       issues,
     });
+    // The steps above take time, and the calling thread can archive itself
+    // in it; a thread that owns an open ticket must stay active, also one
+    // the user archived while its turn still ran.
+    await this.orchestrator.reviveSession(args.orchestratorThreadId);
     await this.drainQueue();
     return this.store.ticket(created.id) ?? created;
   }
@@ -149,6 +157,10 @@ class Supervisor {
     const target = requireTicket(this.store, ticketRef);
     const updated = await this.thenDrain(target.id, () => this.control.followUp(target.id, text));
     await this.linear.rebindResumed(target, updated);
+    const owner = this.store.ownerThreadId(updated);
+    if (owner !== null && !isOpen(target) && isOpen(updated)) {
+      await this.orchestrator.reviveSession(owner);
+    }
     return updated;
   }
 
@@ -166,6 +178,8 @@ class Supervisor {
    * Closing any other stage stops work the user no longer wants, which
    * finishes no issue. `force` is the user's choice to close a result
    * whose issues should stay as they are, so it skips the Linear check.
+   * The close of a thread's last open ticket also asks that thread to
+   * check whether it is finished (see `promptIdleOwner`).
    */
   async close(ticketRef: string, { force = false } = {}): Promise<CloseResult> {
     const target = requireTicket(this.store, ticketRef);
@@ -180,6 +194,7 @@ class Supervisor {
       await this.linear.unlinkClosed(closed);
     }
     await this.releaseAndDrain(target.id);
+    this.promptIdleOwner(closed, NOTE_CLOSED_ON_REQUEST);
     // Read again: when another close came first, `closed` is undefined and
     // `target` still shows the ticket open, which the caller would report.
     return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
@@ -310,6 +325,29 @@ class Supervisor {
       }
       throw cause;
     }
+  }
+
+  /**
+   * The user's own close sends no notice: they know what they did. But
+   * when it was the last open ticket of its Super Agent thread, that
+   * thread is asked to check whether it is finished and to archive
+   * itself. Whether anything else is pending is a judgment, so the
+   * thread makes it. The outbox owns the rule: it sends this notice only
+   * when the thread has no open ticket at delivery, and adds the same
+   * request to a close that sends its own notice (a self-closed or
+   * accepted ticket). `closed` is undefined when another close won.
+   */
+  private promptIdleOwner(closed: Ticket | undefined, note: string): void {
+    if (closed === undefined) {
+      return;
+    }
+    // Not awaited: the user's click must not wait for a notice, which is
+    // tried again for seconds when bb is slow. The outbox logs a failure.
+    this.orchestrator.notifyIfIdle(closed, note).catch((cause: unknown) => {
+      this.bb.log.error(
+        withFields("idle request failed", { ticketId: closed.id, cause: String(cause) }),
+      );
+    });
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

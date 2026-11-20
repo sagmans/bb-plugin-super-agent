@@ -121,7 +121,21 @@ class NoticeOutbox {
    * (falling back only to a migrated legacy session for untagged tickets).
    * Leading-edge sends await completion directly; bursts flush as one digest.
    */
-  async enqueue(ticket: Ticket, note: string | null): Promise<void> {
+  enqueue(ticket: Ticket, note: string | null): Promise<void> {
+    return this.queueNotice({ ticket, note, onlyWhenIdle: false });
+  }
+
+  /**
+   * Queues a notice that is sent only when the owning session has no open
+   * ticket at delivery (see `PendingNotice.onlyWhenIdle`); it is how the
+   * user's own close, otherwise silent, asks the thread whether it is done.
+   */
+  enqueueIfIdle(ticket: Ticket, note: string): Promise<void> {
+    return this.queueNotice({ ticket, note, onlyWhenIdle: true });
+  }
+
+  private async queueNotice(entry: PendingNotice): Promise<void> {
+    const { ticket } = entry;
     if (this.isDisposed()) {
       return;
     }
@@ -134,11 +148,18 @@ class NoticeOutbox {
       return;
     }
     if (mode === "immediate") {
-      await this.deliverBatch(target, [{ ticket, note }], this.epochOf(target));
+      await this.deliverBatch(target, [entry], this.epochOf(target));
       return;
     }
     const queue = this.queueFor(target);
-    queue.pending.set(ticket.id, { ticket, note });
+    // One entry per ticket, the newest state wins. A waiting notice that
+    // must be sent (a result, a question) stays one: the user's close of
+    // that ticket must not turn it into a request that can be dropped.
+    const waiting = queue.pending.get(ticket.id);
+    queue.pending.set(ticket.id, {
+      ...entry,
+      onlyWhenIdle: entry.onlyWhenIdle && (waiting?.onlyWhenIdle ?? true),
+    });
     if (this.shouldDeliverImmediately(queue)) {
       await this.flush(target, queue);
       return;
@@ -148,7 +169,7 @@ class NoticeOutbox {
 
   /** Resolves the deliverable session that owns `ticket`, refusing cross-posting or waking archived chats. */
   private resolveTargetThread(ticket: Ticket): string | null {
-    const candidate = ticket.orchestratorThreadId ?? this.store.legacySessionId();
+    const candidate = this.store.ownerThreadId(ticket);
     if (candidate === null) {
       this.bb.log.warn(
         withFields("notice skipped: no owning orchestrator session", {
@@ -274,13 +295,17 @@ class NoticeOutbox {
 
   private async deliverBatch(
     threadId: string,
-    batch: readonly PendingNotice[],
+    queued: readonly PendingNotice[],
     epoch: number,
   ): Promise<void> {
+    // Read at delivery, not at the close: a ticket dispatched or resumed
+    // meanwhile keeps the thread needed, and it must not be asked to leave.
+    const sessionIdle = this.store.openTicketsOwnedBy(threadId).length === 0;
+    const batch = queued.filter((entry) => sessionIdle || !entry.onlyWhenIdle);
     if (batch.length === 0 || !this.canDeliverAttempt(threadId, epoch)) {
       return;
     }
-    const text = batchedNoticeText(batch, this.store.noticeKey);
+    const text = batchedNoticeText(batch, this.store.noticeKey, sessionIdle);
     const fields = {
       ticketId: batch[0]?.ticket.id,
       ticketCount: batch.length,
