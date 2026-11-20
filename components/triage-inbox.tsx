@@ -23,7 +23,8 @@ import {
 } from "@/lib/action-errors.ts";
 import { compareByUrgency, useInbox, useTicketActions } from "@/lib/tickets.ts";
 import { SIDEBAR_SECTION_ICON } from "../src/constants.ts";
-import type { InboxState, rpcContract, TicketView } from "../src/rpc.ts";
+import type { InboxState, rpcContract } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 
 type InboxTab = "needs-you" | "in-flight" | "closed";
 type SelectChangeEvent = ChangeEvent<HTMLSelectElement>;

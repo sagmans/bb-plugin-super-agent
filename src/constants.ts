@@ -261,6 +261,19 @@ export const CARD_SUMMARY_EXCERPT_LENGTH = 280;
 export const MAX_DETAIL_REQUEST_EXCERPT = 1000;
 /** Open tickets injected into the live routing index on each orchestrator turn. */
 export const MAX_INDEX_TICKETS = 40;
+/** Open and recently closed tickets shown per Super Agent session in its turn prompt. */
+export const MAX_SESSION_TICKETS_INDEX = 20;
+export const MAX_SESSION_RECENT_CLOSED_INDEX = 10;
+/** Hidden bb thread visibility so Super Agent chats live inside the plugin panel, not the main thread list. */
+export const SESSION_VISIBILITY_HIDDEN = "hidden" as const;
+/** Maximum length of a derived session title shown in the Super Agent sidebar and page header. */
+export const MAX_SESSION_TITLE_LENGTH = 80;
+/** Archived sessions beyond this count are pruned from storage, oldest update first. */
+export const MAX_ARCHIVED_SESSIONS_KEPT = 200;
+/** Maximum linked ticket/issue keys returned per Super Agent session row for compact sidebar chips. */
+export const MAX_SESSION_PRIMARY_KEYS = 4;
+/** Random bytes in the per-spawn authorization nonce for in-flight Super Agent threads. */
+export const SPAWN_NONCE_BYTES = 16;
 /** Default project page size for `super_agent_projects`; callers pass `query` for large workspaces. */
 export const DEFAULT_PROJECTS_LISTED = 50;
 export const MAX_PROJECTS_LISTED = 200;
@@ -312,6 +325,9 @@ export const UNKNOWN_TICKET_ID = "unknown";
 /** `bb super-agent` CLI surface; the usage text is shared so help and errors agree. */
 export const CLI_NAME = "super-agent";
 export const CLI_COMMAND_STATUS = "status";
+export const CLI_COMMAND_NEW = "new";
+export const CLI_COMMAND_ARCHIVE = "archive";
+export const CLI_COMMAND_UNARCHIVE = "unarchive";
 export const CLI_COMMAND_SHOW = "show";
 export const CLI_COMMAND_CLOSE = "close";
 export const CLI_COMMAND_RETRY = "retry";

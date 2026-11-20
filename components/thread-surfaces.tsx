@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { isHttpUrl, STAGE_LABEL, useTickets } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
-import type { TicketView } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 
 const DELIVERY_ICON = "FileText";
 const ISSUE_ICON = "GitBranch";

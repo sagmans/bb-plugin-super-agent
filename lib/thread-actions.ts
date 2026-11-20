@@ -14,7 +14,7 @@ import {
   THREAD_ACTION_RETRY_ICON,
   THREAD_ACTION_RETRY_ID,
 } from "../src/constants.ts";
-import type { TicketView } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 import {
   acceptLabel,
   retryLabel,

@@ -16,6 +16,17 @@
 
 import { STATE_KV_KEY } from "./constants.ts";
 import {
+  bySessionUpdatedDesc,
+  deleteSession,
+  isSessionActive,
+  markSessionActive,
+  markSessionArchived,
+  newestActiveSessionId,
+  pruneArchivedSessions,
+  type SuperAgentSession,
+  upsertSession,
+} from "./session-model.ts";
+import {
   applyFollowUp,
   applyRetry,
   type Claim,
@@ -53,6 +64,7 @@ function freshState(): PluginState {
   return {
     version: 1,
     orchestratorThreadId: null,
+    sessions: [],
     nextSeq: 1,
     noticeKey: newNoticeKey(),
     tickets: [],
@@ -103,8 +115,40 @@ class TicketStore {
     this.state = parsed.data;
   }
 
+  /** Most recently active Super Agent session id, derived centrally from `sessions`. */
   get orchestratorThreadId(): string | null {
-    return this.state.orchestratorThreadId;
+    return newestActiveSessionId(this.state.sessions);
+  }
+
+  /** All stored Super Agent sessions (active and archived), newest activity first. */
+  sessions(): readonly SuperAgentSession[] {
+    return this.state.sessions.slice().sort(bySessionUpdatedDesc);
+  }
+
+  /** Finds one Super Agent session by thread id, whether active or archived. */
+  session(threadId: string): SuperAgentSession | undefined {
+    return this.state.sessions.find((candidate) => candidate.threadId === threadId);
+  }
+
+  /** True when `threadId` is a registered, currently active (unarchived) Super Agent session. */
+  isActiveSession(threadId: string): boolean {
+    const found = this.session(threadId);
+    return found !== undefined && isSessionActive(found);
+  }
+
+  /** Returns the migrated pre-upgrade session id, if one still exists in storage. */
+  legacySessionId(): string | null {
+    return this.state.sessions.find((candidate) => candidate.legacy)?.threadId ?? null;
+  }
+
+  /** Authoritative server-side check: only registered Super Agent threads may call orchestrator tools. */
+  isOrchestratorThread(threadId: string): boolean {
+    return this.state.sessions.some((candidate) => candidate.threadId === threadId);
+  }
+
+  /** Tickets dispatched by one Super Agent session (both open and closed). */
+  ticketsForSession(threadId: string): readonly Ticket[] {
+    return this.state.tickets.filter((ticket) => ticket.orchestratorThreadId === threadId);
   }
 
   /** The secret part of the notice tag. */
@@ -148,10 +192,44 @@ class TicketStore {
     return this.openTickets().filter((ticket) => ticket.workerThreadId !== null);
   }
 
-  async setOrchestrator(threadId: string | null): Promise<void> {
-    await this.mutate((state) => {
-      state.orchestratorThreadId = threadId;
+  /**
+   * Registers a newly spawned Super Agent thread (or refreshes an existing entry) and marks it active.
+   * Returns undefined without persisting when `shouldAbort` reports the thread was deleted before write.
+   */
+  registerSession(
+    fields: { threadId: string; title: string },
+    shouldAbort?: () => boolean,
+  ): Promise<SuperAgentSession | undefined> {
+    return this.mutate(
+      (state) => structuredClone(upsertSession(state.sessions, fields)),
+      shouldAbort,
+    );
+  }
+
+  /** Advances activity time for an existing session; auto-unarchives when the user sends a follow-up turn. */
+  touchSession(threadId: string): Promise<SuperAgentSession | undefined> {
+    return this.mutate((state) => {
+      const updated = markSessionActive(state.sessions, threadId);
+      return updated === undefined ? undefined : structuredClone(updated);
     });
+  }
+
+  /** Marks a Super Agent session archived without deleting history or closing its worker tickets. */
+  archiveSession(threadId: string, archivedAt?: number): Promise<SuperAgentSession | undefined> {
+    return this.mutate((state) => {
+      const updated = markSessionArchived(state.sessions, threadId, archivedAt);
+      return updated === undefined ? undefined : structuredClone(updated);
+    });
+  }
+
+  /** Restores an archived Super Agent session back to the Active list. */
+  unarchiveSession(threadId: string): Promise<SuperAgentSession | undefined> {
+    return this.touchSession(threadId);
+  }
+
+  /** Permanently drops a deleted Super Agent thread so it immediately loses tool authority. */
+  removeSession(threadId: string): Promise<boolean> {
+    return this.mutate((state) => deleteSession(state.sessions, threadId));
   }
 
   createTicket(fields: NewTicket): Promise<Ticket> {
@@ -316,11 +394,24 @@ class TicketStore {
   }
 
   /** Serializes mutations, persists, prunes old closed tickets and announces the change. */
-  private mutate<T>(change: (state: PluginState) => T): Promise<T> {
-    const run = async (): Promise<T> => {
+  private mutate<T>(change: (state: PluginState) => T): Promise<T>;
+  private mutate<T>(
+    change: (state: PluginState) => T,
+    shouldAbort?: () => boolean,
+  ): Promise<T | undefined>;
+  private mutate<T>(
+    change: (state: PluginState) => T,
+    shouldAbort?: () => boolean,
+  ): Promise<T | undefined> {
+    const run = async (): Promise<T | undefined> => {
+      if (shouldAbort?.() === true) {
+        return;
+      }
       const draft = structuredClone(this.state);
       const result = change(draft);
       pruneClosed(draft);
+      draft.sessions = pruneArchivedSessions(draft.sessions);
+      draft.orchestratorThreadId = newestActiveSessionId(draft.sessions);
       await this.kv.set(STATE_KV_KEY, draft);
       this.state = draft;
       this.onChange();

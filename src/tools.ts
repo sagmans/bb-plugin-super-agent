@@ -1,12 +1,11 @@
 /**
  * Agent tools and per-thread tool selection.
  *
- * Two trust rules apply. Tool selection may read thread metadata, because it
- * only decides what a session is offered. Every tool call then re-checks the
- * calling thread against the ticket store, because metadata can be written
- * by any client and must never grant authority. Orchestrator tools get that
- * check from `registerOrchestratorTool`; the worker's report tool checks
- * that the caller is the worker of an open ticket.
+ * Orchestrator configuration is authorized server-side (stored sessions plus
+ * unforgeable in-flight spawn nonces) so client-writable `pluginMetadata.role`
+ * can never expose orchestrator tools or the secret notice key. Worker tool
+ * selection may still read `role` to offer `super_agent_report` during startup,
+ * and every tool call re-checks the calling thread against server-side state.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -19,7 +18,6 @@ import {
   MAX_QUESTION_LENGTH,
   MAX_SUMMARY_LENGTH,
   ORCHESTRATOR_TOOLS,
-  ROLE_ORCHESTRATOR,
   ROLE_WORKER,
   TICKET_ID_PATTERN,
   TOOL_PROJECTS,
@@ -28,6 +26,7 @@ import {
   WORKER_TOOLS,
 } from "./constants.ts";
 import { issueIdSchema, issuesListSchema, registerDispatchTool } from "./dispatch-tool.ts";
+import type { Orchestrator } from "./orchestrator.ts";
 import { listProjects, type NewProjectSettings } from "./projects.ts";
 import { orchestratorInstructions, workerInstructions } from "./prompts.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -48,11 +47,12 @@ interface ToolSettings {
 interface ToolContext extends ToolSettings {
   bb: BbPluginApi;
   store: TicketStore;
+  orchestrator: Orchestrator;
   supervisor: Supervisor;
 }
 
-function registerProjectsTool({ bb, store }: ToolContext): void {
-  registerOrchestratorTool(bb, store, {
+function registerProjectsTool({ bb, store, orchestrator }: ToolContext): void {
+  registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_PROJECTS,
     description:
       "List bb projects (id, name, path, git remote) so you can pick where a ticket runs. Pass optional query to filter by name, path or remote when many projects exist.",
@@ -134,28 +134,24 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): void {
 }
 
 /**
- * Selection only: metadata decides what a session is offered. Unknown
- * threads get nothing, so other threads never see these tools.
+ * Per-thread tool and instruction selection.
+ * Orchestrator configuration requires server-side session registration or an
+ * unforgeable in-flight spawn nonce so no untrusted thread can ever receive
+ * orchestrator tools or the secret notice key.
  */
-function registerToolSelection({ bb, store, linearTracking }: ToolContext): void {
+function registerToolSelection({ bb, store, orchestrator, linearTracking }: ToolContext): void {
   bb.agents.configure((context) => {
     const { role, ticketId: metadataTicket } = context.pluginMetadata;
-    const known = store.orchestratorThreadId;
-    const isOrchestrator =
-      context.thread.id === known ||
-      (known === null &&
-        role === ROLE_ORCHESTRATOR &&
-        store.openTicketByWorker(context.thread.id) === undefined);
-    if (isOrchestrator) {
+    if (orchestrator.authorizeConfigure(context.thread.id, context.pluginMetadata)) {
       return {
         tools: [...ORCHESTRATOR_TOOLS],
         skills: [],
-        instructions: orchestratorInstructions(
-          noticeTag(store.noticeKey),
-          store.openTickets(),
-          store.noticeKey,
-          linearTracking(),
-        ),
+        instructions: orchestratorInstructions(noticeTag(store.noticeKey), {
+          openTickets: store.openTickets(),
+          noticeKey: store.noticeKey,
+          linearTracking: linearTracking(),
+          sessionTickets: store.ticketsForSession(context.thread.id),
+        }),
       };
     }
     const knownTicket = store.openTicketByWorker(context.thread.id);
@@ -175,13 +171,7 @@ function registerToolSelection({ bb, store, linearTracking }: ToolContext): void
   });
 }
 
-function registerTools(
-  bb: BbPluginApi,
-  store: TicketStore,
-  supervisor: Supervisor,
-  settings: ToolSettings,
-): void {
-  const context: ToolContext = { bb, store, supervisor, ...settings };
+function registerTools(context: ToolContext): void {
   registerProjectsTool(context);
   registerDispatchTool(context);
   registerTicketTools(context);

@@ -1,11 +1,10 @@
 /**
- * Context hygiene for the stateless Super Agent orchestrator thread.
+ * Context hygiene for stateless Super Agent orchestrator threads.
  *
  * Because the ticket store and live injected index hold all durable routing
- * state, the orchestrator's chat history is disposable. Checking context
- * usage after idle turns and proactively compacting or clearing before
- * provider auto-compaction fires keeps routing fast, cheap, and predictable
- * across dozens of projects.
+ * state, each Super Agent chat history is disposable. Tracking cooldowns and
+ * token ceilings per thread lets independent Super Agent sessions compact or
+ * clear cleanly without blocking one another.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -20,10 +19,10 @@ import { SupervisorError } from "./supervisor-error.ts";
 
 /** Automatic context hygiene policy selected in plugin settings. */
 type ContextPolicy = (typeof CONTEXT_POLICIES)[number];
-/** Manual context action offered in the Triage Inbox and CLI. */
+/** Manual context action offered in the Super Agent workspace and CLI. */
 type ContextAction = "compact" | "clear";
 
-/** Snapshot of the orchestrator thread's token budget, shown in the Triage Inbox health bar. */
+/** Snapshot of an orchestrator thread's token budget. */
 interface OrchestratorContextView {
   usedTokens: number;
   contextWindowTokens: number;
@@ -37,6 +36,13 @@ interface ContextMaintenanceSettings {
   policy: () => ContextPolicy;
   resetPercent: () => number;
   cooldownMs?: number;
+}
+
+/** Per-thread maintenance state so concurrent sessions keep independent cooldowns. */
+interface ThreadMaintenanceState {
+  maintaining: boolean;
+  lastMaintainedAt: number;
+  lastMaintainedTokens: number;
 }
 
 const PERCENT_SCALE = 100;
@@ -76,9 +82,7 @@ class OrchestratorContext {
   private readonly policy: () => ContextPolicy;
   private readonly resetPercent: () => number;
   private readonly cooldownMs: number;
-  private maintaining = false;
-  private lastMaintainedAt = 0;
-  private lastMaintainedTokens = 0;
+  private readonly byThread = new Map<string, ThreadMaintenanceState>();
 
   constructor(bb: BbPluginApi, settings: ContextMaintenanceSettings) {
     this.bb = bb;
@@ -87,7 +91,12 @@ class OrchestratorContext {
     this.cooldownMs = settings.cooldownMs ?? CONTEXT_MAINTENANCE_COOLDOWN_MS;
   }
 
-  /** Reads the orchestrator's current token usage; returns null on missing support or transient failure. */
+  /** Drops per-thread tracking when a Super Agent session is deleted. */
+  forget(threadId: string): void {
+    this.byThread.delete(threadId);
+  }
+
+  /** Reads an orchestrator thread's current token usage; returns null on missing support or transient failure. */
   async read(threadId: string | null): Promise<OrchestratorContextView | null> {
     if (threadId === null) {
       return null;
@@ -108,10 +117,10 @@ class OrchestratorContext {
     }
   }
 
-  /** Runs a user-requested compact or clear against the orchestrator thread. */
+  /** Runs a user-requested compact or clear against a Super Agent thread. */
   async apply(threadId: string | null, action: ContextAction): Promise<void> {
     if (threadId === null) {
-      throw new SupervisorError("No Super Agent chat exists yet.");
+      throw new SupervisorError("No Super Agent thread exists yet.");
     }
     try {
       if (action === "clear") {
@@ -134,25 +143,29 @@ class OrchestratorContext {
    */
   async maintainIfNeeded(threadId: string): Promise<boolean> {
     const policy = this.policy();
-    if (policy === "off" || this.maintaining) {
+    if (policy === "off") {
+      return false;
+    }
+    const state = this.stateFor(threadId);
+    if (state.maintaining) {
       return false;
     }
     const now = Date.now();
-    if (this.lastMaintainedAt > 0 && now - this.lastMaintainedAt < this.cooldownMs) {
+    if (state.lastMaintainedAt > 0 && now - state.lastMaintainedAt < this.cooldownMs) {
       return false;
     }
     const view = await this.read(threadId);
     if (view === null || view.percentUsed < this.resetPercent()) {
       return false;
     }
-    if (this.lastMaintainedTokens > 0 && view.usedTokens <= this.lastMaintainedTokens) {
+    if (state.lastMaintainedTokens > 0 && view.usedTokens <= state.lastMaintainedTokens) {
       return false;
     }
-    this.maintaining = true;
+    state.maintaining = true;
     try {
       await this.apply(threadId, policy);
-      this.lastMaintainedAt = Date.now();
-      this.lastMaintainedTokens = view.usedTokens;
+      state.lastMaintainedAt = Date.now();
+      state.lastMaintainedTokens = view.usedTokens;
       return true;
     } catch (cause) {
       // Auto-maintenance is best-effort; never interrupt or fail user flow.
@@ -166,8 +179,17 @@ class OrchestratorContext {
       );
       return false;
     } finally {
-      this.maintaining = false;
+      state.maintaining = false;
     }
+  }
+
+  private stateFor(threadId: string): ThreadMaintenanceState {
+    let state = this.byThread.get(threadId);
+    if (state === undefined) {
+      state = { maintaining: false, lastMaintainedAt: 0, lastMaintainedTokens: 0 };
+      this.byThread.set(threadId, state);
+    }
+    return state;
   }
 }
 

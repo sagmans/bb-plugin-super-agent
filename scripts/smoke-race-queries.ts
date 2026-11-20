@@ -5,7 +5,7 @@
  */
 
 import type { FakePluginHarness } from "@get-bb/plugin-sdk/testing";
-import type { TicketView } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 import { ORCHESTRATOR_ID } from "./smoke-race-host.ts";
 
 /** Open tickets by id, as the UI sees them. */
@@ -20,13 +20,18 @@ async function openStages(harness: FakePluginHarness): Promise<Record<string, st
   return Object.fromEntries(Object.values(tickets).map((ticket) => [ticket.id, ticket.stage]));
 }
 
-/** Text of every message the plugin sent to the orchestrator. */
-function orchestratorMessages(harness: FakePluginHarness): string[] {
+/** Text of every message the plugin sent to a specific thread. */
+function messagesSentTo(harness: FakePluginHarness, threadId: string): string[] {
   return (
-    harness.sdk.callsTo("threads.send") as [{ threadId: string; input: { text: string }[] }][]
+    harness.sdk.callsTo("threads.send") as [{ threadId: string; input?: { text?: string }[] }][]
   )
-    .filter(([args]) => args.threadId === ORCHESTRATOR_ID)
-    .map(([args]) => args.input.map((part) => part.text).join("\n"));
+    .filter(([args]) => args.threadId === threadId)
+    .map(([args]) => (args.input ?? []).map((part) => part.text ?? "").join("\n"));
+}
+
+/** Text of every message the plugin sent to the default orchestrator thread. */
+function orchestratorMessages(harness: FakePluginHarness): string[] {
+  return messagesSentTo(harness, ORCHESTRATOR_ID);
 }
 
 /** How often the plugin called one thread method (such as `threads.archive`) on one thread. */
@@ -36,4 +41,4 @@ function threadCalls(harness: FakePluginHarness, method: string, threadId: strin
   ).length;
 }
 
-export { openStages, openTickets, orchestratorMessages, threadCalls };
+export { messagesSentTo, openStages, openTickets, orchestratorMessages, threadCalls };

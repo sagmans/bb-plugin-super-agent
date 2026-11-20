@@ -66,6 +66,7 @@ function addTicket(state: PluginState, fields: NewTicket): Ticket {
     projectName: fields.projectName,
     createdProject: fields.createdProject,
     useWorktree: fields.useWorktree,
+    orchestratorThreadId: fields.orchestratorThreadId,
     id: `${TICKET_ID_PREFIX}${state.nextSeq}`,
     workerThreadId: null,
     stage: "queued",

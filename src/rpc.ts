@@ -11,7 +11,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
-  INBOX_MAX_CLOSED_SHOWN,
+  BB_ENTITY_ID_PATTERN,
   MAX_MESSAGE_LENGTH,
   NOTICE_MODES,
   RPC_REFUSAL_CODE,
@@ -20,37 +20,15 @@ import {
 import type { Orchestrator } from "./orchestrator.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
-import { canRetry } from "./ticket-claims.ts";
-import {
-  PERSON_STAGES,
-  TICKET_OUTCOMES,
-  TICKET_STAGES,
-  type Ticket,
-  ticketDisplayKey,
-} from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { withoutKey } from "./untrusted.ts";
-
-/** What the UI needs per ticket; the full request stays server-side to keep list payloads small. */
-const ticketViewSchema = z.object({
-  id: z.string(),
-  displayKey: z.string(),
-  title: z.string(),
-  projectName: z.string(),
-  stage: z.enum(TICKET_STAGES),
-  outcome: z.enum(TICKET_OUTCOMES).nullable(),
-  needsPerson: z.boolean(),
-  // Decided here, so the UI shows the retry button by the server's own rule.
-  canRetry: z.boolean(),
-  summary: z.string().nullable(),
-  question: z.string().nullable(),
-  delivery: z.string().nullable(),
-  issue: z.string().nullable(),
-  issues: z.array(z.string()),
-  workerThreadId: z.string().nullable(),
-  updatedAt: z.number(),
-});
-type TicketView = z.infer<typeof ticketViewSchema>;
+import {
+  openTicketViews,
+  recentClosedViews,
+  sessionViewSchema,
+  sessionViews,
+  ticketViewSchema,
+} from "./views.ts";
 
 const orchestratorContextViewSchema = z.object({
   usedTokens: z.number(),
@@ -63,6 +41,7 @@ type OrchestratorContextViewDto = z.infer<typeof orchestratorContextViewSchema>;
 const inboxStateSchema = z.object({
   open: z.array(ticketViewSchema),
   closed: z.array(ticketViewSchema),
+  sessions: z.array(sessionViewSchema),
   working: z.number(),
   maxWorkers: z.number(),
   orchestratorThreadId: z.string().nullable(),
@@ -72,11 +51,28 @@ const inboxStateSchema = z.object({
 type InboxState = z.infer<typeof inboxStateSchema>;
 
 const CONTEXT_ACTIONS = ["compact", "clear"] as const;
+const threadIdSchema = z.string().regex(BB_ENTITY_ID_PATTERN);
 
 const rpcContract = defineRpcContract({
   ensure_orchestrator: {
     input: z.null(),
     output: z.object({ threadId: z.string() }),
+  },
+  session_create: {
+    input: z.object({ prompt: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH) }),
+    output: z.object({ threadId: z.string(), title: z.string() }),
+  },
+  session_archive: {
+    input: z.object({ threadId: threadIdSchema }),
+    output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
+  },
+  session_unarchive: {
+    input: z.object({ threadId: threadIdSchema }),
+    output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
+  },
+  session_context: {
+    input: z.object({ threadId: threadIdSchema }),
+    output: z.object({ context: orchestratorContextViewSchema.nullable() }),
   },
   tickets_list: {
     input: z.null(),
@@ -103,41 +99,13 @@ const rpcContract = defineRpcContract({
     output: z.object({ retried: z.boolean(), reason: z.string().nullable() }),
   },
   orchestrator_context_action: {
-    input: z.object({ action: z.enum(CONTEXT_ACTIONS) }),
+    input: z.object({
+      action: z.enum(CONTEXT_ACTIONS),
+      threadId: threadIdSchema.optional(),
+    }),
     output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
   },
 });
-
-/** Projects one stored ticket into the bounded view shared by RPC and CLI. */
-function ticketViewOf(ticket: Ticket): TicketView {
-  return {
-    id: ticket.id,
-    displayKey: ticketDisplayKey(ticket),
-    title: ticket.title,
-    projectName: ticket.projectName,
-    stage: ticket.stage,
-    outcome: ticket.outcome,
-    needsPerson: PERSON_STAGES.has(ticket.stage),
-    canRetry: canRetry(ticket),
-    summary: ticket.summary,
-    question: ticket.question,
-    delivery: ticket.delivery,
-    issue: ticket.issue,
-    issues: [...ticket.issues],
-    workerThreadId: ticket.workerThreadId,
-    updatedAt: ticket.updatedAt,
-  };
-}
-
-/** Shared by the RPC and the CLI so the UI and the operator see the same open tickets. */
-function openTicketViews(store: TicketStore): TicketView[] {
-  return store.openTickets().map(ticketViewOf);
-}
-
-/** Recent closed tickets, newest first, for the Triage Inbox history view. */
-function recentClosedViews(store: TicketStore): TicketView[] {
-  return store.recentlyClosed(INBOX_MAX_CLOSED_SHOWN).slice().reverse().map(ticketViewOf);
-}
 
 /**
  * A supervisor refusal as bb's RPC refusal. The SDK's class takes no
@@ -148,6 +116,33 @@ function refusalOf(cause: SupervisorError): PluginRpcRefusal {
   const refusal = new PluginRpcRefusal({ code: RPC_REFUSAL_CODE, message: cause.message });
   refusal.cause = cause;
   return refusal;
+}
+
+/** Converts expected domain refusals into RPC conflict refusals while rethrowing unexpected errors. */
+async function withRefusal<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (cause) {
+    if (cause instanceof SupervisorError) {
+      throw refusalOf(cause);
+    }
+    throw cause;
+  }
+}
+
+/** Runs an RPC mutation that returns `{ ok, reason }` when refused by SupervisorError. */
+async function runAction(
+  work: () => Promise<void>,
+): Promise<{ ok: boolean; reason: string | null }> {
+  try {
+    await work();
+    return { ok: true, reason: null };
+  } catch (cause) {
+    if (cause instanceof SupervisorError) {
+      return { ok: false, reason: cause.message };
+    }
+    throw cause;
+  }
 }
 
 /** Dependencies needed to answer all RPC calls. */
@@ -161,20 +156,22 @@ interface RpcDeps {
 
 function registerRpc({ bb, store, orchestrator, supervisor, maxWorkers }: RpcDeps) {
   bb.rpc.register(rpcContract, {
-    ensure_orchestrator: async () => {
-      try {
-        return { threadId: await orchestrator.ensure() };
-      } catch (cause) {
-        if (cause instanceof SupervisorError) {
-          throw refusalOf(cause);
-        }
-        throw cause;
-      }
-    },
+    ensure_orchestrator: () => withRefusal(async () => ({ threadId: await orchestrator.ensure() })),
+    session_create: ({ prompt }) =>
+      withRefusal(async () => {
+        const session = await orchestrator.createSession(prompt);
+        return { threadId: session.threadId, title: session.title };
+      }),
+    session_archive: ({ threadId }) => runAction(() => orchestrator.archiveSession(threadId)),
+    session_unarchive: ({ threadId }) => runAction(() => orchestrator.unarchiveSession(threadId)),
+    session_context: async ({ threadId }) => ({
+      context: await orchestrator.readContext(threadId),
+    }),
     tickets_list: () => Promise.resolve({ tickets: openTicketViews(store) }),
     inbox_state: async () => ({
       open: openTicketViews(store),
       closed: recentClosedViews(store),
+      sessions: sessionViews(store),
       working: store.workingTickets().length,
       maxWorkers: maxWorkers(),
       orchestratorThreadId: store.orchestratorThreadId,
@@ -214,26 +211,11 @@ function registerRpc({ bb, store, orchestrator, supervisor, maxWorkers }: RpcDep
         throw cause;
       }
     },
-    orchestrator_context_action: async ({ action }) => {
-      try {
-        await orchestrator.applyContextAction(action);
-        return { ok: true, reason: null };
-      } catch (cause) {
-        if (cause instanceof SupervisorError) {
-          return { ok: false, reason: cause.message };
-        }
-        throw cause;
-      }
-    },
+    orchestrator_context_action: ({ action, threadId }) =>
+      runAction(async () => {
+        await orchestrator.applyContextAction(action, threadId);
+      }),
   });
 }
 
-export {
-  type InboxState,
-  type OrchestratorContextViewDto,
-  openTicketViews,
-  registerRpc,
-  rpcContract,
-  type TicketView,
-  ticketViewOf,
-};
+export { type InboxState, type OrchestratorContextViewDto, registerRpc, rpcContract };

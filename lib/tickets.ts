@@ -18,7 +18,8 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { REALTIME_CONNECTED, TICKETS_CHANGED_CHANNEL } from "../src/constants.ts";
 import type { NoticeMode } from "../src/notice-outbox.ts";
 import type { ContextAction } from "../src/orchestrator-context.ts";
-import type { rpcContract, TicketView } from "../src/rpc.ts";
+import type { rpcContract } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 import { clearActionError, messageOf, reportActionError } from "./action-errors.ts";
 import { currentInbox, type InboxSnapshot, requestInbox, subscribeInbox } from "./ticket-store.ts";
 

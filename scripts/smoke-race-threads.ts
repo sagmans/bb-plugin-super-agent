@@ -41,13 +41,16 @@ interface ThreadHostConfig {
 
 const startedWorker: Spawner = (_spawn, id) => Promise.resolve({ id, status: "starting" });
 
-function resolveLookup(
-  threadId: string,
-  options: FakeThreadsOptions,
-  config: ThreadHostConfig,
-  destroyed: ReadonlySet<string>,
-) {
-  const isRouter = config.orchestratorIds.has(threadId);
+interface LookupContext {
+  options: FakeThreadsOptions;
+  config: ThreadHostConfig;
+  routerIds: ReadonlySet<string>;
+  destroyed: ReadonlySet<string>;
+}
+
+function resolveLookup(threadId: string, context: LookupContext) {
+  const { options, config, routerIds, destroyed } = context;
+  const isRouter = routerIds.has(threadId);
   const status = isRouter
     ? (options.orchestratorStatus?.() ?? config.idleStatus)
     : (options.workerStatus?.() ?? config.runningStatus);
@@ -65,30 +68,39 @@ function resolveLookup(
 
 function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
   const spawnWorker = options.spawnWorker ?? startedWorker;
-  const respawnOrchestrator =
-    options.respawnOrchestrator ??
-    (() => Promise.resolve({ id: config.replacementOrchestratorId, status: config.idleStatus }));
   let workers = 0;
   let orchestrators = 0;
+  const routerIds = new Set(config.orchestratorIds);
   const destroyed = new Set<string>();
+  const lookup: LookupContext = { options, config, routerIds, destroyed };
   return {
-    spawn: (args: SpawnArgs) => {
+    spawn: async (args: SpawnArgs) => {
       checkSpawnEnvironment(args.environment);
       if (!isWorkerSpawn(args)) {
         orchestrators += 1;
-        return orchestrators === 1
-          ? { id: config.orchestratorId, status: config.idleStatus }
-          : respawnOrchestrator(args);
+        if (orchestrators === 1) {
+          return { id: config.orchestratorId, status: config.idleStatus };
+        }
+        if (options.respawnOrchestrator !== undefined) {
+          const spawned = await options.respawnOrchestrator(args);
+          routerIds.add(spawned.id);
+          return spawned;
+        }
+        const id =
+          orchestrators === 2
+            ? config.replacementOrchestratorId
+            : `${config.orchestratorId}_${orchestrators}`;
+        routerIds.add(id);
+        return { id, status: config.idleStatus };
       }
       workers += 1;
       return spawnWorker(args, config.workerId(workers));
     },
-    get: ({ threadId }: { threadId: string }) =>
-      resolveLookup(threadId, options, config, destroyed),
+    get: ({ threadId }: { threadId: string }) => resolveLookup(threadId, lookup),
     output: () => ({ output: config.workerFinalWords }),
     events: { list: () => options.workerEvents?.() ?? [] },
     send: ({ threadId }: { threadId: string }) =>
-      config.orchestratorIds.has(threadId)
+      routerIds.has(threadId)
         ? (options.sendToOrchestrator?.() ?? Promise.resolve({}))
         : (options.sendToWorker?.() ?? Promise.resolve({})),
     retry: () => options.retryWorker?.() ?? Promise.resolve({}),

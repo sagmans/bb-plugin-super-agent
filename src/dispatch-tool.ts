@@ -37,7 +37,7 @@ import {
 import type { Supervisor } from "./supervisor.ts";
 import { ticketLabel } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
-import { registerOrchestratorTool } from "./tool-guard.ts";
+import { type OrchestratorAuthorizer, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, withoutKey } from "./untrusted.ts";
 
 /** Validated Linear issue identifier shared by dispatch and worker report schemas. */
@@ -100,6 +100,7 @@ const createIssueSchema = z.object({
 interface DispatchToolContext {
   bb: BbPluginApi;
   store: TicketStore;
+  orchestrator: OrchestratorAuthorizer;
   supervisor: Supervisor;
   newProjectSettings: () => NewProjectSettings;
 }
@@ -131,8 +132,8 @@ function sanitizeCreateIssue(
 }
 
 function registerDispatchTool(context: DispatchToolContext): void {
-  const { bb, store, supervisor } = context;
-  registerOrchestratorTool(bb, store, {
+  const { bb, store, orchestrator, supervisor } = context;
+  registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_DISPATCH,
     description:
       "Hand one task to a new worker thread and return at once. request holds the user's own words, unchanged; note is optional routing context. Give exactly one of projectId (existing project) or newProjectName (lowercase slug for a new project). When Linear tracking is enabled, optionally pass existing `issues` or `createIssue` for actionable work.",
@@ -150,7 +151,10 @@ function registerDispatchTool(context: DispatchToolContext): void {
       issues: issuesListSchema.optional(),
       createIssue: createIssueSchema.optional(),
     }),
-    async run({ title, request, note, projectId, newProjectName, issues, createIssue }) {
+    async run(
+      { title, request, note, projectId, newProjectName, issues, createIssue },
+      { threadId },
+    ) {
       if ((issues?.length ?? 0) > 0 && createIssue !== undefined) {
         throw new ProjectResolutionError("Give either existing issues or createIssue, not both.");
       }
@@ -161,6 +165,7 @@ function registerDispatchTool(context: DispatchToolContext): void {
         request: withoutKey(request, key),
         note: note === undefined ? null : withoutKey(note, key),
         project,
+        orchestratorThreadId: threadId,
         issues,
         createIssue: sanitizeCreateIssue(createIssue, key),
       });

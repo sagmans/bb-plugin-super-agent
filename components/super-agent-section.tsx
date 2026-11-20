@@ -44,7 +44,8 @@ import {
   THREAD_ACTION_CLOSE_ICON,
   THREAD_ACTION_RETRY_ICON,
 } from "../src/constants.ts";
-import type { rpcContract, TicketView } from "../src/rpc.ts";
+import type { rpcContract } from "../src/rpc.ts";
+import type { TicketView } from "../src/views.ts";
 
 const INBOX_ICON = "ExternalLink";
 

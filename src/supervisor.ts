@@ -88,6 +88,7 @@ class Supervisor {
     request: string;
     note: string | null;
     project: ResolvedProject;
+    orchestratorThreadId: string;
     issues?: readonly string[];
     createIssue?: CreateIssueDraft;
   }): Promise<Ticket> {
@@ -105,6 +106,7 @@ class Supervisor {
       createdProject: args.project.created,
       // Parallel tickets on one repository must not share a checkout.
       useWorktree: args.project.hasGitRemote,
+      orchestratorThreadId: args.orchestratorThreadId,
       issues,
     });
     await this.drainQueue();

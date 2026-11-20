@@ -81,8 +81,8 @@ interface Race {
   linearCalls: LinearCallLog;
   workerSpawns: () => SpawnArgs[];
   orchestratorSpawns: () => SpawnArgs[];
-  dispatch: (title: string) => Promise<unknown>;
-  dispatchRequest: (fields: DispatchFields) => Promise<unknown>;
+  dispatch: (title: string, threadId?: string) => Promise<unknown>;
+  dispatchRequest: (fields: DispatchFields, threadId?: string) => Promise<unknown>;
 }
 
 /** In-memory Linear bridge so smoke runs never invoke the host's real `bb linear` CLI. */
@@ -181,12 +181,8 @@ async function startRace(options: RaceOptions): Promise<Race> {
     linearBridge,
   })(bb);
   await harness.callRpc("ensure_orchestrator", null);
-  const dispatchRequest = (fields: DispatchFields) =>
-    harness.callAgentTool(
-      TOOL_DISPATCH,
-      { ...fields, projectId: PROJECT_ID },
-      { threadId: ORCHESTRATOR_ID },
-    );
+  const dispatchRequest = (fields: DispatchFields, threadId = ORCHESTRATOR_ID) =>
+    harness.callAgentTool(TOOL_DISPATCH, { ...fields, projectId: PROJECT_ID }, { threadId });
   const spawns = () =>
     (harness.sdk.callsTo("threads.spawn") as [SpawnArgs][]).map(([args]) => args);
   return {
@@ -194,7 +190,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
     linearCalls: recorded.calls,
     workerSpawns: () => spawns().filter(isWorkerSpawn),
     orchestratorSpawns: () => spawns().filter((args) => !isWorkerSpawn(args)),
-    dispatch: (title) => dispatchRequest({ title, request: `Do ${title}.` }),
+    dispatch: (title, threadId) => dispatchRequest({ title, request: `Do ${title}.` }, threadId),
     dispatchRequest,
   };
 }

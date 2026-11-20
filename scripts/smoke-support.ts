@@ -35,9 +35,21 @@ const byName = (left: string, right: string) => left.localeCompare(right);
 /** The workspace type bb lets a host environment use without naming a host. */
 const HOSTLESS_WORKSPACE_TYPE = "personal";
 
+/** JSON-compatible metadata object accepted by both spawn hooks and fake agent config contexts. */
+type JsonMetadataValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonMetadataValue[]
+  | { readonly [key: string]: JsonMetadataValue };
+interface JsonMetadataObject {
+  readonly [key: string]: JsonMetadataValue;
+}
+
 /** The spawn fields that tell the fake hosts which thread the plugin asked for. */
 interface SpawnRole {
-  pluginMetadata?: { role?: unknown };
+  pluginMetadata?: JsonMetadataObject;
 }
 
 /**
@@ -66,6 +78,7 @@ interface SpawnEnvironment {
 /** A thread start as the fake hosts record it: the fields that the smoke steps read back. */
 interface SpawnArgs extends SpawnRole, SpawnProfile {
   environment?: SpawnEnvironment;
+  visibility?: string;
   title?: string;
   prompt?: string;
   pinned?: boolean;
@@ -167,6 +180,7 @@ export {
   held,
   isToolError,
   isWorkerSpawn,
+  type JsonMetadataObject,
   PLUGIN_ID,
   pause,
   runSteps,

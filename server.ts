@@ -61,8 +61,7 @@ function registerLifecycleEvents(
   bb.events.on(
     "thread.active",
     guard("thread.active", async ({ thread }) => {
-      orchestrator.onActive(thread.id);
-      await store.markActive(thread.id);
+      await Promise.all([orchestrator.onActive(thread.id), store.markActive(thread.id)]);
     }),
   );
   bb.events.on(
@@ -84,7 +83,16 @@ function registerLifecycleEvents(
   );
   bb.events.on(
     "thread.archived",
-    guard("thread.archived", ({ thread }) => supervisor.onWorkerArchived(thread.id)),
+    guard("thread.archived", async ({ thread }) => {
+      await Promise.all([
+        orchestrator.onArchived(thread.id),
+        supervisor.onWorkerArchived(thread.id),
+      ]);
+    }),
+  );
+  bb.events.on(
+    "thread.unarchived",
+    guard("thread.unarchived", ({ thread }) => orchestrator.onUnarchived(thread.id)),
   );
 }
 
@@ -165,7 +173,7 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     supervisor.dispose();
     orchestrator.dispose();
   });
-  registerTools(bb, store, supervisor, readers.tools);
+  registerTools({ bb, store, orchestrator, supervisor, ...readers.tools });
   registerLifecycleEvents(bb, store, orchestrator, supervisor);
   registerRpc({ bb, store, orchestrator, supervisor, maxWorkers: readers.maxWorkers });
   registerCli({ bb, store, orchestrator, supervisor, maxWorkers: readers.maxWorkers });

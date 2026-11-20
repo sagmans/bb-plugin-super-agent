@@ -30,6 +30,7 @@ import {
   NOTICE_TAG_LABEL,
   ORCHESTRATOR_TOOLS,
   ROLE_WORKER,
+  SESSION_VISIBILITY_HIDDEN,
   TOOL_DISPATCH,
   TOOL_MESSAGE,
   TOOL_REPORT,
@@ -211,7 +212,16 @@ async function dispatchCreatesProjectAndVisibleWorker({
   assert.equal(worker?.visibility, undefined, "the worker is hidden from the thread list");
   assert.equal(worker?.parentThreadId, undefined, "the worker is nested under another thread");
   const orchestrator = spawns.find(([args]) => !isWorkerSpawn(args))?.[0];
-  assert.equal(orchestrator?.pinned, true, "the Super Agent chat has no fixed place");
+  assert.equal(
+    orchestrator?.visibility,
+    SESSION_VISIBILITY_HIDDEN,
+    "the Super Agent chat was not hidden from bb's main thread list",
+  );
+  assert.equal(
+    orchestrator?.pinned,
+    undefined,
+    "a hidden Super Agent chat should not be pinned in the main thread list",
+  );
   assert.equal(
     orchestrator?.permissionMode,
     MOST_RESTRICTED_MODE,

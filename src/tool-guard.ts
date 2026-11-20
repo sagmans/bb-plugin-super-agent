@@ -1,17 +1,16 @@
 /**
  * The trust boundary for orchestrator tools. Every orchestrator tool is
- * registered through `registerOrchestratorTool`, which checks the calling
- * thread against the ticket store before the tool runs. The check cannot be
- * forgotten in a new tool, because a tool body never sees the call until
- * the check has passed.
+ * registered through `registerOrchestratorTool`, which verifies the calling
+ * thread against the server-side orchestrator allowlist before the tool runs.
+ * The check cannot be forgotten in a new tool, because a tool body never sees
+ * the call until the check has passed.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
 import { SupervisorError } from "./supervisor-error.ts";
-import type { TicketStore } from "./tickets.ts";
 
-const NOT_ORCHESTRATOR = "Only the Super Agent orchestrator thread may use this tool.";
+const NOT_ORCHESTRATOR = "Only a Super Agent orchestrator thread may use this tool.";
 
 interface ToolResult {
   content: [{ type: "text"; text: string }];
@@ -23,11 +22,21 @@ type RegistrationBase = Omit<
   "parameters" | "execute"
 >;
 
+/** Calling thread context passed to an authorized orchestrator tool body. */
+interface OrchestratorCallContext {
+  threadId: string;
+}
+
 /** An orchestrator tool: the body returns the reply text, or throws a refusal. */
 type OrchestratorTool<Schema extends z.ZodType> = RegistrationBase & {
   parameters: Schema;
-  run: (input: z.output<Schema>) => string | Promise<string>;
+  run: (input: z.output<Schema>, context: OrchestratorCallContext) => string | Promise<string>;
 };
+
+/** Server-side authorization gate for orchestrator threads. */
+interface OrchestratorAuthorizer {
+  isAuthorizedThread: (threadId: string) => boolean;
+}
 
 function ok(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
@@ -46,23 +55,23 @@ function asToolError(cause: unknown): ToolResult {
 }
 
 /**
- * Registers a tool only the orchestrator may call. Authority comes from the
- * server-side store, never from thread metadata, which any client can
- * write.
+ * Registers a tool only an authorized Super Agent thread may call. Authority
+ * comes strictly from the server-side store and in-flight spawn nonce gate,
+ * never from client-writable thread metadata.
  */
 function registerOrchestratorTool<Schema extends z.ZodType>(
   bb: BbPluginApi,
-  store: TicketStore,
+  authorizer: OrchestratorAuthorizer,
   { run, ...tool }: OrchestratorTool<Schema>,
 ): void {
   bb.agents.registerTool({
     ...tool,
     async execute(input: z.output<Schema>, { threadId }) {
-      if (threadId !== store.orchestratorThreadId) {
+      if (!authorizer.isAuthorizedThread(threadId)) {
         return refuse(NOT_ORCHESTRATOR);
       }
       try {
-        return ok(await run(input));
+        return ok(await run(input, { threadId }));
       } catch (cause) {
         return asToolError(cause);
       }
@@ -70,4 +79,4 @@ function registerOrchestratorTool<Schema extends z.ZodType>(
   });
 }
 
-export { ok, refuse, registerOrchestratorTool };
+export { type OrchestratorAuthorizer, ok, refuse, registerOrchestratorTool };
