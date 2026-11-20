@@ -18,12 +18,14 @@ import {
 import { useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
+import { sessionSubPath } from "@/lib/session-routes.ts";
 import { isHttpUrl, STAGE_LABEL, useTickets } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
 import type { TicketView } from "../src/views.ts";
 
 const DELIVERY_ICON = "FileText";
 const ISSUE_ICON = "GitBranch";
+const SESSION_ICON = "MessageSquare";
 
 type TicketByWorker = ReadonlyMap<string, TicketView>;
 
@@ -66,6 +68,13 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
   const openInbox = useCallback(() => {
     navigate.toPluginPanel(INBOX_PANEL_PATH);
   }, [navigate]);
+  const openSession = useCallback(() => {
+    if (ticket?.orchestratorThreadId !== null && ticket?.orchestratorThreadId !== undefined) {
+      navigate.toPluginPanel(INBOX_PANEL_PATH, {
+        subPath: sessionSubPath(ticket.orchestratorThreadId),
+      });
+    }
+  }, [navigate, ticket?.orchestratorThreadId]);
   const openDelivery = useCallback(() => {
     if (ticket?.delivery !== null && ticket?.delivery !== undefined && isHttpUrl(ticket.delivery)) {
       navigate.openUrl(ticket.delivery.trim());
@@ -88,6 +97,15 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
         title={`Open ${ticket.displayKey} (${ticket.id}) in Super Agent Triage Inbox`}
         onClick={openInbox}
       />
+      {ticket.orchestratorThreadId === null ? null : (
+        <ThreadContextCardRow
+          icon={SESSION_ICON}
+          label="Super Agent thread"
+          trailing="Open"
+          title={`Open the originating Super Agent thread for ${ticket.displayKey}`}
+          onClick={openSession}
+        />
+      )}
       {ticket.issues.length === 0 ? null : (
         <ThreadContextCardRow
           icon={ISSUE_ICON}

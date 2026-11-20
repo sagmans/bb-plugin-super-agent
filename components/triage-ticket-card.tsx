@@ -31,6 +31,7 @@ const STAGE_BADGE_CLASS: Record<TicketView["stage"], string> = {
 };
 
 const OPEN_THREAD_ICON = "ExternalLink";
+const SESSION_THREAD_ICON = "MessageSquare";
 
 type InputChangeEvent = ChangeEvent<HTMLInputElement>;
 type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
@@ -38,6 +39,7 @@ type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
 interface TriageTicketCardProps {
   ticket: TicketView;
   onOpenThread: (threadId: string) => void;
+  onOpenSession: (threadId: string) => void;
   onReply: (ticketId: string, text: string) => Promise<boolean>;
   onRetry: (ticketId: string) => Promise<boolean>;
   onClose: (ticketId: string) => Promise<boolean>;
@@ -175,6 +177,7 @@ function CloseOrStopControl({
 function CardActions({
   ticket,
   onOpenThread,
+  onOpenSession,
   onRetry,
   onClose,
 }: Omit<TriageTicketCardProps, "onReply">) {
@@ -185,6 +188,12 @@ function CardActions({
       onOpenThread(ticket.workerThreadId);
     }
   }, [onOpenThread, ticket.workerThreadId]);
+
+  const handleOpenSession = useCallback(() => {
+    if (ticket.orchestratorThreadId !== null) {
+      onOpenSession(ticket.orchestratorThreadId);
+    }
+  }, [onOpenSession, ticket.orchestratorThreadId]);
 
   const handleRetry = useCallback(async () => {
     setBusy(true);
@@ -204,6 +213,12 @@ function CardActions({
         <Button size="sm" variant="outline" onClick={handleOpen}>
           <Icon name={OPEN_THREAD_ICON} className="size-3.5" />
           <span>Open thread</span>
+        </Button>
+      )}
+      {ticket.orchestratorThreadId === null ? null : (
+        <Button size="sm" variant="ghost" onClick={handleOpenSession}>
+          <Icon name={SESSION_THREAD_ICON} className="size-3.5" />
+          <span>Super Agent thread</span>
         </Button>
       )}
       {ticket.canRetry ? (
@@ -256,6 +271,7 @@ function TicketIdentityBadges({ ticket }: { ticket: TicketView }) {
 function TriageTicketCard({
   ticket,
   onOpenThread,
+  onOpenSession,
   onReply,
   onRetry,
   onClose,
@@ -296,6 +312,7 @@ function TriageTicketCard({
       <CardActions
         ticket={ticket}
         onOpenThread={onOpenThread}
+        onOpenSession={onOpenSession}
         onRetry={onRetry}
         onClose={onClose}
       />

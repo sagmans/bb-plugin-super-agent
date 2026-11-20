@@ -24,17 +24,34 @@ interface InboxSnapshot {
 
 type Listener = () => void;
 
+interface RefreshWaiter {
+  targetGeneration: number;
+  resolve: () => void;
+}
+
 const READ_TIMEOUT_REASON = "bb did not answer in time.";
 const listeners = new Set<Listener>();
+const waiters: RefreshWaiter[] = [];
 let snapshot: InboxSnapshot = { inbox: null, error: null };
 let requested = false;
 let reading = false;
 let stale = false;
+let readGeneration = 0;
 
 function publish(next: InboxSnapshot): void {
   snapshot = next;
   for (const listener of listeners) {
     listener();
+  }
+}
+
+function resolveWaiters(): void {
+  for (let index = waiters.length - 1; index >= 0; index -= 1) {
+    const waiter = waiters[index];
+    if (waiter !== undefined && waiter.targetGeneration <= readGeneration) {
+      waiters.splice(index, 1);
+      waiter.resolve();
+    }
   }
 }
 
@@ -56,7 +73,9 @@ function read(rpc: InboxRpc): void {
     settled = true;
     clearTimeout(timer);
     reading = false;
+    readGeneration += 1;
     publish(next);
+    resolveWaiters();
     if (stale) {
       stale = false;
       read(rpc);
@@ -80,6 +99,19 @@ function requestInbox(rpc: InboxRpc): void {
   });
 }
 
+/**
+ * Forces a fresh `inbox_state` read that begins after this call and resolves
+ * once published, so callers navigating immediately after a mutation see the
+ * updated session or ticket on the first render.
+ */
+function refreshInboxNow(rpc: InboxRpc): Promise<void> {
+  const targetGeneration = reading ? readGeneration + 2 : readGeneration + 1;
+  return new Promise((resolve) => {
+    waiters.push({ targetGeneration, resolve });
+    read(rpc);
+  });
+}
+
 function subscribeInbox(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
@@ -89,4 +121,4 @@ function subscribeInbox(listener: Listener): () => void {
 
 const currentInbox = () => snapshot;
 
-export { currentInbox, type InboxSnapshot, requestInbox, subscribeInbox };
+export { currentInbox, type InboxSnapshot, refreshInboxNow, requestInbox, subscribeInbox };

@@ -1,9 +1,13 @@
 /**
  * The plugin's UI in bb:
- * - Dedicated Triage Inbox `navPanel` with live Needs-you badge for 10-50 projects.
- * - Compact sidebar footer disclosure for quick chat + top-3 urgent access.
- * - Native worker thread surfaces: row metadata badges, context-card rows, and
- *   Accept / Stop / Retry header actions.
+ * - Unified Super Agent `navPanel` with dedicated sidebar (`Triage Inbox`,
+ *   Active/Archived hidden threads), bare draft composer (`new`), live hidden
+ *   thread view (`thread/<id>`), dynamic page title, and Needs-you badge.
+ * - Compact sidebar footer disclosure for starting a new hidden thread (without
+ *   creating anything on click) and quick top-3 urgent ticket access.
+ * - Native worker thread surfaces: row metadata badges, context-card rows
+ *   linking back to both the Triage Inbox and originating Super Agent thread,
+ *   and Accept / Stop / Retry header actions.
  * - Native settings section with host provider/model/permission pickers.
  */
 
@@ -14,6 +18,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { ProfileSettingsSection } from "@/components/profile-settings-section.tsx";
 import { SuperAgentSection } from "@/components/super-agent-section.tsx";
+import { SuperAgentSidebar } from "@/components/super-agent-sidebar.tsx";
 import {
   TicketContextCardRow,
   TicketContextSegmentSummary,
@@ -23,7 +28,12 @@ import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx"
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
 import { isSectionHidden } from "@/lib/section-visibility.ts";
 import { closeTicketAction, retryTicketAction } from "@/lib/thread-actions.ts";
-import { useTicketContextSegmentVisible, useTicketRowData, useTriageBadge } from "@/lib/tickets.ts";
+import {
+  useSuperAgentPageTitle,
+  useTicketContextSegmentVisible,
+  useTicketRowData,
+  useTriageBadge,
+} from "@/lib/tickets.ts";
 import {
   INBOX_PANEL_ICON,
   INBOX_PANEL_ID,
@@ -78,6 +88,10 @@ const pluginApp = definePluginApp((app) => {
     path: INBOX_PANEL_PATH,
     component: TriageInbox,
     headerContent: TriageHeaderActions,
+    // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this navPanel field experimental_sidebar.
+    experimental_sidebar: SuperAgentSidebar,
+    // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this navPanel field experimental_usePageTitle.
+    experimental_usePageTitle: useSuperAgentPageTitle,
     // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this navPanel field experimental_useBadge.
     experimental_useBadge: useTriageBadge,
   });

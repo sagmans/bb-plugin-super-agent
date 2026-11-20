@@ -66,6 +66,9 @@ interface TriageHealthBarProps {
 function TriageHealthBar({ inbox, onContextAction }: TriageHealthBarProps) {
   const [busy, setBusy] = useState(false);
   const queued = inbox.open.filter((ticket) => ticket.stage === "queued").length;
+  const activeThreads = inbox.sessions.filter((session) => session.archivedAt === null).length;
+  const archivedThreads = inbox.sessions.length - activeThreads;
+  const threadNoun = activeThreads === 1 ? "thread" : "threads";
 
   const handleAction = useCallback(
     (action: ContextAction) => {
@@ -81,14 +84,19 @@ function TriageHealthBar({ inbox, onContextAction }: TriageHealthBarProps) {
         <span className="font-medium text-foreground">
           {inbox.working}/{inbox.maxWorkers} workers active
         </span>
+        <span>
+          · {activeThreads} active {threadNoun}
+        </span>
         {queued === 0 ? null : <span>· {queued} queued</span>}
         <span>· {NOTICE_MODE_LABEL[inbox.noticeMode]}</span>
       </div>
       {inbox.context === null ? (
         <span className="text-xs text-muted-foreground">
-          {inbox.orchestratorThreadId === null
-            ? "Router chat not started yet"
-            : "Router context metrics idle"}
+          {archivedThreads > 0
+            ? `${archivedThreads} archived`
+            : activeThreads === 0
+              ? "No Super Agent threads yet"
+              : "Context meter inside each thread"}
         </span>
       ) : (
         <ContextMeter context={inbox.context} busy={busy} onAction={handleAction} />
@@ -97,4 +105,4 @@ function TriageHealthBar({ inbox, onContextAction }: TriageHealthBarProps) {
   );
 }
 
-export { TriageHealthBar };
+export { ContextMeter, TriageHealthBar };

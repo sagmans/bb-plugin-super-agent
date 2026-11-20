@@ -1,29 +1,25 @@
 /**
- * Dedicated Super Agent Triage Inbox `navPanel`.
- *
- * Orders the workspace by urgency: first what waits on a person (questions,
- * failures, blockers, ready deliveries), then system health (worker load and
- * router context budget), then recent history. Filters by project and search
- * text so 20-50 projects stay scannable.
+ * Unified Super Agent `navPanel`: routes between the Triage Inbox (`""`), the
+ * bare draft composer (`"new"`), and live hidden Super Agent threads
+ * (`"thread/<threadId>"`), while exposing page-title and header-action slots
+ * that stay synchronized with the active route.
  */
 
-import { type PluginNavPanelProps, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import { type PluginNavPanelProps, useBbNavigate } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { type ChangeEvent, useCallback, useMemo, useState } from "react";
+import { NewSessionComposer } from "@/components/new-session-composer.tsx";
+import { SessionChatView } from "@/components/session-chat-view.tsx";
 import { TriageHealthBar } from "@/components/triage-health-bar.tsx";
 import { TriageTicketCard } from "@/components/triage-ticket-card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import {
-  clearActionError,
-  messageOf,
-  reportActionError,
-  useActionError,
-} from "@/lib/action-errors.ts";
+import { useActionError } from "@/lib/action-errors.ts";
+import { parseSuperAgentRoute, SUBPATH_NEW, sessionSubPath } from "@/lib/session-routes.ts";
 import { compareByUrgency, useInbox, useTicketActions } from "@/lib/tickets.ts";
-import { SIDEBAR_SECTION_ICON } from "../src/constants.ts";
-import type { InboxState, rpcContract } from "../src/rpc.ts";
+import { INBOX_PANEL_PATH } from "../src/constants.ts";
+import type { InboxState } from "../src/rpc.ts";
 import type { TicketView } from "../src/views.ts";
 
 type InboxTab = "needs-you" | "in-flight" | "closed";
@@ -32,25 +28,17 @@ type InputChangeEvent = ChangeEvent<HTMLInputElement>;
 
 const ALL_PROJECTS = "__all__";
 const REFRESH_ICON = "RotateCcw";
-
-function useOpenOrchestratorChat() {
-  const rpc = useRpc<typeof rpcContract>();
-  const navigate = useBbNavigate();
-  return useCallback(() => {
-    rpc.call("ensure_orchestrator").then(
-      (result) => {
-        clearActionError();
-        navigate.toThread(result.threadId);
-      },
-      (cause: unknown) => reportActionError(`Could not open the chat: ${messageOf(cause)}`),
-    );
-  }, [rpc, navigate]);
-}
+const NEW_THREAD_ICON = "Plus";
 
 /** Compact controls shown on the right of BB's shared navPanel title bar. */
-function TriageHeaderActions(_props: PluginNavPanelProps) {
+function TriageHeaderActions({ subPath }: PluginNavPanelProps) {
+  const navigate = useBbNavigate();
   const { inbox, refresh } = useInbox();
-  const openChat = useOpenOrchestratorChat();
+  const route = parseSuperAgentRoute(subPath);
+  const openNewThread = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_NEW }),
+    [navigate],
+  );
   return (
     <div className="flex items-center gap-2">
       {inbox === null ? null : (
@@ -58,13 +46,15 @@ function TriageHeaderActions(_props: PluginNavPanelProps) {
           {inbox.working}/{inbox.maxWorkers} busy
         </span>
       )}
-      <Button size="sm" variant="ghost" aria-label="Refresh inbox" onClick={refresh}>
+      <Button size="sm" variant="ghost" aria-label="Refresh Super Agent" onClick={refresh}>
         <Icon name={REFRESH_ICON} className="size-3.5" />
       </Button>
-      <Button size="sm" variant="secondary" onClick={openChat}>
-        <Icon name={SIDEBAR_SECTION_ICON} className="size-3.5" />
-        <span>Open chat</span>
-      </Button>
+      {route.kind === "new" ? null : (
+        <Button size="sm" variant="secondary" onClick={openNewThread}>
+          <Icon name={NEW_THREAD_ICON} className="size-3.5" />
+          <span>New thread</span>
+        </Button>
+      )}
     </div>
   );
 }
@@ -182,11 +172,12 @@ function FilterBar({
   ];
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-1" role="tablist">
+      <fieldset className="m-0 flex flex-wrap items-center gap-1 border-0 p-0">
+        <legend className="sr-only">Ticket views</legend>
         {tabs.map(([id, label]) => (
           <TabButton key={id} id={id} label={label} active={tab === id} onSelect={onTabChange} />
         ))}
-      </div>
+      </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         {projects.length <= 1 ? null : (
           <select
@@ -219,19 +210,19 @@ function FilterBar({
 function EmptyInboxState({
   tab,
   filtered,
-  onOpenChat,
+  onNewThread,
 }: {
   tab: InboxTab;
   filtered: boolean;
-  onOpenChat: () => void;
+  onNewThread: () => void;
 }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center">
       <p className="text-sm text-muted-foreground">{emptyMessageFor(tab, filtered)}</p>
       {filtered || tab !== "needs-you" ? null : (
-        <Button size="sm" variant="secondary" onClick={onOpenChat}>
-          <Icon name={SIDEBAR_SECTION_ICON} className="size-3.5" />
-          <span>Dispatch a task in Super Agent chat</span>
+        <Button size="sm" variant="secondary" onClick={onNewThread}>
+          <Icon name={NEW_THREAD_ICON} className="size-3.5" />
+          <span>New Super Agent Thread</span>
         </Button>
       )}
     </div>
@@ -242,18 +233,20 @@ function TicketListSection({
   visible,
   tab,
   filtered,
-  onOpenChat,
+  onNewThread,
   onOpenThread,
+  onOpenSession,
 }: {
   visible: readonly TicketView[];
   tab: InboxTab;
   filtered: boolean;
-  onOpenChat: () => void;
+  onNewThread: () => void;
   onOpenThread: (threadId: string) => void;
+  onOpenSession: (threadId: string) => void;
 }) {
   const actions = useTicketActions();
   if (visible.length === 0) {
-    return <EmptyInboxState tab={tab} filtered={filtered} onOpenChat={onOpenChat} />;
+    return <EmptyInboxState tab={tab} filtered={filtered} onNewThread={onNewThread} />;
   }
   return (
     <div className="flex flex-col gap-3">
@@ -262,6 +255,7 @@ function TicketListSection({
           key={ticket.id}
           ticket={ticket}
           onOpenThread={onOpenThread}
+          onOpenSession={onOpenSession}
           onReply={actions.reply}
           onRetry={actions.retry}
           onClose={actions.close}
@@ -294,12 +288,11 @@ function InboxErrorBanner({ error }: { error: string | null }) {
   );
 }
 
-function TriageInbox(_props: PluginNavPanelProps) {
+function TriageInboxView() {
   const navigate = useBbNavigate();
   const { inbox, error: loadError } = useInbox();
   const actionError = useActionError();
   const { contextAction } = useTicketActions();
-  const openChat = useOpenOrchestratorChat();
   const [tab, setTab] = useState<InboxTab>("needs-you");
   const [project, setProject] = useState(ALL_PROJECTS);
   const [search, setSearch] = useState("");
@@ -310,7 +303,16 @@ function TriageInbox(_props: PluginNavPanelProps) {
     () => selectActiveList(tab, groups).filter((ticket) => matchesFilters(ticket, project, search)),
     [tab, groups, project, search],
   );
+  const openNewThread = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_NEW }),
+    [navigate],
+  );
   const openThread = useCallback((threadId: string) => navigate.toThread(threadId), [navigate]);
+  const openSession = useCallback(
+    (threadId: string) =>
+      navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: sessionSubPath(threadId) }),
+    [navigate],
+  );
 
   return (
     <div className="h-full overflow-y-auto p-4 md:p-5">
@@ -339,12 +341,24 @@ function TriageInbox(_props: PluginNavPanelProps) {
           visible={visible}
           tab={tab}
           filtered={project !== ALL_PROJECTS || search.trim() !== ""}
-          onOpenChat={openChat}
+          onNewThread={openNewThread}
           onOpenThread={openThread}
+          onOpenSession={openSession}
         />
       </div>
     </div>
   );
+}
+
+function TriageInbox({ subPath }: PluginNavPanelProps) {
+  const route = parseSuperAgentRoute(subPath);
+  if (route.kind === "new") {
+    return <NewSessionComposer />;
+  }
+  if (route.kind === "thread") {
+    return <SessionChatView threadId={route.threadId} />;
+  }
+  return <TriageInboxView />;
 }
 
 export { TriageHeaderActions, TriageInbox };

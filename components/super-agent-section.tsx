@@ -1,53 +1,48 @@
 /**
- * Compact Super Agent sidebar footer: one button to open the chat, one to
- * open the full Triage Inbox panel, at most `SIDEBAR_MAX_NEEDS_YOU` urgent
+ * Compact Super Agent sidebar footer: one button to open the bare draft
+ * composer for a new hidden thread (without creating anything on click), one
+ * to open the Super Agent workspace, at most `SIDEBAR_MAX_NEEDS_YOU` urgent
  * tickets (with an overflow link to the Inbox), and one quiet summary line
- * for in-flight workers.
+ * for active threads and in-flight workers.
  */
 
 import {
   type ExperimentalSidebarFooterDisclosureProps,
   useBbNavigate,
-  useRpc,
 } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
-import {
-  clearActionError,
-  messageOf,
-  reportActionError,
-  useActionError,
-} from "@/lib/action-errors.ts";
+import { useActionError } from "@/lib/action-errors.ts";
 import {
   forgetSectionHidden,
   isSectionHidden,
   rememberSectionHidden,
 } from "@/lib/section-visibility.ts";
+import { SUBPATH_INBOX, SUBPATH_NEW } from "@/lib/session-routes.ts";
 import {
   acceptLabel,
   compareByUrgency,
   retryLabel,
   STAGE_LABEL,
   stopLabel,
+  useSessions,
   useTicketActions,
   useTickets,
 } from "@/lib/tickets.ts";
 import {
   INBOX_PANEL_PATH,
-  ORCHESTRATOR_TITLE,
   SIDEBAR_MAX_NEEDS_YOU,
   SIDEBAR_SECTION_HIDE_ICON,
-  SIDEBAR_SECTION_ICON,
   SIDEBAR_SECTION_KEEP_ICON,
   THREAD_ACTION_CLOSE_ICON,
   THREAD_ACTION_RETRY_ICON,
 } from "../src/constants.ts";
-import type { rpcContract } from "../src/rpc.ts";
 import type { TicketView } from "../src/views.ts";
 
-const INBOX_ICON = "ExternalLink";
+const NEW_THREAD_ICON = "Plus";
+const INBOX_ICON = "Inbox";
 
 /** Accept button for ready results, or inline two-click stop confirmation for other tickets. */
 function SidebarCloseControl({
@@ -153,13 +148,24 @@ function NeedsYouRow({
   );
 }
 
-function inFlightSummary(tickets: readonly TicketView[]): string {
+function footerSummary(tickets: readonly TicketView[], activeSessionCount: number): string {
+  const parts: string[] = [];
+  if (activeSessionCount > 0) {
+    const noun = activeSessionCount === 1 ? "thread" : "threads";
+    parts.push(`${activeSessionCount} ${noun}`);
+  }
   const working = tickets.filter((ticket) => ticket.stage === "working").length;
   const queued = tickets.filter((ticket) => ticket.stage === "queued").length;
-  if (working === 0 && queued === 0) {
-    return "No ticket is at work.";
+  if (working > 0) {
+    parts.push(`${working} working`);
   }
-  return queued === 0 ? `${working} working` : `${working} working · ${queued} queued`;
+  if (queued > 0) {
+    parts.push(`${queued} queued`);
+  }
+  if (parts.length === 0) {
+    return "No active Super Agent thread.";
+  }
+  return parts.join(" · ");
 }
 
 function VisibilityButtons({ dismiss }: { dismiss: () => void }) {
@@ -246,24 +252,22 @@ function NeedsYouList({
 }
 
 function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
-  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const { tickets, error: loadError } = useTickets();
+  const { activeSessions } = useSessions();
   const actionError = useActionError();
   const { close, retry } = useTicketActions();
   const needsYou = (tickets?.filter((ticket) => ticket.needsPerson) ?? []).sort(compareByUrgency);
   const error = actionError ?? loadError;
 
-  const openChat = useCallback(() => {
-    rpc.call("ensure_orchestrator").then(
-      (result) => {
-        clearActionError();
-        navigate.toThread(result.threadId);
-      },
-      (cause: unknown) => reportActionError(`Could not open the chat: ${messageOf(cause)}`),
-    );
-  }, [rpc, navigate]);
-  const openInbox = useCallback(() => navigate.toPluginPanel(INBOX_PANEL_PATH), [navigate]);
+  const openNewThread = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_NEW }),
+    [navigate],
+  );
+  const openInbox = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_INBOX }),
+    [navigate],
+  );
   const openWorker = useCallback(
     (ticket: TicketView) => {
       if (ticket.workerThreadId !== null) {
@@ -276,15 +280,19 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
   return (
     <div className="flex flex-col gap-2 border-t border-border p-2">
       <div className="flex items-center gap-1">
-        <Button variant="secondary" className="h-8 min-w-0 flex-1 justify-start" onClick={openChat}>
-          <Icon name={SIDEBAR_SECTION_ICON} className="size-4" />
-          <span className="truncate">{ORCHESTRATOR_TITLE}</span>
+        <Button
+          variant="secondary"
+          className="h-8 min-w-0 flex-1 justify-start"
+          onClick={openNewThread}
+        >
+          <Icon name={NEW_THREAD_ICON} className="size-4" />
+          <span className="truncate">New Super Agent Thread</span>
         </Button>
         <Button
           size="icon"
           variant="ghost"
           className="size-7 shrink-0"
-          aria-label="Open Triage Inbox"
+          aria-label="Open Super Agent workspace"
           onClick={openInbox}
         >
           <Icon name={INBOX_ICON} className="size-3.5" />
@@ -304,7 +312,7 @@ function SuperAgentSection({ dismiss }: ExperimentalSidebarFooterDisclosureProps
         onClose={close}
       />
       <p className="px-1.5 text-xs text-muted-foreground">
-        {tickets === null ? "Loading the tickets…" : inFlightSummary(tickets)}
+        {tickets === null ? "Loading Super Agent…" : footerSummary(tickets, activeSessions.length)}
       </p>
     </div>
   );
