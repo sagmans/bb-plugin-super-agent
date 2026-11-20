@@ -1,45 +1,60 @@
 # Super Agent
 
-Talk to one stateless router agent, or triage everything in one inbox. The
-Super Agent hands each task to a worker thread and keeps you in control across
-many projects and parallel threads.
+Run per-task hidden Super Agent threads inside one dedicated workspace, and
+triage every worker in one inbox. Each Super Agent thread hands tasks to
+worker threads and keeps you in control across many projects without
+cluttering bb's main thread list.
 
 ## What you get
 
-- **Triage Inbox panel** in the main navigation with an urgent count badge:
-  tabs for **Needs you**, **In flight**, and **Closed**, project and search
-  filters, inline quick-reply straight to worker threads, and a live health bar
-  with worker load and router context controls.
-- **One pinned Super Agent chat** and a compact **Super Agent** footer in the
-  sidebar that shows the top waiting tickets and opens the chat or inbox in one
-  click.
-- **Native thread surfaces**: each worker thread row shows its primary ticket or
-  Linear issue key and stage, the thread context card surfaces its linked
-  Linear issue(s) and delivery, and header actions show **Accept** for ready
-  work, **Stop** for active work, and **Try again** on failures or blockers.
+- **Unified Super Agent workspace** in the main navigation with an urgent
+  count badge, dedicated sidebar (**New Super Agent Thread**, **Triage
+  Inbox**, **Active** and **Archived** hidden threads with instant search and
+  manual archive/restore), and dynamic page titles.
+- **Bare draft composer** for new Super Agent threads: opens instantly without
+  creating a thread until you send, with zero model, provider, reasoning, or
+  project pickers so routing always uses your configured defaults.
+- **Hidden thread chat view** with live linked worker chips, per-thread
+  context meter with one-click **Compact** and **Clear** actions, and
+  **Archive** / **Restore** controls.
+- **Triage Inbox** with **Needs you**, **In flight**, and **Closed** tabs,
+  project and search filters, inline quick-reply straight to worker threads,
+  links back to each ticket's originating Super Agent thread, and live worker
+  capacity status.
+- **Compact sidebar footer** with **New Super Agent Thread**, a workspace
+  shortcut, top waiting tickets, and active thread plus worker counts.
+- **Native worker thread surfaces**: each worker thread row shows its primary
+  ticket or Linear issue key and stage, the thread context card links to both
+  the Triage Inbox and originating Super Agent thread alongside delivery and
+  Linear issue(s), and header actions show **Accept**, **Stop**, and **Try
+  again**.
 - **Native profile pickers** in Settings to choose provider, model, reasoning
-  effort, and permission ceilings for workers and for the router chat.
-- **`bb super-agent` CLI** subcommands (`status`, `show`, `close`, `retry`,
-  `reset-context`) accepting either Linear issue IDs or internal `T-n` ids for
-  terminal and scripted workflows.
+  effort, and permission ceilings for workers and Super Agent threads.
+- **`bb super-agent` CLI** subcommands (`status`, `new`, `archive`,
+  `unarchive`, `show`, `close`, `retry`, `reset-context --thread`) accepting
+  either Linear issue IDs or internal `T-n` ids for terminal and scripted
+  workflows.
 
 ## How it works
 
-Each task becomes a ticket that holds your own words. The Super Agent adds no
-requirements and receives a live open-ticket index on every turn, so
-compacting or clearing the router chat never loses track of open work.
+Each Super Agent thread starts hidden and holds your task conversation while
+dispatching tickets in your own words. Every turn receives that session's live
+tickets plus a quoted cross-session deduplication index, so compacting or
+clearing a thread never loses track of open work.
 
 A worker reports once at the end of each turn (`ready`, `question`, `blocked`,
-`failed`, `dropped`). By default, burst completions coalesce into a single
-digest notice (`batched`), or you can silence chat notices completely
-(`inbox-only`) and triage from the inbox. Answering a worker from the inbox
-goes straight to the worker thread without spending a router turn.
+`failed`, `dropped`), and notices route strictly back to the originating Super
+Agent thread. By default, burst completions coalesce per thread (`batched`),
+or you can silence chat notices completely (`inbox-only`) and triage from the
+inbox. Archived Super Agent threads stay quiet until restored manually or
+woken by a follow-up message. Answering a worker from the inbox goes straight
+to the worker thread without spending a router turn.
 
 A limit (`3` by default) controls concurrent workers while extra tickets wait
-in a queue. Permission ceilings (`auto` for workers, `accept-edits` for the
-router by default) ensure no thread starts wider than configured. Optional
-Linear-first tracking attaches or creates Linear issues before launching
-workers, binds worker threads automatically, displays Linear IDs as primary
-keys across all surfaces, and leaves workflow status updates to the workers.
-Everything runs locally through your bb server with no extra keys stored in
-this plugin.
+in a queue. Permission ceilings (`auto` for workers, `accept-edits` for Super
+Agent threads by default) ensure no thread starts wider than configured.
+Optional Linear-first tracking attaches or creates Linear issues before
+launching workers, binds worker threads automatically, displays Linear IDs as
+primary keys across all surfaces, and leaves workflow status updates to the
+workers. Everything runs locally through your bb server with no extra keys
+stored in this plugin.

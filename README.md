@@ -1,9 +1,9 @@
 # bb-plugin-super-agent
 
-A bb plugin that gives you one chat with one orchestrator agent. The
-orchestrator never works on a task itself. It sends each task to a
-worker thread and stays free for your next message. You hear back only
-when a worker needs you.
+A bb plugin that gives you per-task hidden Super Agent threads inside one
+dedicated workspace. Each Super Agent thread acts as a stateless router: it
+never works on a task itself, dispatches each task to a worker thread, and
+stays free for your next message. You hear back only when a worker needs you.
 
 The idea comes from
 [dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
@@ -11,11 +11,15 @@ The idea comes from
 
 ## Flow
 
-1. You write a task in the **Super Agent** chat.
-2. The orchestrator picks a matching project, or names a new one, and
-   dispatches a ticket that holds your own words. It adds no requirements.
-   The only text it can add is a routing note of at most 30 words. Its
-   turn then ends.
+1. Click **New Super Agent Thread** in the sidebar footer or workspace
+   sidebar to open the bare draft composer. No thread exists until you send,
+   and there are no model, provider, reasoning, or project pickers — every
+   thread uses your configured Super Agent defaults.
+2. When you send, the plugin starts a hidden Super Agent thread inside the
+   **Super Agent** workspace (never cluttering bb's main thread list). The
+   orchestrator picks a matching project, or names a new one, and dispatches
+   a ticket that holds your own words. It adds no requirements. The only text
+   it can add is a routing note of at most 30 words. Its turn then ends.
 3. The plugin starts a worker thread for the ticket. It is a regular
    thread in bb's thread list, under its project:
    - a project with a git remote gets a managed worktree;
@@ -24,22 +28,29 @@ The idea comes from
    `blocked`, `failed`, or `dropped`. A `ready` report names a delivery (a
    pull request, a branch, or a file) when there is a result to review.
 5. When the worker turn ends, the ticket updates in the **Triage Inbox** and
-   under **Needs you**. In `batched` mode (default), an idle router gets the
-   first notice immediately while follow-on bursts fold into one digest; in
+   under **Needs you**. Notices route strictly back to the ticket's
+   originating Super Agent thread (with independent burst coalescing per
+   session). In `batched` mode (default), an idle session gets the first
+   notice immediately while follow-on bursts fold into one digest; in
    `inbox-only` mode, no chat turn is spent and you triage straight from the
-   inbox. Two results take less attention:
+   inbox. Archived sessions stay quiet until restored. Two results take less
+   attention:
    - `ready` with no delivery: the ticket closes itself with one notice;
    - `dropped`: the ticket closes with no notice.
 6. You can answer directly inside the **Triage Inbox** card (sent straight to
-   the worker without spending a router turn), reply in the Super Agent chat,
-   or open the worker thread and write there. Accept ready results with
-   **Accept** or stop active work with a confirmed **Stop**.
-7. A later message about a closed ticket resumes it with the same worker,
+   the worker without spending a router turn), reply inside the Super Agent
+   thread, or open the worker thread and write there. Accept ready results
+   with **Accept** or stop active work with a confirmed **Stop**.
+7. Archive finished Super Agent threads manually from the workspace sidebar,
+   the session header, or the CLI (`bb super-agent archive <threadId>`).
+   Restore them at any time with **Restore** or `bb super-agent unarchive`,
+   or simply send a follow-up in an archived thread to reactivate it.
+8. A later message about a closed ticket resumes it with the same worker,
    so the work continues with the context it has. bb removes the worktree
    of a released worker; the resume restores it first. A worker that
    cannot run again is replaced by a new one, which gets the request and
    your message.
-8. The plugin never tries a failed or blocked ticket again by itself. Ask
+9. The plugin never tries a failed or blocked ticket again by itself. Ask
    the Super Agent to try it again, or use **Try again**:
    - a worker whose turn failed in bb runs that turn again;
    - any other worker is told to continue;
@@ -63,36 +74,46 @@ of the routing note.
 The plugin integrates with bb across six native surfaces, all backed by one
 shared inbox state feed:
 
-- **Triage Inbox panel (`Super Agent` in the main nav).** Shows an urgent count
-  badge for tickets waiting on you. Inside the panel:
-  - a health strip with active/queued worker slots, notice delivery mode, and
-    a live router context meter with one-click **Compact** and **Clear**
-    actions;
-  - **Needs you**, **In flight**, and **Closed** tabs, plus project and search
-    filters so 20–50 projects stay scannable;
-  - actionable ticket cards with Markdown summaries, worker questions,
-    clickable delivery links, Linear issue badges, an inline reply or resume
-    box that messages the worker directly without waking the router, and
-    **Accept** vs confirmed **Stop** controls.
-- **Sidebar footer section.** The **Super Agent** button at the bottom of the
-  sidebar opens a compact section with quick buttons for **Open chat** and the
-  **Triage Inbox**, up to three urgent tickets (with an overflow link to the
-  inbox), and one quiet count line for in-flight workers. **Hide this section**
-  keeps it closed across loads on this device; **Open this section at start**
-  undoes that. The chat is also a thread under **Pinned**.
+- **Unified Super Agent workspace (`Super Agent` in the main nav).** Shows an
+  urgent count badge for tickets waiting on you, a dedicated workspace
+  sidebar replacing the main thread list while inside the panel, and dynamic
+  page titles:
+  - **Workspace sidebar:** primary **New Super Agent Thread** button,
+    **Triage Inbox** item with Needs-you badge, **Active** and **Archived**
+    thread tabs, instant search, linked ticket/issue key chips, and one-click
+    **Archive** / **Restore** actions.
+  - **Bare draft composer (`new`):** distraction-free voice-enabled prompt
+    box with zero model, provider, reasoning, or project selectors. Leaving
+    without sending creates zero threads; sending opens the new hidden thread
+    in place.
+  - **Hidden thread view (`thread/<id>`):** full native chat with inherited
+    permissions, linked worker ticket chips, per-thread context meter with
+    **Compact** and **Clear** buttons, and **Archive** / **Restore** toggle.
+  - **Triage Inbox (root):** system health bar with worker load and active
+    thread counts, **Needs you**, **In flight**, and **Closed** tabs, project
+    and search filters, actionable ticket cards with Markdown summaries,
+    worker questions, clickable delivery links, Linear issue badges, direct
+    worker quick-reply, links to each ticket's originating Super Agent
+    thread, and **Accept** vs confirmed **Stop** controls.
+- **Sidebar footer section.** The **Super Agent** disclosure at the bottom of
+  bb's sidebar provides a **New Super Agent Thread** button (opens the draft
+  composer without creating a thread), a workspace shortcut, up to three
+  urgent tickets (with an overflow link to the inbox), and a summary line for
+  active threads and in-flight workers. **Hide this section** keeps it closed
+  across loads on this device; **Open this section at start** undoes that.
 - **Thread list row badges.** Each worker thread row shows its primary key
   (linked Linear issue id such as `ASG-123` or `ASG-123 +1`, falling back to
   `T-n` when unlinked) and stage inline alongside the thread title.
-- **Thread context card row.** Inside a worker thread, the context card shows
-  the primary key, stage, linked Linear issue(s), and delivery link or
-  reference.
+- **Thread context card row.** Inside a worker thread, the context card links
+  back to both the **Triage Inbox** and the ticket's originating **Super
+  Agent thread**, and shows linked Linear issue(s) and delivery details.
 - **Thread header buttons.** A worker thread of an open ticket shows **Accept
   ASG-123** (or **Accept T-n**) when ready, or **Stop** when active or waiting.
   A ticket that failed or is blocked also shows **Try again**. When a button
   fails, the reason is reported in the UI.
 - **Native settings pickers.** Under **Settings → Super Agent → Agent
   profiles**, host provider, model, reasoning effort, and permission pickers
-  configure both workers and the Super Agent router chat without typing raw
+  configure both workers and Super Agent threads without typing raw
   identifiers.
 
 A worker is a regular thread of its project:
@@ -227,22 +248,27 @@ win over the plugin's rules.
 ## CLI
 
 ```sh
-bb super-agent status                  # workers, notice mode, context, open tickets
-bb super-agent status --json           # full inbox snapshot as JSON
-bb super-agent show ASG-123            # full ticket details by Linear id or T-n
+bb super-agent status                              # sessions, workers, notice mode, open tickets
+bb super-agent status --json                       # full inbox and session snapshot as JSON
+bb super-agent new "Fix flaky auth test"           # start a hidden Super Agent thread directly
+bb super-agent archive <threadId>                  # archive a Super Agent thread manually
+bb super-agent unarchive <threadId>                # restore an archived Super Agent thread
+bb super-agent show ASG-123                        # full ticket details by Linear id or T-n
 bb super-agent show T-12 --json
-bb super-agent close ASG-123           # accept ready work or stop an open ticket
-bb super-agent retry ASG-123           # retry a failed or blocked ticket
-bb super-agent reset-context           # compact the idle router thread
-bb super-agent reset-context --clear   # clear the router window cleanly
+bb super-agent close ASG-123                       # accept ready work or stop an open ticket
+bb super-agent retry ASG-123                       # retry a failed or blocked ticket
+bb super-agent reset-context                       # compact the active router thread
+bb super-agent reset-context --thread <id> --clear # clear a specific Super Agent thread
 ```
 
 ## Security model
 
-- The orchestrator only routes, so the plugin starts it in bb's most
-  restricted permission mode (`accept-edits`) by default: it works inside
-  its own workspace, and you approve each step beyond it. A provider
-  that needs no approval for the plugin's tools in any mode routes
+- The orchestrator only routes, so the plugin starts every Super Agent thread
+  in bb's most restricted permission mode (`accept-edits`) by default: it
+  works inside its own workspace, and you approve each step beyond it. Inside
+  the Super Agent workspace, `ThreadChat` runs with `permissionPolicy:
+  "inherit"` so the plugin surface can never widen a thread's permissions. A
+  provider that needs no approval for the plugin's tools in any mode routes
   without a wait. A provider that asks you to approve them is what
   `orchestratorPermissionMode` is for; raise it only if you accept the
   wider access that comes with it.
@@ -253,16 +279,23 @@ bb super-agent reset-context --clear   # clear the router window cleanly
   steps in its thread. A worker never takes the mode that its project
   last used, which can be `full`, and never starts with more access than
   the setting allows.
-- Tools are offered only to the orchestrator and to worker threads. Each
-  call checks the calling thread against the plugin's own records, not
-  against thread metadata. After the plugin records its orchestrator, a
-  thread that only claims the orchestrator role gets no tools. A known
-  worker never gets them.
-- The orchestrator is stateless across turns: every turn receives a bounded,
-  quoted live open-ticket index in its instructions, so compacting or clearing
-  its conversation never loses ticket state. Compact summaries stay short on
-  list calls and notices; full request and summary text is loaded on demand
-  with `super_agent_ticket_detail`.
+- Tools are offered only to registered Super Agent sessions and worker
+  threads. Each call verifies the calling thread against the plugin's
+  server-side session records, never trusting client-writable thread metadata.
+  During an in-flight session spawn, a single-use random spawn nonce binds
+  tool authorization to that exact thread and is revoked immediately if the
+  thread is deleted before registration completes. A known worker never gets
+  orchestrator tools.
+- Each Super Agent thread is stateless across turns: every turn receives a
+  bounded, quoted index of that session's own tickets plus a cross-session
+  deduplication list of other open tickets, so compacting or clearing a
+  thread never loses ticket state. Compact summaries stay short on list calls
+  and notices; full request and summary text is loaded on demand with
+  `super_agent_ticket_detail`.
+- Worker notices route strictly to the originating session thread with
+  per-thread coalescing queues and monotonic delivery epochs, so archiving or
+  deleting a session immediately suppresses pending and retrying notices for
+  that thread without affecting other active sessions.
 - A notice starts with a tag that holds a random key made for each
   install. Workers never see the key. Text that others wrote (worker
   reports, titles, project names, paths, and remotes) reaches the
@@ -403,6 +436,14 @@ Last, it runs the retry, stateless router, and coalescing cases:
   a matched project or No Project), skips creation for read-only questions,
   supports multi-issue keys and Linear-ID lookups with fail-closed ambiguity
   handling, binds/rebinds/unlinks worker threads automatically, degrades
-  cleanly on Linear failures, and migrates legacy single-issue tickets.
+  cleanly on Linear failures, and migrates legacy single-issue tickets;
+- per-task hidden Super Agent sessions spawn unpinned hidden threads directly
+  with the user's prompt and configured profile, bind in-flight tool
+  authorization to single-use nonces that revoke on delete, route worker
+  notices strictly to the originating session with independent coalescing and
+  epoch-gated cancellation across archive/unarchive, inject scoped session
+  tickets plus a quoted cross-session dedup index, handle manual and host
+  archive/unarchive plus follow-up reactivation and CLI session commands, and
+  migrate legacy single-orchestrator tickets without cross-session leakage.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.
