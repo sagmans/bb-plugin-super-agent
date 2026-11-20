@@ -47,8 +47,9 @@ import {
 import { DELIVERY, reportAndEndTurn } from "./smoke-ticket-steps.ts";
 
 const LEGACY_ORCHESTRATOR_ID = "thr_legacy_single_chat";
-/** Time for the un-awaited load-time conceal pass to finish against the fake host. */
-const CONCEAL_SETTLE_MS = 20;
+/** Poll budget for the un-awaited load-time conceal pass against the fake host. */
+const CONCEAL_POLL_MS = 5;
+const CONCEAL_POLL_ATTEMPTS = 200;
 const SECOND_SESSION_ID = "thr_session_second";
 const THIRD_SESSION_ID = "thr_session_third";
 const PERSONAL_PROJECT_ID = "proj_lifecycle_personal";
@@ -192,24 +193,63 @@ async function legacyMigrationBackfillsOwnershipAndStopsLeakage(): Promise<void>
   }
 }
 
+/** Stored state with the migrated legacy chat beside one session this plugin spawned. */
+function migratedStateWithNewSession() {
+  const stored = legacyStoredState();
+  return {
+    ...stored,
+    sessions: [
+      {
+        threadId: LEGACY_ORCHESTRATOR_ID,
+        title: "Super Agent",
+        createdAt: LEGACY_TIMESTAMP,
+        updatedAt: LEGACY_TIMESTAMP,
+        archivedAt: null,
+        legacy: true,
+      },
+      {
+        threadId: SECOND_SESSION_ID,
+        title: "Newer task",
+        createdAt: LEGACY_TIMESTAMP,
+        updatedAt: LEGACY_TIMESTAMP,
+        archivedAt: null,
+        legacy: false,
+      },
+    ],
+  };
+}
+
+/** A bb thread as `threads.get` returns it, with the fields the conceal pass reads. */
+function threadFixture(fields: { visibility: string; pinnedAt: number | null; deleted?: boolean }) {
+  return ({ threadId }: { threadId: string }) => ({
+    id: threadId,
+    status: "active",
+    archivedAt: null,
+    deletedAt: fields.deleted === true ? LEGACY_TIMESTAMP : null,
+    visibility: fields.visibility,
+    pinnedAt: fields.pinnedAt,
+  });
+}
+
+/** Polls until `ready` holds, so the un-awaited load-time pass is observed without a fixed sleep. */
+async function eventually(ready: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < CONCEAL_POLL_ATTEMPTS && !ready(); attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling must wait between checks.
+    await pause(CONCEAL_POLL_MS);
+  }
+}
+
 /** A pre-upgrade chat was a visible, pinned bb thread; load must hide and unpin it, and only it. */
-async function loadConcealsLegacyPinnedThread(): Promise<void> {
+async function loadConcealsOnlyTheLegacyPinnedThread(): Promise<void> {
   const { bb, harness } = makeLifecycleHost({
-    get: ({ threadId }: { threadId: string }) => ({
-      id: threadId,
-      status: "active",
-      archivedAt: null,
-      deletedAt: null,
-      visibility: "visible",
-      pinnedAt: LEGACY_TIMESTAMP,
-    }),
+    get: threadFixture({ visibility: "visible", pinnedAt: LEGACY_TIMESTAMP }),
     update: () => ({}),
     unpin: () => ({}),
   });
   try {
-    await bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
+    await bb.storage.kv.set(STATE_KV_KEY, migratedStateWithNewSession());
     await pluginWith({ noticeCoalesceMs: 0 })(bb);
-    await pause(CONCEAL_SETTLE_MS);
+    await eventually(() => harness.sdk.callsTo("threads.update").length > 0);
     assert.equal(threadCalls(harness, "threads.unpin", LEGACY_ORCHESTRATOR_ID), 1);
     const updates = harness.sdk.callsTo("threads.update") as [
       { threadId: string; visibility?: string },
@@ -218,28 +258,47 @@ async function loadConcealsLegacyPinnedThread(): Promise<void> {
       updates.map(([args]) => args),
       [{ threadId: LEGACY_ORCHESTRATOR_ID, visibility: "hidden" }],
     );
+    assert.equal(threadCalls(harness, "threads.get", SECOND_SESSION_ID), 0);
   } finally {
     await harness.dispose();
   }
+}
 
+/** A legacy chat already hidden needs no change; one bb deleted is dropped from the store. */
+async function loadSkipsHiddenAndDropsDeletedLegacyThread(): Promise<void> {
   const hidden = makeLifecycleHost({
-    get: ({ threadId }: { threadId: string }) => ({
-      id: threadId,
-      status: "active",
-      archivedAt: null,
-      deletedAt: null,
-      visibility: "hidden",
-      pinnedAt: null,
-    }),
+    get: threadFixture({ visibility: "hidden", pinnedAt: null }),
   });
   try {
     await hidden.bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
     await pluginWith({ noticeCoalesceMs: 0 })(hidden.bb);
-    await pause(CONCEAL_SETTLE_MS);
+    await eventually(() => hidden.harness.sdk.callsTo("threads.get").length > 0);
+    await pause(CONCEAL_POLL_MS);
     assert.equal(hidden.harness.sdk.callsTo("threads.update").length, 0);
     assert.equal(hidden.harness.sdk.callsTo("threads.unpin").length, 0);
   } finally {
     await hidden.harness.dispose();
+  }
+
+  const deleted = makeLifecycleHost({
+    get: threadFixture({ visibility: "visible", pinnedAt: LEGACY_TIMESTAMP, deleted: true }),
+  });
+  try {
+    await deleted.bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
+    await pluginWith({ noticeCoalesceMs: 0 })(deleted.bb);
+    const sessionsLeft = async () =>
+      ((await deleted.harness.callRpc("inbox_state", null)) as InboxState).sessions.length;
+    for (let attempt = 0; attempt < CONCEAL_POLL_ATTEMPTS; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling must wait between checks.
+      if ((await sessionsLeft()) === 0) {
+        break;
+      }
+      await pause(CONCEAL_POLL_MS);
+    }
+    assert.equal(await sessionsLeft(), 0);
+    assert.equal(deleted.harness.sdk.callsTo("threads.update").length, 0);
+  } finally {
+    await deleted.harness.dispose();
   }
 }
 
@@ -349,8 +408,12 @@ const STEPS: readonly Step[] = [
     legacyMigrationBackfillsOwnershipAndStopsLeakage,
   ],
   [
-    "load hides and unpins a legacy pinned Super Agent thread, leaving hidden ones alone",
-    loadConcealsLegacyPinnedThread,
+    "load hides and unpins only the legacy pinned Super Agent thread",
+    loadConcealsOnlyTheLegacyPinnedThread,
+  ],
+  [
+    "load leaves a hidden legacy thread alone and drops a deleted one",
+    loadSkipsHiddenAndDropsDeletedLegacyThread,
   ],
   [
     "transient archive error preserves buffered notices and archiving stops backoff retries",

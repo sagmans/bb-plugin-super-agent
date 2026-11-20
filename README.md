@@ -18,9 +18,7 @@ The idea comes from
    and there are no model, provider, reasoning, or project pickers — every
    thread uses your configured Super Agent defaults.
 2. When you send, the plugin starts a hidden Super Agent thread inside the
-   **Super Agent** workspace (never cluttering bb's main thread list; a
-   pinned chat left from the single-chat version is hidden and unpinned on
-   load). The
+   **Super Agent** workspace (never cluttering bb's main thread list). The
    orchestrator picks a matching project, or names a new one, and dispatches
    a ticket that holds your own words. It adds no requirements. The only text
    it can add is a routing note of at most 30 words. Its turn then ends.
@@ -449,5 +447,7 @@ Last, it runs the retry, stateless router, and coalescing cases:
   tickets plus a quoted cross-session dedup index, handle manual and host
   archive/unarchive plus follow-up reactivation and CLI session commands, and
   migrate legacy single-orchestrator tickets without cross-session leakage.
+  They also check that load hides and unpins only the pre-upgrade Super Agent
+  chat, so no global pinned Super Agent thread stays in bb's thread list.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

@@ -196,21 +196,20 @@ class Orchestrator {
   }
 
   /**
-   * Keeps every stored Super Agent session out of bb's main thread list.
-   * The pre-upgrade chat was a visible, pinned thread; migration only records
-   * it as a session, so without this it stays a global pinned "Super Agent"
-   * thread. Runs on load; per-thread failures are logged and retried next load.
+   * Keeps the pre-upgrade chat out of bb's main thread list. It was a visible,
+   * pinned thread, and migration only records it as a session, so without this
+   * it stays a global pinned "Super Agent" thread. Sessions this plugin spawns
+   * start hidden and unpinned, so only the legacy one can need it. Runs on
+   * load; a failure is logged and retried on the next load.
    */
-  async concealSessions(): Promise<void> {
-    const threadIds = this.store.sessions().map((session) => session.threadId);
-    await Promise.all(threadIds.map((threadId) => this.concealSession(threadId)));
-  }
-
-  /** Hides and unpins one session thread when bb still shows it in the main list. */
-  private async concealSession(threadId: string): Promise<void> {
+  async concealLegacySession(): Promise<void> {
+    const threadId = this.store.legacySessionId();
+    if (threadId === null) {
+      return;
+    }
     try {
-      const thread = await this.bb.sdk.threads.get({ threadId });
-      if (thread.deletedAt !== null) {
+      const thread = await this.probeSession(threadId);
+      if (thread === null) {
         return;
       }
       const wasVisible = thread.visibility !== SESSION_VISIBILITY_HIDDEN;
@@ -223,15 +222,15 @@ class Orchestrator {
       }
       if (wasVisible || wasPinned) {
         this.bb.log.info(
-          withFields("super agent session concealed", { threadId, wasVisible, wasPinned }),
+          withFields("legacy super agent session concealed", { threadId, wasVisible, wasPinned }),
         );
       }
     } catch (cause) {
-      if (isThreadGone(cause)) {
-        return;
-      }
       this.bb.log.warn(
-        withFields("super agent session conceal failed", { threadId, cause: reasonOf(cause) }),
+        withFields("legacy super agent session conceal failed", {
+          threadId,
+          cause: reasonOf(cause),
+        }),
       );
     }
   }
@@ -350,28 +349,41 @@ class Orchestrator {
 
   /** Verifies one stored active session against bb, reconciling archived or deleted drift. */
   private async syncLiveCandidate(threadId: string): Promise<boolean> {
+    let thread: Awaited<ReturnType<Orchestrator["probeSession"]>>;
     try {
-      const thread = await this.bb.sdk.threads.get({ threadId });
-      if (thread.deletedAt === null && thread.archivedAt === null) {
-        return true;
-      }
-      if (thread.deletedAt === null) {
-        await this.onArchived(threadId);
-      } else {
-        await this.onDeleted(threadId);
-      }
-      return false;
+      thread = await this.probeSession(threadId);
     } catch (cause) {
-      // Only a thread bb no longer has is reconciled; transient failures must not orphan history.
-      if (!isThreadGone(cause)) {
-        throw new SupervisorError("Could not look up the Super Agent thread. Try again.", {
-          cause,
-        });
-      }
-      this.bb.log.warn(withFields("orchestrator thread is gone; replacing it", { threadId }));
-      await this.onDeleted(threadId);
+      throw new SupervisorError("Could not look up the Super Agent thread. Try again.", { cause });
+    }
+    if (thread === null) {
       return false;
     }
+    if (thread.archivedAt === null) {
+      return true;
+    }
+    await this.onArchived(threadId);
+    return false;
+  }
+
+  /**
+   * Reads a stored session's bb thread, dropping the session when bb deleted
+   * it or no longer has it. Returns null in that case. Other failures throw so
+   * a transient error never orphans history.
+   */
+  private async probeSession(threadId: string) {
+    try {
+      const thread = await this.bb.sdk.threads.get({ threadId });
+      if (thread.deletedAt === null) {
+        return thread;
+      }
+    } catch (cause) {
+      if (!isThreadGone(cause)) {
+        throw cause;
+      }
+      this.bb.log.warn(withFields("super agent thread is gone; dropping it", { threadId }));
+    }
+    await this.onDeleted(threadId);
+    return null;
   }
 
   /**
