@@ -360,7 +360,7 @@ export const MAX_CLOSED_TICKETS_KEPT = 200;
 /** Concurrency defaults and hard bounds for the worker slot setting. */
 export const DEFAULT_MAX_WORKERS = 8;
 export const MIN_MAX_WORKERS = 1;
-export const MAX_MAX_WORKERS = 10;
+export const MAX_MAX_WORKERS = 32;
 
 /** Folder under the home directory that holds projects the plugin creates. */
 export const DEFAULT_PROJECT_ROOT_DIRNAME = "super-agent-projects";
