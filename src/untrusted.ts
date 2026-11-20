@@ -33,8 +33,9 @@ function unicodeEscape(character: string): string {
 
 /**
  * Every character class that must not reach the orchestrator in a short value
- * it reads unquoted (an attachment path or label). `asData` removes or escapes
- * the same classes in quoted text, so this module stays their one owner.
+ * it reads unquoted (an attachment path or label). `asData` guards quoted text
+ * with its own steps (the JSON quoting escapes the line-breaking controls), so
+ * this module stays the one owner of what counts as hidden.
  */
 const HIDDEN_CHARACTERS = [CONTROL_CHARACTERS, INVISIBLE_CHARACTERS, RAW_LINE_BREAKS] as const;
 

@@ -12,7 +12,7 @@ import type { ClipboardEvent, DragEvent } from "react";
 import { useCallback, useState } from "react";
 
 const FILES_DRAG_TYPE = "Files";
-/** Clipboard formats that only a copy from a document or a sheet carries. */
+/** Clipboard formats that carry markup; a document copy and a web image both have them. */
 const RICH_TEXT_TYPES = ["text/html", "text/rtf"] as const;
 const PLAIN_TEXT_TYPE = "text/plain";
 
