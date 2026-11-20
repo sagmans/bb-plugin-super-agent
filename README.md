@@ -24,8 +24,8 @@ The idea comes from
    it can add is a routing note of at most 30 words. Its turn then ends.
 3. The plugin starts a worker thread for the ticket. It is a regular
    thread in bb's thread list, under its project. The dispatch confirmation
-   always links it as `@thread:<id>`, or says the ticket is queued and has
-   no thread yet:
+   always links it as `@thread:<id>`, or says why there is none: the ticket
+   is queued, its worker is still starting, or no worker was started:
    - a project with a git remote gets a managed worktree;
    - any other project runs in its own folder.
 4. Before each turn ends, the worker reports `ready`, `question`,
@@ -229,9 +229,9 @@ leaving workflow status ownership strictly to workers:
   the orchestrator checks BB's local Linear cache for matching
   issue(s). It attaches existing issue(s) (`issues`) or asks Super Agent to
   create a new issue (`createIssue`) in the matched Linear project — or in **No
-  Project** when none fits. Only quick everyday questions that concern none of
-  your projects or repositories skip issue creation, unless you ask to track
-  them.
+  Project** when none fits. Only quick everyday questions and quick status
+  checks that need no investigation skip issue creation, unless you ask to
+  track them.
 - **Multi-issue identity.** A ticket can track multiple Linear issues (for
   example when a worker creates follow-on sub-issues and reports them in
   `issues`). Linked tickets display their primary Linear identifier everywhere
