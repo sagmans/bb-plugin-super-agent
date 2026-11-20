@@ -47,6 +47,8 @@ import {
 import { DELIVERY, reportAndEndTurn } from "./smoke-ticket-steps.ts";
 
 const LEGACY_ORCHESTRATOR_ID = "thr_legacy_single_chat";
+/** Time for the un-awaited load-time conceal pass to finish against the fake host. */
+const CONCEAL_SETTLE_MS = 20;
 const SECOND_SESSION_ID = "thr_session_second";
 const THIRD_SESSION_ID = "thr_session_third";
 const PERSONAL_PROJECT_ID = "proj_lifecycle_personal";
@@ -190,6 +192,57 @@ async function legacyMigrationBackfillsOwnershipAndStopsLeakage(): Promise<void>
   }
 }
 
+/** A pre-upgrade chat was a visible, pinned bb thread; load must hide and unpin it, and only it. */
+async function loadConcealsLegacyPinnedThread(): Promise<void> {
+  const { bb, harness } = makeLifecycleHost({
+    get: ({ threadId }: { threadId: string }) => ({
+      id: threadId,
+      status: "active",
+      archivedAt: null,
+      deletedAt: null,
+      visibility: "visible",
+      pinnedAt: LEGACY_TIMESTAMP,
+    }),
+    update: () => ({}),
+    unpin: () => ({}),
+  });
+  try {
+    await bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
+    await pluginWith({ noticeCoalesceMs: 0 })(bb);
+    await pause(CONCEAL_SETTLE_MS);
+    assert.equal(threadCalls(harness, "threads.unpin", LEGACY_ORCHESTRATOR_ID), 1);
+    const updates = harness.sdk.callsTo("threads.update") as [
+      { threadId: string; visibility?: string },
+    ][];
+    assert.deepEqual(
+      updates.map(([args]) => args),
+      [{ threadId: LEGACY_ORCHESTRATOR_ID, visibility: "hidden" }],
+    );
+  } finally {
+    await harness.dispose();
+  }
+
+  const hidden = makeLifecycleHost({
+    get: ({ threadId }: { threadId: string }) => ({
+      id: threadId,
+      status: "active",
+      archivedAt: null,
+      deletedAt: null,
+      visibility: "hidden",
+      pinnedAt: null,
+    }),
+  });
+  try {
+    await hidden.bb.storage.kv.set(STATE_KV_KEY, legacyStoredState());
+    await pluginWith({ noticeCoalesceMs: 0 })(hidden.bb);
+    await pause(CONCEAL_SETTLE_MS);
+    assert.equal(hidden.harness.sdk.callsTo("threads.update").length, 0);
+    assert.equal(hidden.harness.sdk.callsTo("threads.unpin").length, 0);
+  } finally {
+    await hidden.harness.dispose();
+  }
+}
+
 async function archiveTransientErrorPreservesNoticesAndBackoffStopsOnArchive(): Promise<void> {
   let failArchive = true;
   let sendAttempts = 0;
@@ -294,6 +347,10 @@ const STEPS: readonly Step[] = [
   [
     "legacy migration backfills ticket ownership and prevents cross-session notice leakage",
     legacyMigrationBackfillsOwnershipAndStopsLeakage,
+  ],
+  [
+    "load hides and unpins a legacy pinned Super Agent thread, leaving hidden ones alone",
+    loadConcealsLegacyPinnedThread,
   ],
   [
     "transient archive error preserves buffered notices and archiving stops backoff retries",

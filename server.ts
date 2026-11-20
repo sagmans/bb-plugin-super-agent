@@ -185,6 +185,10 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
   bb.log.info(
     withFields("loaded", { maxWorkers: readers.maxWorkers(), open: store.openTickets().length }),
   );
+  // Not awaited: bb calls may be slow, and load must not wait on hiding old chats.
+  orchestrator.concealSessions().catch((cause: unknown) => {
+    bb.log.error(withFields("conceal sessions on load failed", { cause: String(cause) }));
+  });
   // Not awaited: catching up may spawn workers, and load must not wait on that.
   supervisor.reconcile().catch((cause: unknown) => {
     bb.log.error(withFields("reconcile on load failed", { cause: String(cause) }));

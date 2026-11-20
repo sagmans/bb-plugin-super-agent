@@ -7,7 +7,12 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { RetryPolicy } from "./backoff.ts";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
-import { MAX_MESSAGE_LENGTH, ORCHESTRATOR_BOOT_PROMPT, ORCHESTRATOR_TITLE } from "./constants.ts";
+import {
+  MAX_MESSAGE_LENGTH,
+  ORCHESTRATOR_BOOT_PROMPT,
+  ORCHESTRATOR_TITLE,
+  SESSION_VISIBILITY_HIDDEN,
+} from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type NoticeMode, NoticeOutbox } from "./notice-outbox.ts";
 import {
@@ -188,6 +193,47 @@ class Orchestrator {
     }
     await this.onUnarchived(threadId);
     this.bb.log.info(withFields("super agent session unarchived", { threadId }));
+  }
+
+  /**
+   * Keeps every stored Super Agent session out of bb's main thread list.
+   * The pre-upgrade chat was a visible, pinned thread; migration only records
+   * it as a session, so without this it stays a global pinned "Super Agent"
+   * thread. Runs on load; per-thread failures are logged and retried next load.
+   */
+  async concealSessions(): Promise<void> {
+    const threadIds = this.store.sessions().map((session) => session.threadId);
+    await Promise.all(threadIds.map((threadId) => this.concealSession(threadId)));
+  }
+
+  /** Hides and unpins one session thread when bb still shows it in the main list. */
+  private async concealSession(threadId: string): Promise<void> {
+    try {
+      const thread = await this.bb.sdk.threads.get({ threadId });
+      if (thread.deletedAt !== null) {
+        return;
+      }
+      const wasVisible = thread.visibility !== SESSION_VISIBILITY_HIDDEN;
+      const wasPinned = thread.pinnedAt !== null;
+      if (wasPinned) {
+        await this.bb.sdk.threads.unpin({ threadId });
+      }
+      if (wasVisible) {
+        await this.bb.sdk.threads.update({ threadId, visibility: SESSION_VISIBILITY_HIDDEN });
+      }
+      if (wasVisible || wasPinned) {
+        this.bb.log.info(
+          withFields("super agent session concealed", { threadId, wasVisible, wasPinned }),
+        );
+      }
+    } catch (cause) {
+      if (isThreadGone(cause)) {
+        return;
+      }
+      this.bb.log.warn(
+        withFields("super agent session conceal failed", { threadId, cause: reasonOf(cause) }),
+      );
+    }
   }
 
   /** Tracks when a Super Agent thread begins a turn and bumps its recency (auto-unarchiving on follow-up). */
