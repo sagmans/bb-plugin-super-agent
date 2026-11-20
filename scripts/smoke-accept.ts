@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { NOTE_ACCEPT_HELD, NOTE_ACCEPTED } from "../src/constants.ts";
-import type { LinearIssueState } from "../src/linear-bridge.ts";
+import type { LinearIssueState } from "../src/ticket-model.ts";
 import { disposeRaces, type Race, SPARE_SLOTS, startRace, workerId } from "./smoke-race-host.ts";
 import {
   messagesSentTo,

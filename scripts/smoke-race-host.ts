@@ -11,12 +11,9 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import { pluginWith } from "../server.ts";
 import { STATE_KV_KEY, THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/constants.ts";
-import type {
-  CreateLinearIssueInput,
-  LinearBridge,
-  LinearIssueState,
-} from "../src/linear-bridge.ts";
+import type { CreateLinearIssueInput, LinearBridge } from "../src/linear-bridge.ts";
 import type { CreateIssueDraft } from "../src/linear-sync.ts";
+import type { LinearIssueState } from "../src/ticket-model.ts";
 import { type FakeThreadsOptions, fakeThreads, type Spawned } from "./smoke-race-threads.ts";
 import { isWorkerSpawn, PLUGIN_ID, type SpawnArgs } from "./smoke-support.ts";
 

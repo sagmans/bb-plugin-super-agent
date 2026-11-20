@@ -245,7 +245,11 @@ function buildTicketActions(rpc: PluginRpc): TicketActions {
   return {
     close: async (ticketId, force = false) => {
       try {
-        await rpc.call("ticket_close", { ticketId, force });
+        const result = await rpc.call("ticket_close", { ticketId, force });
+        if (!(result.closed || result.accepted)) {
+          reportActionError(`Could not close ${ticketId}. Look at it again and retry.`);
+          return false;
+        }
         clearActionError();
         return true;
       } catch (cause) {

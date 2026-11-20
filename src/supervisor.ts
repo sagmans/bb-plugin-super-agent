@@ -180,6 +180,8 @@ class Supervisor {
       await this.linear.unlinkClosed(closed);
     }
     await this.releaseAndDrain(target.id);
+    // Read again: when another close came first, `closed` is undefined and
+    // `target` still shows the ticket open, which the caller would report.
     return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
   }
 

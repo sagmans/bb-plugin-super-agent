@@ -158,16 +158,20 @@ function migrateTicket(raw: unknown): unknown {
 }
 
 /**
- * A linked Linear issue that keeps an accepted ticket open, as it was read.
- * `type` is Linear's fixed state category; `name` is the team's own column
- * name, untrusted text kept only for the user to read.
+ * Where one Linear issue stands. `type` is Linear's fixed state category
+ * (`started`, `completed`, ...); `name` is the team's own column name,
+ * untrusted text kept only for the user to read.
  */
+const linearIssueStateSchema = z.object({
+  name: z.string().max(LINEAR_STATE_NAME_MAX_LENGTH),
+  type: z.string().max(LINEAR_STATE_TYPE_MAX_LENGTH),
+});
+type LinearIssueState = z.infer<typeof linearIssueStateSchema>;
+
+/** A linked Linear issue that keeps an accepted ticket open, as it was read. */
 const unfinishedIssueSchema = z.object({
   issue: z.string().regex(ISSUE_ID_PATTERN),
-  state: z.object({
-    name: z.string().max(LINEAR_STATE_NAME_MAX_LENGTH),
-    type: z.string().max(LINEAR_STATE_TYPE_MAX_LENGTH),
-  }),
+  state: linearIssueStateSchema,
 });
 type UnfinishedIssue = z.infer<typeof unfinishedIssueSchema>;
 
@@ -352,6 +356,7 @@ function cardExcerpt(text: string | null): string | null {
 export {
   cardExcerpt,
   excerpt,
+  type LinearIssueState,
   mergeIssues,
   type NewTicket,
   normalizeIssues,

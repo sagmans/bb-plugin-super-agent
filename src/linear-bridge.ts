@@ -31,6 +31,7 @@ import {
   MACOS_BB_CLI_FALLBACK,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
+import type { LinearIssueState } from "./ticket-model.ts";
 
 /** Parameters needed to create one Linear issue ahead of launching a worker. */
 interface CreateLinearIssueInput {
@@ -40,16 +41,6 @@ interface CreateLinearIssueInput {
   priority?: number | null;
   teamKey?: string | null;
   bbProjectId: string;
-}
-
-/**
- * Where one Linear issue stands. `type` is Linear's fixed state category
- * (`started`, `completed`, ...); `name` is the team's own column name,
- * untrusted text kept only for the user to read.
- */
-interface LinearIssueState {
-  name: string;
-  type: string;
 }
 
 /** Narrow interface injected into the supervisor so smoke scenarios stay offline and deterministic. */
@@ -330,7 +321,6 @@ export {
   type CreateLinearIssueInput,
   createNoopLinearBridge,
   type LinearBridge,
-  type LinearIssueState,
   parseCreatedIssueId,
   parseIssueState,
 };

@@ -233,8 +233,10 @@ function failTicket(ticket: Ticket, summary: string): void {
   ticket.pendingStage = null;
   ticket.keepOpen = false;
   ticket.outcome = null;
-  // A result delivered by an earlier turn is not the result of this failure.
+  // A result delivered by an earlier turn is not the result of this failure,
+  // and a hold on that result no longer says what the user can do.
   ticket.delivery = null;
+  ticket.acceptHold = null;
   ticket.summary = excerpt(summary);
   touch(ticket);
 }

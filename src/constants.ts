@@ -288,15 +288,15 @@ export const LINEAR_PROJECT_NAME_MAX_LENGTH = 120;
 export const LINEAR_PRIORITY_MIN = 0;
 export const LINEAR_PRIORITY_MAX = 4;
 export const LINEAR_ASSIGNEE_SELF = "me";
+/** Where the free-text description starts in `bb linear issue` output. */
+export const LINEAR_ISSUE_DESCRIPTION_MARKER = "\nDescription:";
+export const LINEAR_STATE_NAME_MAX_LENGTH = 80;
+export const LINEAR_STATE_TYPE_MAX_LENGTH = 20;
 /**
  * Reads the workflow state line of `bb linear issue <ID>`, such as
  * `State: In Review (started)`. The type in brackets is Linear's own
  * category, which stays the same whatever a team names its columns.
  */
-/** Where the free-text description starts in `bb linear issue` output. */
-export const LINEAR_ISSUE_DESCRIPTION_MARKER = "\nDescription:";
-export const LINEAR_STATE_NAME_MAX_LENGTH = 80;
-export const LINEAR_STATE_TYPE_MAX_LENGTH = 20;
 export const LINEAR_ISSUE_STATE_PATTERN = new RegExp(
   `^State: (?<name>[^\\n]{1,${LINEAR_STATE_NAME_MAX_LENGTH}}) \\((?<type>[a-z]{1,${LINEAR_STATE_TYPE_MAX_LENGTH}})\\)$`,
   "mu",
