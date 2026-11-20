@@ -359,7 +359,12 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   );
 }
 
-/** One Active / Archived toggle; pressed shows the bucket on screen. */
+/**
+ * One Active / Archived toggle; pressed shows the bucket on screen.
+ *
+ * Kept last in the file: lizard 1.24.3 misreads it as spanning the whole sidebar
+ * when it sits above `SuperAgentSidebar`, which fails the push-gate length check.
+ */
 function BucketButton({
   pressed,
   label,
