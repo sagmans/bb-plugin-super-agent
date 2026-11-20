@@ -98,9 +98,11 @@ shared inbox state feed:
     **Triage Inbox** item with Needs-you badge, **Active** and **Archived**
     thread tabs, instant search, linked ticket/issue key chips, and one-click
     **Archive** / **Restore** actions.
-  - **Send keys:** in every Super Agent chat, Enter adds a newline and
-    Cmd+Enter or Ctrl+Enter sends. In a thread chat, add Shift to get bb's
-    own Cmd+Enter action (queue or steer while a turn runs).
+  - **Send keys:** in every bb composer (thread chats, the New thread
+    screen, and Super Agent chats), Enter adds a newline, and Cmd+Enter,
+    Ctrl+Enter, Cmd+S or Ctrl+S sends. In a thread chat, add Shift to get
+    bb's own Cmd+Enter action (queue or steer while a turn runs). While the
+    plugin is enabled, this applies app-wide.
   - **Bare draft composer (`new`):** distraction-free voice-enabled prompt
     box with zero model, provider, reasoning, or project selectors. Attach
     up to 10 files and images by picking, pasting, or dropping them. Leaving without

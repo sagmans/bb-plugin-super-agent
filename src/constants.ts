@@ -137,6 +137,8 @@ export const THREAD_CONTEXT_CARD_ROW_ID = "ticket-card";
 export const THREAD_CONTEXT_SEGMENT_ID = "ticket-segment";
 export const THREAD_CONTEXT_SEGMENT_GROUP = "2_superAgent";
 export const SETTINGS_SECTION_PROFILES_ID = "profiles";
+/** Content script that applies the Super Agent send keys to every bb composer. */
+export const SEND_KEYS_CONTENT_SCRIPT_ID = "send-keys";
 /**
  * How long the UI waits for the ticket list. The list is in the server's
  * memory, so an answer takes milliseconds; this only ends a call that a

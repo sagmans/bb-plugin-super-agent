@@ -5,6 +5,8 @@
  *   thread view (`thread/<id>`), dynamic page title, and Needs-you badge.
  * - Compact sidebar footer disclosure for starting a new hidden thread (without
  *   creating anything on click) and quick top-3 urgent ticket access.
+ * - App-wide send keys: Enter adds a newline and Cmd/Ctrl+Enter or Cmd/Ctrl+S
+ *   sends in every bb composer (`lib/composer-keys.ts`).
  * - "New Super Agent thread" palette command with a default shortcut, since
  *   a button beside bb's New thread would mean replacing bb's navigation.
  * - Native worker thread surfaces: row metadata badges, context-card rows
@@ -28,6 +30,7 @@ import {
 } from "@/components/thread-surfaces.tsx";
 import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
+import { installSendKeys } from "@/lib/composer-keys.ts";
 import {
   NAVIGATOR_BRIDGE_OVERLAY_ID,
   NavigatorBridge,
@@ -47,6 +50,7 @@ import {
   INBOX_PANEL_PATH,
   INBOX_PANEL_TITLE,
   ORCHESTRATOR_TITLE,
+  SEND_KEYS_CONTENT_SCRIPT_ID,
   SETTINGS_SECTION_PROFILES_ID,
   SIDEBAR_SECTION_ICON,
   SIDEBAR_SECTION_ID,
@@ -124,6 +128,12 @@ const pluginApp = definePluginApp((app) => {
     component: NavigatorBridge,
   });
   app.commands.register(newThreadCommand);
+
+  // Every composer in bb, not only Super Agent chats, follows the same send keys.
+  app.contentScripts.register({
+    id: SEND_KEYS_CONTENT_SCRIPT_ID,
+    mount: () => installSendKeys(document),
+  });
 
   registerThreadSurfaces(app);
 
