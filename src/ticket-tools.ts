@@ -4,7 +4,7 @@
  * owns the rules; the trust check comes from `registerOrchestratorTool`.
  */
 
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   ISSUE_ID_EXAMPLE,
@@ -27,8 +27,12 @@ import type { TicketStore } from "./tickets.ts";
 import { type OrchestratorAuthorizer, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, withoutKey } from "./untrusted.ts";
 
-function registerTicketsTool({ bb, store, orchestrator }: TicketToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerTicketsTool({
+  bb,
+  store,
+  orchestrator,
+}: TicketToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_TICKETS,
     description:
       "Show open tickets and the most recently closed ones. Use it to answer the user, never to wait for a worker.",
@@ -73,8 +77,13 @@ interface TicketToolContext {
   supervisor: Supervisor;
 }
 
-function registerMessageTool({ bb, store, orchestrator, supervisor }: TicketToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerMessageTool({
+  bb,
+  store,
+  orchestrator,
+  supervisor,
+}: TicketToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_MESSAGE,
     description:
       "Pass the user's follow-up or answer, in their own words, to the worker of an existing ticket (by T-n or Linear issue id). It wakes an idle worker, resumes a closed ticket, and restarts a ticket whose worker could not start.",
@@ -90,8 +99,12 @@ function registerMessageTool({ bb, store, orchestrator, supervisor }: TicketTool
   });
 }
 
-function registerCloseTool({ bb, orchestrator, supervisor }: TicketToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerCloseTool({
+  bb,
+  orchestrator,
+  supervisor,
+}: TicketToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_CLOSE,
     description:
       "Close a ticket (by T-n or Linear issue id) that is finished or no longer wanted, and stop its worker.",
@@ -104,8 +117,12 @@ function registerCloseTool({ bb, orchestrator, supervisor }: TicketToolContext):
   });
 }
 
-function registerRetryTool({ bb, orchestrator, supervisor }: TicketToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerRetryTool({
+  bb,
+  orchestrator,
+  supervisor,
+}: TicketToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_RETRY,
     description:
       "Try a failed or blocked ticket (by T-n or Linear issue id) again, when the user asks for it. It runs a failed turn again, tells an idle worker to continue, or starts a new worker when the old one could not start.",
@@ -139,8 +156,12 @@ function formatTicketDetail(ticket: Ticket, key: string): string {
   return lines.join("\n");
 }
 
-function registerDetailTool({ bb, store, orchestrator }: TicketToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerDetailTool({
+  bb,
+  store,
+  orchestrator,
+}: TicketToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_DETAIL,
     description:
       "Read the full stored summary, delivery, question, issues and request preview for one ticket (by T-n or Linear issue id).",
@@ -156,13 +177,15 @@ function registerDetailTool({ bb, store, orchestrator }: TicketToolContext): voi
   });
 }
 
-/** Registers every tool that inspects or acts on tickets. */
-function registerTicketTools(context: TicketToolContext): void {
-  registerTicketsTool(context);
-  registerDetailTool(context);
-  registerMessageTool(context);
-  registerCloseTool(context);
-  registerRetryTool(context);
+/** Registers every tool that inspects or acts on tickets and returns their selections. */
+function registerTicketTools(context: TicketToolContext): PluginAgentToolSelection[] {
+  return [
+    registerTicketsTool(context),
+    registerDetailTool(context),
+    registerMessageTool(context),
+    registerCloseTool(context),
+    registerRetryTool(context),
+  ];
 }
 
 export { registerTicketTools };

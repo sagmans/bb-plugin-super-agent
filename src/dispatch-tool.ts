@@ -4,9 +4,10 @@
  * selection stay concise and easy to audit.
  */
 
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  DISPATCH_HIDDEN_PARAMETERS,
   ISSUE_ID_EXAMPLE,
   ISSUE_ID_PATTERN,
   LINEAR_CREATE_DESCRIPTION_MAX_LENGTH,
@@ -131,12 +132,15 @@ function sanitizeCreateIssue(
   return { ...draft, title: withoutKey(draft.title, noticeKey), description };
 }
 
-function registerDispatchTool(context: DispatchToolContext): void {
+function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSelection {
   const { bb, store, orchestrator, supervisor } = context;
-  registerOrchestratorTool(bb, orchestrator, {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_DISPATCH,
-    description:
-      "Hand one task to a new worker thread and return at once. request holds the user's own words, unchanged; note is optional routing context. Give exactly one of projectId (existing project) or newProjectName (lowercase slug for a new project). When Linear tracking is enabled, optionally pass existing `issues` or `createIssue` for actionable work.",
+    // Kept to one line: the orchestrator instructions hold the rules for each
+    // field, and a long description pushes the tool over the size a harness
+    // loads directly (see `advertised-schema.ts`).
+    description: "Hand one task to a new worker thread and return at once.",
+    hiddenParameters: DISPATCH_HIDDEN_PARAMETERS,
     presentation: { label: { pending: "Dispatching ticket", completed: "Dispatched ticket" } },
     parameters: z.object({
       title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),

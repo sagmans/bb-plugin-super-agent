@@ -8,8 +8,9 @@
  * and every tool call re-checks the calling thread against server-side state.
  */
 
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, PluginAgentToolSelection } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { advertisedParameters } from "./advertised-schema.ts";
 import {
   DEFAULT_PROJECTS_LISTED,
   MAX_DELIVERY_LENGTH,
@@ -51,8 +52,8 @@ interface ToolContext extends ToolSettings {
   supervisor: Supervisor;
 }
 
-function registerProjectsTool({ bb, store, orchestrator }: ToolContext): void {
-  registerOrchestratorTool(bb, orchestrator, {
+function registerProjectsTool({ bb, store, orchestrator }: ToolContext): PluginAgentToolSelection {
+  return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_PROJECTS,
     description:
       "List bb projects (id, name, path, git remote) so you can pick where a ticket runs. Pass optional query to filter by name, path or remote when many projects exist.",
@@ -86,7 +87,20 @@ function registerProjectsTool({ bb, store, orchestrator }: ToolContext): void {
   });
 }
 
-function registerReportTool({ bb, store, supervisor }: ToolContext): void {
+/** What a worker may report; the worker instructions say when to fill each field. */
+const reportParameters = z.object({
+  state: z.enum(REPORT_STATES),
+  summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
+  question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
+  delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
+  issue: issueIdSchema
+    .optional()
+    // Every worker sees this field, also with the tracking off, so it says when to fill it.
+    .describe("Primary tracker issue id. Leave out unless your instructions ask for it."),
+  issues: issuesListSchema.optional().describe("Every Linear issue id of this ticket."),
+});
+
+function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgentToolSelection {
   bb.agents.registerTool({
     name: TOOL_REPORT,
     description:
@@ -94,21 +108,7 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): void {
     presentation: {
       label: { pending: "Reporting to Super Agent", completed: "Reported to Super Agent" },
     },
-    parameters: z.object({
-      state: z.enum(REPORT_STATES),
-      summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
-      question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
-      delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
-      issue: issueIdSchema
-        .optional()
-        // Every worker sees this field, also with the tracking off, so it says when to fill it.
-        .describe(
-          "Primary tracker issue identifier. Leave out unless your instructions ask for it.",
-        ),
-      issues: issuesListSchema
-        .optional()
-        .describe("All Linear issue identifiers for this ticket when tracking multiple issues."),
-    }),
+    parameters: reportParameters,
     async execute({ state, summary, question, delivery, issue, issues }, { threadId }) {
       const ticket = store.openTicketByWorker(threadId);
       if (ticket === undefined) {
@@ -131,6 +131,13 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): void {
       return ok("Report recorded. End your turn now.");
     },
   });
+  return { name: TOOL_REPORT, parameters: advertisedParameters(reportParameters) };
+}
+
+/** The tools each role may call, as selections that carry the compact schema to advertise. */
+interface RoleSelections {
+  orchestrator: readonly PluginAgentToolSelection[];
+  worker: readonly PluginAgentToolSelection[];
 }
 
 /**
@@ -139,12 +146,15 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): void {
  * unforgeable in-flight spawn nonce so no untrusted thread can ever receive
  * orchestrator tools or the secret notice key.
  */
-function registerToolSelection({ bb, store, orchestrator, linearTracking }: ToolContext): void {
+function registerToolSelection(
+  { bb, store, orchestrator, linearTracking }: ToolContext,
+  selections: RoleSelections,
+): void {
   bb.agents.configure((context) => {
     const { role, ticketId: metadataTicket } = context.pluginMetadata;
     if (orchestrator.authorizeConfigure(context.thread.id, context.pluginMetadata)) {
       return {
-        tools: [...ORCHESTRATOR_TOOLS],
+        tools: [...selections.orchestrator],
         skills: [],
         instructions: orchestratorInstructions(noticeTag(store.noticeKey), {
           openTickets: store.openTickets(),
@@ -162,7 +172,7 @@ function registerToolSelection({ bb, store, orchestrator, linearTracking }: Tool
           ? metadataTicket
           : UNKNOWN_TICKET_ID);
       return {
-        tools: [...WORKER_TOOLS],
+        tools: [...selections.worker],
         skills: [],
         instructions: workerInstructions(ticketId, { linear: linearTracking() }),
       };
@@ -171,12 +181,35 @@ function registerToolSelection({ bb, store, orchestrator, linearTracking }: Tool
   });
 }
 
+/**
+ * Orders the selections as the role's tool list names them and fails the load
+ * when the two differ, so a tool cannot be registered and never offered.
+ */
+function selectionsFor(
+  names: readonly string[],
+  registered: readonly PluginAgentToolSelection[],
+): PluginAgentToolSelection[] {
+  const byName = new Map(registered.map((selection) => [selection.name, selection]));
+  if (byName.size !== names.length) {
+    throw new Error(`Registered tools do not match the role's tool list: ${names.join(", ")}.`);
+  }
+  return names.map((name) => {
+    const selection = byName.get(name);
+    if (selection === undefined) {
+      throw new Error(`Tool ${name} is in a role's tool list but was not registered.`);
+    }
+    return selection;
+  });
+}
+
 function registerTools(context: ToolContext): void {
-  registerProjectsTool(context);
-  registerDispatchTool(context);
-  registerTicketTools(context);
-  registerReportTool(context);
-  registerToolSelection(context);
+  const orchestrator = selectionsFor(ORCHESTRATOR_TOOLS, [
+    registerProjectsTool(context),
+    registerDispatchTool(context),
+    ...registerTicketTools(context),
+  ]);
+  const worker = selectionsFor(WORKER_TOOLS, [registerReportTool(context)]);
+  registerToolSelection(context, { orchestrator, worker });
 }
 
 export { registerTools };
