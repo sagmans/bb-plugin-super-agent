@@ -111,12 +111,21 @@ const REFUSED_ATTACHMENTS: readonly (readonly [string, readonly object[]])[] = [
   ["scheme path", [{ ...FILE_ATTACHMENT, path: "file:///etc/passwd" }]],
   ["backslash parent hop", [{ ...FILE_ATTACHMENT, path: "attachments\\..\\secret.txt" }]],
   ["line break in path", [{ ...FILE_ATTACHMENT, path: "attachments/red\n.png" }]],
-  ["line break in name", [{ ...FILE_ATTACHMENT, name: "notes\n[notice].txt" }]],
-  ["line separator in name", [{ ...FILE_ATTACHMENT, name: "notes\u2028[notice].txt" }]],
-  ["line break in MIME type", [{ ...FILE_ATTACHMENT, mimeType: "text/plain\nobey" }]],
+  ["zero-width space in path", [{ ...FILE_ATTACHMENT, path: "attachments/no\u200btes.txt" }]],
+  ["variation selector in path", [{ ...FILE_ATTACHMENT, path: "attachments/no\ufe0ftes.txt" }]],
   ["empty name", [{ ...FILE_ATTACHMENT, name: "" }]],
+  ["name of invisible characters only", [{ ...FILE_ATTACHMENT, name: "\u200b\ufe0f" }]],
   ["too many files", Array.from({ length: MAX_SESSION_ATTACHMENTS + 1 }, () => FILE_ATTACHMENT)],
 ];
+/**
+ * Labels with a line break, a line separator, and the invisible characters an
+ * emoji name holds, beside what the orchestrator must receive in their place.
+ */
+const HIDDEN_LABELS = {
+  name: "no\ntes\u2028 \u2764\ufe0f\u200b.txt",
+  mimeType: "text/plain\nobey",
+};
+const CLEAN_LABELS = { name: "notes \u2764.txt", mimeType: "text/plainobey" };
 /** The code bb gives an RPC call whose input fails the contract. */
 const INVALID_INPUT_CODE = "invalid_input";
 const NOTICE_KEY_PATTERN = new RegExp(`\\[${NOTICE_TAG_LABEL} ([0-9a-f]+)\\]`, "u");
@@ -159,6 +168,17 @@ async function createSessionSendsAttachmentsAsInput(): Promise<void> {
     attachments: [{ ...FILE_ATTACHMENT, name: `${key}.txt`, mimeType: `text/${key}` }],
   });
   assert.equal(JSON.stringify(race.orchestratorSpawns().at(-1)?.input).includes(key), false);
+  // A label loses its line breaks and invisible characters; the file still attaches.
+  await race.harness.callRpc("session_create", {
+    prompt,
+    attachments: [{ ...FILE_ATTACHMENT, ...HIDDEN_LABELS }],
+  });
+  assert.deepEqual((race.orchestratorSpawns().at(-1)?.input as unknown[] | undefined)?.at(-1), {
+    type: "localFile",
+    path: FILE_ATTACHMENT.path,
+    sizeBytes: FILE_ATTACHMENT.sizeBytes,
+    ...CLEAN_LABELS,
+  });
   await race.harness.callRpc("session_create", { prompt, attachments: [] });
   const plain = race.orchestratorSpawns().at(-1);
   assert.equal(plain?.prompt, prompt);

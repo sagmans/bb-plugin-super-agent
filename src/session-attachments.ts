@@ -17,7 +17,7 @@ import {
   MAX_ATTACHMENT_PATH_LENGTH,
   MAX_SESSION_ATTACHMENTS,
 } from "./constants.ts";
-import { withoutKey } from "./untrusted.ts";
+import { hasHiddenCharacters, withoutHiddenCharacters, withoutKey } from "./untrusted.ts";
 
 /**
  * A root, a drive, or a scheme such as `file:`. bb reads a path of that form
@@ -26,12 +26,6 @@ import { withoutKey } from "./untrusted.ts";
  */
 const ABSOLUTE_PATH_PATTERN = /^(?:[/\\]|[A-Za-z][A-Za-z0-9+.-]*:)/u;
 const PARENT_SEGMENT_PATTERN = /(?:^|[/\\])\.\.(?:[/\\]|$)/u;
-/**
- * Control characters, line breaks and characters a person cannot see. A model
- * reads the first two as a new line and the last can hide what a value says;
- * `untrusted.ts` guards worker text against the same set.
- */
-const UNSAFE_CHARACTER_PATTERN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 /** A project-relative upload path: no absolute roots, schemes, parent hops, or unsafe characters. */
 const attachmentPathSchema = z
@@ -44,29 +38,29 @@ const attachmentPathSchema = z
     "Attachment path must not leave its folder.",
   )
   .refine(
-    (path) => !UNSAFE_CHARACTER_PATTERN.test(path),
+    (path) => !hasHiddenCharacters(path),
     "Attachment path has control or invisible characters.",
   );
 
 /**
  * A name or MIME type that bb shows to the orchestrator beside the file. A
- * line break in it could pass as a new line of the prompt.
+ * line break in it could pass as a new line of the prompt, and a character a
+ * person cannot see could hide what it says; `untrusted.ts` owns that set.
+ * The label is cleaned and not refused: bb renames the stored file, but the
+ * name keeps what the user typed, and an emoji there must not block a send.
  */
 function labelSchema(maxLength: number) {
-  return z
-    .string()
-    .max(maxLength)
-    .refine(
-      (label) => !UNSAFE_CHARACTER_PATTERN.test(label),
-      "Control and invisible characters are not allowed.",
-    );
+  return z.string().max(maxLength).transform(withoutHiddenCharacters);
 }
 
 /** One uploaded file, in the shape `bb.sdk.projects.attachments.upload` returns. */
 const sessionAttachmentSchema = z.object({
   type: z.enum(["localFile", "localImage"]),
   path: attachmentPathSchema,
-  name: labelSchema(MAX_ATTACHMENT_NAME_LENGTH).min(1),
+  name: labelSchema(MAX_ATTACHMENT_NAME_LENGTH).refine(
+    (name) => name.length > 0,
+    "Attachment name has no visible character.",
+  ),
   mimeType: labelSchema(MAX_ATTACHMENT_MIME_LENGTH).optional(),
   sizeBytes: z.number().int().nonnegative(),
 });
@@ -119,6 +113,7 @@ function openingMessage(prompt: string, attachments: readonly SessionAttachment[
  * Takes the notice key out of every label of an attachment. A label reaches
  * the orchestrator beside the prompt, and the prompt loses the key the same
  * way, so a caller that knows the key cannot forge a notice through a file.
+ * The path stays as sent: a changed path names no upload, and bb refuses it.
  */
 function withoutKeyInLabels(
   attachments: readonly SessionAttachment[],

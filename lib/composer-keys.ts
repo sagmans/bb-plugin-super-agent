@@ -17,7 +17,8 @@
  * them in a browser after each bb upgrade:
  * - it is a contenteditable editor that listens at or below the chat element;
  * - it acts on a script-made key press and reads the legacy key code;
- * - Enter sends, Shift+Enter adds a line, and Cmd/Ctrl+Enter is its second action.
+ * - Enter sends, Shift+Enter adds a line, and Cmd/Ctrl+Enter is its second action;
+ * - Alt+Enter sends too (re-mapped to a new line, as people expect of that chord).
  */
 
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.

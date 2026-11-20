@@ -14,6 +14,7 @@ import { useCallback, useState } from "react";
 const FILES_DRAG_TYPE = "Files";
 /** Clipboard formats that only a copy from a document or a sheet carries. */
 const RICH_TEXT_TYPES = ["text/html", "text/rtf"] as const;
+const PLAIN_TEXT_TYPE = "text/plain";
 
 type FormDragEvent = DragEvent<HTMLFormElement>;
 type TextareaClipboardEvent = ClipboardEvent<HTMLTextAreaElement>;
@@ -32,6 +33,19 @@ function carriesFiles(event: FormDragEvent): boolean {
 }
 
 /**
+ * True for a copy from a document or a sheet: it carries its text and a
+ * picture of it, and the text is what the user pasted, so the picture is not
+ * attached. A copied file carries its name as plain text only, and an image
+ * copied from a web page carries markup but no text; both are attached.
+ */
+function carriesFormattedText(clipboard: DataTransfer): boolean {
+  return (
+    RICH_TEXT_TYPES.some((type) => clipboard.types.includes(type)) &&
+    clipboard.getData(PLAIN_TEXT_TYPE).trim() !== ""
+  );
+}
+
+/**
  * Paste and drop handlers for the composer. Only file payloads are taken; a
  * text drag or a paste of formatted text keeps the browser's own behavior.
  */
@@ -47,10 +61,7 @@ function useAttachmentIntake(
       if (files.length === 0 || disabled) {
         return;
       }
-      // A copy from a document or a sheet carries its text and a picture of
-      // it. The text is what the user pasted, so the picture is not attached.
-      // A copied file carries its name as plain text only, and is attached.
-      if (RICH_TEXT_TYPES.some((type) => event.clipboardData.types.includes(type))) {
+      if (carriesFormattedText(event.clipboardData)) {
         return;
       }
       event.preventDefault();

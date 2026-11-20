@@ -15,6 +15,8 @@ import { NOTICE_KEY_BYTES, NOTICE_TAG_LABEL, NOTICE_TAG_REDACTED } from "./const
  * grapheme joiners, variation selectors) can split a tag past a plain match.
  */
 const INVISIBLE_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+/** A model can read a control character, a line feed above all, as the start of a new line. */
+const CONTROL_CHARACTERS = /\p{Cc}/gu;
 /** Every dash form folds to "-", so a look-alike hyphen cannot hide the label. */
 const DASHES = /\p{Pd}/gu;
 /** JSON.stringify leaves these line breaks raw, so a model could read them as a new line. */
@@ -27,6 +29,27 @@ const HEX_RADIX = 16;
 function unicodeEscape(character: string): string {
   const code = character.codePointAt(0) ?? 0;
   return `\\u${code.toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, "0")}`;
+}
+
+/**
+ * Every character class that must not reach the orchestrator in a short value
+ * it reads unquoted (an attachment path or label). `asData` removes or escapes
+ * the same classes in quoted text, so this module stays their one owner.
+ */
+const HIDDEN_CHARACTERS = [CONTROL_CHARACTERS, INVISIBLE_CHARACTERS, RAW_LINE_BREAKS] as const;
+
+/** For a value that must stay exact, such as a path: the caller refuses it. */
+function hasHiddenCharacters(text: string): boolean {
+  // `search` ignores the global flag's position, so the shared patterns stay stateless here.
+  return HIDDEN_CHARACTERS.some((pattern) => text.search(pattern) >= 0);
+}
+
+/**
+ * For a value a person named, such as a file name: an emoji name holds
+ * invisible characters by design, so the value is cleaned and not refused.
+ */
+function withoutHiddenCharacters(text: string): string {
+  return HIDDEN_CHARACTERS.reduce((clean, pattern) => clean.replaceAll(pattern, ""), text);
 }
 
 /** A new install key; persisted by the store so notices survive reloads. */
@@ -74,4 +97,11 @@ function withoutKey(text: string, key: string): string {
   return text.replaceAll(key, NOTICE_TAG_REDACTED);
 }
 
-export { asData, newNoticeKey, noticeTag, withoutKey };
+export {
+  asData,
+  hasHiddenCharacters,
+  newNoticeKey,
+  noticeTag,
+  withoutHiddenCharacters,
+  withoutKey,
+};
