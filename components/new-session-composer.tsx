@@ -14,7 +14,7 @@ import {
   useBbNavigate,
   experimental_VoiceInputTextarea as VoiceInputTextarea,
 } from "@get-bb/plugin-sdk/app";
-import type { KeyboardEvent, SubmitEvent } from "react";
+import type { KeyboardEvent, RefObject, SubmitEvent } from "react";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useRef, useState } from "react";
 import { AttachFilesButton, AttachmentList } from "@/components/composer-attachments.tsx";
@@ -105,6 +105,40 @@ function ComposerFooter({
   );
 }
 
+/**
+ * Textarea handlers that submit the form on the send shortcut. Kept apart from
+ * the composer because an input method ends a composition with the same key
+ * press: a chord that arrives during one, or just after, confirms a word and
+ * must not send.
+ */
+function useSendShortcut(formRef: RefObject<HTMLFormElement | null>, canSend: boolean) {
+  const compositionEndAtRef = useRef(0);
+
+  const onCompositionEnd = useCallback(() => {
+    compositionEndAtRef.current = Date.now();
+  }, []);
+
+  const onKeyDown = useCallback(
+    (event: TextareaKeyEvent) => {
+      if (!isSendShortcut(event)) {
+        return;
+      }
+      const recentlyComposed =
+        Date.now() - compositionEndAtRef.current < IME_POST_COMPOSITION_GRACE_MS;
+      if (event.nativeEvent.isComposing || recentlyComposed) {
+        return;
+      }
+      event.preventDefault();
+      if (canSend) {
+        formRef.current?.requestSubmit();
+      }
+    },
+    [formRef, canSend],
+  );
+
+  return { onCompositionEnd, onKeyDown };
+}
+
 function NewSessionComposer() {
   const navigate = useBbNavigate();
   const { createSession } = useTicketActions();
@@ -113,7 +147,6 @@ function NewSessionComposer() {
   const [voiceActive, setVoiceActive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const compositionEndAtRef = useRef(0);
   const attachments = useAttachmentUploads();
   const intake = useAttachmentIntake(attachments.addFiles, submitting);
 
@@ -121,27 +154,7 @@ function NewSessionComposer() {
     !(submitting || voiceActive || attachments.uploading || attachments.failed) &&
     prompt.trim() !== "";
 
-  const handleCompositionEnd = useCallback(() => {
-    compositionEndAtRef.current = Date.now();
-  }, []);
-
-  const handleKeyDown = useCallback(
-    (event: TextareaKeyEvent) => {
-      if (!isSendShortcut(event)) {
-        return;
-      }
-      const recentlyComposed =
-        Date.now() - compositionEndAtRef.current < IME_POST_COMPOSITION_GRACE_MS;
-      if (event.nativeEvent.isComposing || recentlyComposed || voiceActive) {
-        return;
-      }
-      event.preventDefault();
-      if (canSubmit) {
-        formRef.current?.requestSubmit();
-      }
-    },
-    [voiceActive, canSubmit],
-  );
+  const sendKeys = useSendShortcut(formRef, canSubmit && !voiceActive);
 
   const handleSubmit = useCallback(
     async (event: FormSubmitEvent) => {
@@ -190,8 +203,8 @@ function NewSessionComposer() {
             value={prompt}
             onValueChange={setPrompt}
             onVoiceInputActiveChange={setVoiceActive}
-            onCompositionEnd={handleCompositionEnd}
-            onKeyDown={handleKeyDown}
+            onCompositionEnd={sendKeys.onCompositionEnd}
+            onKeyDown={sendKeys.onKeyDown}
             onPaste={intake.onPaste}
             rows={COMPOSER_ROWS}
             maxLength={MAX_MESSAGE_LENGTH}
