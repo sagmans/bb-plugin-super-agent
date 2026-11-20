@@ -8,7 +8,7 @@
 
 import { type PluginNavPanelProps, useBbNavigate } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
-import { type ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
@@ -269,14 +269,22 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   const { archiveSession, unarchiveSession } = useTicketActions();
   const [bucket, setBucket] = useState<SessionBucket>("active");
   const [search, setSearch] = useState("");
+  // Thread whose bucket was last aligned, so the bucket follows navigation
+  // only; archiving or restoring the open thread keeps the user's tab.
+  const alignedThreadId = useRef<string | null>(null);
 
   // Align the visible bucket when navigating directly to an archived session URL.
   useEffect(() => {
-    if (selectedThreadId === null || sessions === null) {
+    if (selectedThreadId === null) {
+      alignedThreadId.current = null;
+      return;
+    }
+    if (sessions === null || alignedThreadId.current === selectedThreadId) {
       return;
     }
     const target = sessions.find((session) => session.threadId === selectedThreadId);
     if (target !== undefined) {
+      alignedThreadId.current = selectedThreadId;
       setBucket(target.archivedAt === null ? "active" : "archived");
     }
   }, [selectedThreadId, sessions]);
