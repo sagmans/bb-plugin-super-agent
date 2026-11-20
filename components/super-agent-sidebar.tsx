@@ -24,13 +24,6 @@ import type { SessionView } from "../src/views.ts";
 
 type SessionBucket = "active" | "archived";
 type InputChangeEvent = ChangeEvent<HTMLInputElement>;
-/** Thread the sidebar last navigated to, and whether its bucket still waits for its session to load. */
-interface BucketAlignment {
-  threadId: string | null;
-  pending: boolean;
-}
-
-const NO_ALIGNMENT: BucketAlignment = { threadId: null, pending: false };
 
 const NEW_THREAD_ICON = "Plus";
 const INBOX_ICON = "Inbox";
@@ -267,12 +260,20 @@ function SessionFilters(props: SessionFiltersProps) {
   );
 }
 
+/** Thread the sidebar last navigated to, and whether its bucket still waits for its session to load. */
+interface BucketAlignment {
+  threadId: string | null;
+  pending: boolean;
+}
+
+const NO_ALIGNMENT: BucketAlignment = { threadId: null, pending: false };
+
 /**
- * Visible Active / Archived bucket. It follows navigation, so a link to an
- * archived thread shows that thread, but not session updates, so archiving or
- * restoring the open thread keeps the user's tab. Each navigation re-arms
- * alignment until the thread's session has loaded; adjusting during render
- * avoids a flash of the wrong tab.
+ * Visible Active / Archived bucket. Navigation sets the tab, so a link to an
+ * archived thread opens Archived. Session updates never move it, so archiving
+ * or restoring the open thread keeps the user's tab. A navigation stays armed
+ * until the thread's session loads, unless the user picks a tab first.
+ * Adjusting during render avoids a flash of the wrong tab.
  */
 function useBucketFollowingNavigation(
   selectedThreadId: string | null,
@@ -280,6 +281,10 @@ function useBucketFollowingNavigation(
 ): [SessionBucket, (bucket: SessionBucket) => void] {
   const [bucket, setBucket] = useState<SessionBucket>("active");
   const [alignment, setAlignment] = useState<BucketAlignment>(NO_ALIGNMENT);
+  const chooseBucket = useCallback((next: SessionBucket) => {
+    setBucket(next);
+    setAlignment((current) => (current.pending ? { ...current, pending: false } : current));
+  }, []);
   const target =
     selectedThreadId === null
       ? undefined
@@ -293,7 +298,7 @@ function useBucketFollowingNavigation(
       setBucket(target.archivedAt === null ? "active" : "archived");
     }
   }
-  return [bucket, setBucket];
+  return [bucket, chooseBucket];
 }
 
 function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
