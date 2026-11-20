@@ -225,11 +225,13 @@ With the tracking on, Super Agent runs a Linear-first dispatch flow while
 leaving workflow status ownership strictly to workers:
 
 - **Before dispatching actionable work** (code changes, fixes, configuration,
-  investigations), the orchestrator checks BB's local Linear cache for matching
+  investigations, and research about any of your projects or repositories),
+  the orchestrator checks BB's local Linear cache for matching
   issue(s). It attaches existing issue(s) (`issues`) or asks Super Agent to
   create a new issue (`createIssue`) in the matched Linear project — or in **No
-  Project** when none fits. Quick read-only questions skip issue creation
-  unless you ask to track them.
+  Project** when none fits. Only quick everyday questions that concern none of
+  your projects or repositories skip issue creation, unless you ask to track
+  them.
 - **Multi-issue identity.** A ticket can track multiple Linear issues (for
   example when a worker creates follow-on sub-issues and reports them in
   `issues`). Linked tickets display their primary Linear identifier everywhere
@@ -442,7 +444,7 @@ Last, it runs the retry, stateless router, and coalescing cases:
 - burst completions fold into one digest notice, `inbox-only` sends zero chat
   turns, and slow notice delivery never delays draining queued tickets;
 - Linear-first dispatch attaches existing issues or creates missing ones (in
-  a matched project or No Project), skips creation for read-only questions,
+  a matched project or No Project), skips creation for quick everyday questions,
   supports multi-issue keys and Linear-ID lookups with fail-closed ambiguity
   handling, binds/rebinds/unlinks worker threads automatically, degrades
   cleanly on Linear failures, and migrates legacy single-issue tickets;
