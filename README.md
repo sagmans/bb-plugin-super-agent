@@ -142,7 +142,7 @@ A worker is a regular thread of its project:
 
 | Setting                           | Default                  | Purpose                                                                           |
 | --------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
-| `maxConcurrentWorkers`            | `3`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue.          |
+| `maxConcurrentWorkers`            | `8`                      | Workers that run at the same time (1–10). Extra tickets wait in a queue.          |
 | `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                   |
 | `workerProvider`                  | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.             |
 | `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                                       |

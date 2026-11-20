@@ -56,7 +56,7 @@ inbox. Archived Super Agent threads stay quiet until restored manually or
 woken by a follow-up message. Answering a worker from the inbox goes straight
 to the worker thread without spending a router turn.
 
-A limit (`3` by default) controls concurrent workers while extra tickets wait
+A limit (`8` by default) controls concurrent workers while extra tickets wait
 in a queue. Permission ceilings (`auto` for workers, `accept-edits` for Super
 Agent threads by default) ensure no thread starts wider than configured.
 Optional Linear-first tracking attaches or creates Linear issues before
