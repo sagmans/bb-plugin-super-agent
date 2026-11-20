@@ -8,7 +8,7 @@
 
 import { type PluginNavPanelProps, useBbNavigate } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
@@ -24,6 +24,13 @@ import type { SessionView } from "../src/views.ts";
 
 type SessionBucket = "active" | "archived";
 type InputChangeEvent = ChangeEvent<HTMLInputElement>;
+/** Thread the sidebar last navigated to, and whether its bucket still waits for its session to load. */
+interface BucketAlignment {
+  threadId: string | null;
+  pending: boolean;
+}
+
+const NO_ALIGNMENT: BucketAlignment = { threadId: null, pending: false };
 
 const NEW_THREAD_ICON = "Plus";
 const INBOX_ICON = "Inbox";
@@ -260,6 +267,35 @@ function SessionFilters(props: SessionFiltersProps) {
   );
 }
 
+/**
+ * Visible Active / Archived bucket. It follows navigation, so a link to an
+ * archived thread shows that thread, but not session updates, so archiving or
+ * restoring the open thread keeps the user's tab. Each navigation re-arms
+ * alignment until the thread's session has loaded; adjusting during render
+ * avoids a flash of the wrong tab.
+ */
+function useBucketFollowingNavigation(
+  selectedThreadId: string | null,
+  sessions: readonly SessionView[] | null,
+): [SessionBucket, (bucket: SessionBucket) => void] {
+  const [bucket, setBucket] = useState<SessionBucket>("active");
+  const [alignment, setAlignment] = useState<BucketAlignment>(NO_ALIGNMENT);
+  const target =
+    selectedThreadId === null
+      ? undefined
+      : sessions?.find((session) => session.threadId === selectedThreadId);
+  if (alignment.threadId !== selectedThreadId || (alignment.pending && target !== undefined)) {
+    setAlignment({
+      threadId: selectedThreadId,
+      pending: selectedThreadId !== null && target === undefined,
+    });
+    if (target !== undefined) {
+      setBucket(target.archivedAt === null ? "active" : "archived");
+    }
+  }
+  return [bucket, setBucket];
+}
+
 function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   const navigate = useBbNavigate();
   const route = parseSuperAgentRoute(subPath);
@@ -267,27 +303,8 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
   const { sessions, activeSessions, archivedSessions } = useSessions();
   const { tickets } = useTickets();
   const { archiveSession, unarchiveSession } = useTicketActions();
-  const [bucket, setBucket] = useState<SessionBucket>("active");
+  const [bucket, setBucket] = useBucketFollowingNavigation(selectedThreadId, sessions);
   const [search, setSearch] = useState("");
-  // Thread whose bucket was last aligned, so the bucket follows navigation
-  // only; archiving or restoring the open thread keeps the user's tab.
-  const alignedThreadId = useRef<string | null>(null);
-
-  // Align the visible bucket when navigating directly to an archived session URL.
-  useEffect(() => {
-    if (selectedThreadId === null) {
-      alignedThreadId.current = null;
-      return;
-    }
-    if (sessions === null || alignedThreadId.current === selectedThreadId) {
-      return;
-    }
-    const target = sessions.find((session) => session.threadId === selectedThreadId);
-    if (target !== undefined) {
-      alignedThreadId.current = selectedThreadId;
-      setBucket(target.archivedAt === null ? "active" : "archived");
-    }
-  }, [selectedThreadId, sessions]);
 
   const needsYouCount = useMemo(
     () => tickets?.filter((ticket) => ticket.needsPerson).length ?? 0,
@@ -321,8 +338,8 @@ function SuperAgentSidebar({ subPath }: PluginNavPanelProps) {
     },
     [archiveSession, unarchiveSession],
   );
-  const selectActive = useCallback(() => setBucket("active"), []);
-  const selectArchived = useCallback(() => setBucket("archived"), []);
+  const selectActive = useCallback(() => setBucket("active"), [setBucket]);
+  const selectArchived = useCallback(() => setBucket("archived"), [setBucket]);
   const handleSearch = useCallback((event: InputChangeEvent) => setSearch(event.target.value), []);
 
   return (
