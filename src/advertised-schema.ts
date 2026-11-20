@@ -43,6 +43,8 @@ const INTERSECTION_KEYWORD = "allOf";
 const EXTRA_PROPERTIES_KEYWORD = "additionalProperties";
 const TYPE_KEYWORD = "type";
 const NULL_TYPE = "null";
+/** The only root type the host accepts for a tool's parameters. */
+const OBJECT_TYPE = "object";
 
 const dropped: ReadonlySet<string> = new Set(ADVERTISED_DROPPED_KEYWORDS);
 
@@ -130,7 +132,7 @@ function compact(node: unknown): unknown {
 /** Builds the schema a tool advertises from a zod schema. */
 function advertisedParameters(schema: z.ZodType): JsonObject {
   const advertised = compact(z.toJSONSchema(schema));
-  if (!isObject(advertised)) {
+  if (!isObject(advertised) || advertised[TYPE_KEYWORD] !== OBJECT_TYPE) {
     throw new ToolRegistrationError("A tool's parameter schema must be an object schema.");
   }
   return advertised;

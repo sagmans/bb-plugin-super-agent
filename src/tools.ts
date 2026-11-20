@@ -191,7 +191,11 @@ function selectionsFor(
 ): PluginAgentToolSelection[] {
   const byName = new Map(registered.map((selection) => [selection.name, selection]));
   const ordered = names.flatMap((name) => byName.get(name) ?? []);
-  if (ordered.length !== names.length || registered.length !== names.length) {
+  const matches =
+    ordered.length === names.length &&
+    registered.length === names.length &&
+    new Set(names).size === names.length;
+  if (!matches) {
     const found = registered.map((selection) => selection.name);
     throw new ToolRegistrationError(
       `A role lists the tools ${names.join(", ")}, but the registered ones are ${found.join(", ")}.`,
