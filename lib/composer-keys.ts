@@ -127,7 +127,7 @@ function sendShortcutLabel(): string {
  * the composer already adds a line on Enter and drops the send hint, so the
  * hint keeps the re-map off there.
  */
-function isMessageEditor(target: EventTarget | null): target is HTMLElement {
+function isHostComposerEditor(target: EventTarget | null): target is HTMLElement {
   return (
     target instanceof HTMLElement &&
     target.isContentEditable &&
@@ -164,7 +164,7 @@ function installSendKeys(root: Document): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
     // Some browsers end a composition before the Enter that confirmed it; the key code still tells.
     const composing = event.isComposing || event.keyCode === IME_KEY_CODE;
-    if (!event.isTrusted || composing || !isMessageEditor(event.target)) {
+    if (!event.isTrusted || composing || !isHostComposerEditor(event.target)) {
       return;
     }
     const modifiers = hostModifiersFor(event);
