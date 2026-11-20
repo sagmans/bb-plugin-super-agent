@@ -23,6 +23,7 @@ import {
   MAX_REQUEST_LENGTH,
   MAX_TITLE_LENGTH,
   PROJECT_NAME_PATTERN,
+  TOOL_DETAIL,
   TOOL_DISPATCH,
   WORD_SEPARATOR_PATTERN,
 } from "./constants.ts";
@@ -35,6 +36,7 @@ import {
   resolveExistingProject,
 } from "./projects.ts";
 import type { Supervisor } from "./supervisor.ts";
+import { threadMention } from "./ticket-format.ts";
 import { ticketLabel } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { type OrchestratorAuthorizer, registerOrchestratorTool } from "./tool-guard.ts";
@@ -188,7 +190,13 @@ function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSele
       const name = asData(project.name, key);
       const where = project.created ? `new project ${name}` : `project ${name}`;
       const stage = ticket.stage === "queued" ? "queued (all worker slots busy)" : ticket.stage;
-      return `${ticketLabel(ticket)} ${stage} in ${where}. End your turn; a notice arrives when the worker needs the user.`;
+      // The user opens the worker from this mention, so the result always
+      // names the thread or says why there is none yet.
+      const thread =
+        ticket.workerThreadId === null
+          ? `Worker thread: none yet; ${TOOL_DETAIL} shows it once a slot frees.`
+          : `Worker thread: ${threadMention(ticket.workerThreadId)}.`;
+      return `${ticketLabel(ticket)} ${stage} in ${where}. ${thread} End your turn; a notice arrives when the worker needs the user.`;
     },
   });
 }

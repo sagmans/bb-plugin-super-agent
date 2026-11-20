@@ -4,7 +4,7 @@
  * untrusted field goes through one audited quoting rule with zero drift.
  */
 
-import { TOOL_DETAIL } from "./constants.ts";
+import { THREAD_MENTION_PREFIX, TOOL_DETAIL } from "./constants.ts";
 import { cardExcerpt, type Ticket, ticketLabel } from "./ticket-model.ts";
 import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import { asData } from "./untrusted.ts";
@@ -30,13 +30,26 @@ function issueListPart(issues: readonly string[], key: string): string {
   return ` | issues: ${issues.map((id) => asData(id, key)).join(", ")}`;
 }
 
+/**
+ * The worker thread as a bb mention. The id is one bb itself issued, not
+ * external text, so it is not quoted as data: quoting would break the link.
+ */
+function threadMention(threadId: string): string {
+  return `${THREAD_MENTION_PREFIX}${threadId}`;
+}
+
+/** Points at the worker thread once one exists; a queued ticket has none yet. */
+function threadPart(ticket: Pick<Ticket, "workerThreadId">): string {
+  return ticket.workerThreadId === null ? "" : ` | thread: ${threadMention(ticket.workerThreadId)}`;
+}
+
 /** Formats one ticket as a single bounded line with every external value quoted as data. */
 function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLineOptions): string {
   const prefix = options.bullet ? "- " : "";
   const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
   const stage = `${ticket.stage}${ended}`;
   const issue = issueListPart(ticket.issues, key);
-  const base = `${prefix}${ticketLabel(ticket)} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}`;
+  const base = `${prefix}${ticketLabel(ticket)} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${threadPart(ticket)}`;
   if (!(options.includePreview && hasCurrentResult(ticket))) {
     return base;
   }
@@ -50,4 +63,4 @@ function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLine
   return `${base}${question}${summary}${delivery}`;
 }
 
-export { formatTicketLine };
+export { formatTicketLine, threadMention };

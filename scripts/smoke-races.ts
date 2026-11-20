@@ -7,7 +7,12 @@
 
 import assert from "node:assert/strict";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { TOOL_MESSAGE, TOOL_REPORT } from "../src/constants.ts";
+import {
+  THREAD_MENTION_PREFIX,
+  TOOL_MESSAGE,
+  TOOL_REPORT,
+  TOOL_TICKETS,
+} from "../src/constants.ts";
 import {
   disposeRaces,
   endTurn,
@@ -71,6 +76,27 @@ async function parallelDispatchesKeepTheLimit(): Promise<void> {
     "queued",
     "working",
   ]);
+}
+
+/** What the dispatch result says when every worker slot is busy. */
+const NO_THREAD_YET = "Worker thread: none yet";
+
+/**
+ * The user opens a worker from the dispatch confirmation, so the result
+ * names the spawned thread, and a queued ticket says it has none yet.
+ */
+async function dispatchNamesTheWorkerThread(): Promise<void> {
+  const race = await startRace({ maxWorkers: ONE_SLOT });
+  const launched = textOf(await race.dispatch("a"));
+  const queued = textOf(await race.dispatch("b"));
+  const mention = `${THREAD_MENTION_PREFIX}${workerId(1)}`;
+  assert.ok(launched.includes(mention), launched);
+  assert.ok(queued.includes(NO_THREAD_YET), queued);
+  assert.ok(!queued.includes(THREAD_MENTION_PREFIX), queued);
+  const listed = textOf(
+    await race.harness.callAgentTool(TOOL_TICKETS, {}, { threadId: ORCHESTRATOR_ID }),
+  );
+  assert.ok(listed.includes(mention), listed);
 }
 
 async function closeRacingTurnEndStaysClosed(): Promise<void> {
@@ -258,6 +284,7 @@ async function busyTicketRefusesEveryLaterMessage(): Promise<void> {
 const RACES: Step[] = [
   ["parallel dispatches launch each ticket once", parallelDispatchesLaunchEachTicketOnce],
   ["parallel dispatches keep the worker limit", parallelDispatchesKeepTheLimit],
+  ["dispatch names the worker thread or says it is queued", dispatchNamesTheWorkerThread],
   ["a close racing a turn end stays closed", closeRacingTurnEndStaysClosed],
   ["a close during spawn releases the worker", closeDuringSpawnReleasesTheWorker],
   ["a close waits for the send in flight, then releases the worker", closeWaitsForTheSendInFlight],

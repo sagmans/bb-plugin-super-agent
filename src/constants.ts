@@ -176,6 +176,12 @@ export const ROLE_WORKER = "worker";
 export const WORKSPACE_MANAGED_WORKTREE = "managed-worktree";
 export const WORKSPACE_UNMANAGED = "unmanaged";
 
+/**
+ * bb's mention syntax for a thread. bb renders it as a project-aware link,
+ * so the user can open a worker straight from the Super Agent chat.
+ */
+export const THREAD_MENTION_PREFIX = "@thread:";
+
 /** Tool names; they must be unique across every installed plugin. */
 export const TOOL_DISPATCH = "super_agent_dispatch";
 export const TOOL_TICKETS = "super_agent_tickets";

@@ -23,7 +23,9 @@ The idea comes from
    a ticket that holds your own words. It adds no requirements. The only text
    it can add is a routing note of at most 30 words. Its turn then ends.
 3. The plugin starts a worker thread for the ticket. It is a regular
-   thread in bb's thread list, under its project:
+   thread in bb's thread list, under its project. The dispatch confirmation
+   always links it as `@thread:<id>`, or says the ticket is queued and has
+   no thread yet:
    - a project with a git remote gets a managed worktree;
    - any other project runs in its own folder.
 4. Before each turn ends, the worker reports `ready`, `question`,
