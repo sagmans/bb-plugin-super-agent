@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import {
   THREAD_MENTION_PREFIX,
+  THREAD_QUEUED_TEXT,
+  TOOL_DETAIL,
   TOOL_MESSAGE,
   TOOL_REPORT,
   TOOL_TICKETS,
@@ -78,9 +80,6 @@ async function parallelDispatchesKeepTheLimit(): Promise<void> {
   ]);
 }
 
-/** What the dispatch result says when every worker slot is busy. */
-const NO_THREAD_YET = "Worker thread: none yet";
-
 /**
  * The user opens a worker from the dispatch confirmation, so the result
  * names the spawned thread, and a queued ticket says it has none yet.
@@ -91,12 +90,32 @@ async function dispatchNamesTheWorkerThread(): Promise<void> {
   const queued = textOf(await race.dispatch("b"));
   const mention = `${THREAD_MENTION_PREFIX}${workerId(1)}`;
   assert.ok(launched.includes(mention), launched);
-  assert.ok(queued.includes(NO_THREAD_YET), queued);
+  assert.ok(queued.includes(THREAD_QUEUED_TEXT), queued);
   assert.ok(!queued.includes(THREAD_MENTION_PREFIX), queued);
   const listed = textOf(
     await race.harness.callAgentTool(TOOL_TICKETS, {}, { threadId: ORCHESTRATOR_ID }),
   );
   assert.ok(listed.includes(mention), listed);
+  const detail = textOf(
+    await race.harness.callAgentTool(
+      TOOL_DETAIL,
+      { ticketId: FIRST_TICKET_ID },
+      { threadId: ORCHESTRATOR_ID },
+    ),
+  );
+  assert.ok(detail.includes(`Worker thread: ${mention}`), detail);
+}
+
+/** A worker that never started must not be promised to the user as queued or coming. */
+async function failedLaunchSaysNoWorkerStarted(): Promise<void> {
+  const race = await startRace({
+    maxWorkers: ONE_SLOT,
+    spawnWorker: () => Promise.reject(new Error(SPAWN_FAILURE)),
+  });
+  const failed = textOf(await race.dispatch("a"));
+  assert.ok(failed.includes("no worker was started"), failed);
+  assert.ok(!failed.includes(THREAD_QUEUED_TEXT), failed);
+  assert.ok(!failed.includes(THREAD_MENTION_PREFIX), failed);
 }
 
 async function closeRacingTurnEndStaysClosed(): Promise<void> {
@@ -285,6 +304,7 @@ const RACES: Step[] = [
   ["parallel dispatches launch each ticket once", parallelDispatchesLaunchEachTicketOnce],
   ["parallel dispatches keep the worker limit", parallelDispatchesKeepTheLimit],
   ["dispatch names the worker thread or says it is queued", dispatchNamesTheWorkerThread],
+  ["a failed launch says no worker was started", failedLaunchSaysNoWorkerStarted],
   ["a close racing a turn end stays closed", closeRacingTurnEndStaysClosed],
   ["a close during spawn releases the worker", closeDuringSpawnReleasesTheWorker],
   ["a close waits for the send in flight, then releases the worker", closeWaitsForTheSendInFlight],

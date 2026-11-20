@@ -23,6 +23,7 @@ import {
   MAX_REQUEST_LENGTH,
   MAX_TITLE_LENGTH,
   PROJECT_NAME_PATTERN,
+  THREAD_QUEUED_TEXT,
   TOOL_DETAIL,
   TOOL_DISPATCH,
   WORD_SEPARATOR_PATTERN,
@@ -36,8 +37,8 @@ import {
   resolveExistingProject,
 } from "./projects.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { threadMention } from "./ticket-format.ts";
-import { ticketLabel } from "./ticket-model.ts";
+import { workerThreadRef } from "./ticket-format.ts";
+import { type Ticket, ticketLabel } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { type OrchestratorAuthorizer, registerOrchestratorTool } from "./tool-guard.ts";
 import { asData, withoutKey } from "./untrusted.ts";
@@ -158,6 +159,25 @@ function sanitizeCreateIssue(
   return { ...draft, title: withoutKey(draft.title, noticeKey), description };
 }
 
+/**
+ * The user opens the worker from the dispatch confirmation, so the result
+ * always names the thread or says truthfully why there is none: still
+ * queued, still starting (another call claimed it), or never started.
+ */
+function workerThreadLine(ticket: Ticket, key: string): string {
+  const ref = workerThreadRef(ticket, key);
+  if (ref !== null) {
+    return `Worker thread: ${ref}.`;
+  }
+  if (ticket.stage === "queued") {
+    return `${THREAD_QUEUED_TEXT}; ${TOOL_DETAIL} shows it once a slot frees.`;
+  }
+  if (ticket.stage === "working") {
+    return `Worker thread: starting; ${TOOL_DETAIL} shows it shortly.`;
+  }
+  return "Worker thread: none; no worker was started.";
+}
+
 function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSelection {
   const { bb, store, orchestrator, supervisor } = context;
   return registerOrchestratorTool(bb, orchestrator, {
@@ -190,12 +210,7 @@ function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSele
       const name = asData(project.name, key);
       const where = project.created ? `new project ${name}` : `project ${name}`;
       const stage = ticket.stage === "queued" ? "queued (all worker slots busy)" : ticket.stage;
-      // The user opens the worker from this mention, so the result always
-      // names the thread or says why there is none yet.
-      const thread =
-        ticket.workerThreadId === null
-          ? `Worker thread: none yet; ${TOOL_DETAIL} shows it once a slot frees.`
-          : `Worker thread: ${threadMention(ticket.workerThreadId)}.`;
+      const thread = workerThreadLine(ticket, key);
       return `${ticketLabel(ticket)} ${stage} in ${where}. ${thread} End your turn; a notice arrives when the worker needs the user.`;
     },
   });

@@ -181,6 +181,12 @@ export const WORKSPACE_UNMANAGED = "unmanaged";
  * so the user can open a worker straight from the Super Agent chat.
  */
 export const THREAD_MENTION_PREFIX = "@thread:";
+/**
+ * The shape of a bb thread id. A worker id goes into prompts unquoted so it
+ * stays a link; an id of any other shape (a tampered state file) is quoted
+ * as data instead, so it can never carry text into a prompt.
+ */
+export const THREAD_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
 
 /** Tool names; they must be unique across every installed plugin. */
 export const TOOL_DISPATCH = "super_agent_dispatch";
@@ -249,6 +255,13 @@ export const WORD_SEPARATOR_PATTERN = /\s+/u;
 export const ISSUE_ID_PATTERN = /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}$/u;
 /** The identifier that the worker rules and a refused report show as the form to give. */
 export const ISSUE_ID_EXAMPLE = "ABC-123";
+/** Example worker thread id shown in prompts, so the mention format stays in one place. */
+export const THREAD_ID_EXAMPLE = "thr_1";
+/**
+ * What a dispatch result says when the ticket waits for a worker slot. The
+ * router repeats it to the user, and the smoke run checks for it.
+ */
+export const THREAD_QUEUED_TEXT = "Worker thread: none yet";
 /** Maximum Linear issues attached to one ticket so storage, prompts, and UI chips stay bounded. */
 export const MAX_ISSUES_PER_TICKET = 10;
 /** Team key form accepted when creating a Linear issue explicitly (e.g. `ASG`). */

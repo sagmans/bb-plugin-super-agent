@@ -19,7 +19,7 @@ import {
   TOOL_TICKETS,
 } from "./constants.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { formatTicketLine } from "./ticket-format.ts";
+import { formatTicketLine, workerThreadRef } from "./ticket-format.ts";
 import { excerpt, type Ticket, ticketLabel } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
 import { isOpen } from "./ticket-transitions.ts";
@@ -147,7 +147,7 @@ function formatTicketDetail(ticket: Ticket, key: string): string {
     `Title: ${asData(ticket.title, key)}`,
     `Project: ${asData(ticket.projectName, key)}`,
     `Issues: ${issuesValue}`,
-    `Worker thread: ${asData(ticket.workerThreadId, key)}`,
+    `Worker thread: ${workerThreadRef(ticket, key) ?? asData(null, key)}`,
     `Delivery: ${asData(ticket.delivery, key)}`,
     `Question: ${asData(ticket.question, key)}`,
     `Summary: ${asData(ticket.summary, key)}`,

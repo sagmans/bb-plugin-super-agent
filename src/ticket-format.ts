@@ -1,10 +1,12 @@
 /**
- * Canonical single-line ticket formatting shared between injected turn prompts
- * (`prompts.ts`) and `super_agent_tickets` (`ticket-tools.ts`), so every
- * untrusted field goes through one audited quoting rule with zero drift.
+ * Canonical ticket formatting shared by injected turn prompts (`prompts.ts`),
+ * the ticket tools (`ticket-tools.ts`) and the dispatch result
+ * (`dispatch-tool.ts`), so every untrusted field goes through one audited
+ * quoting rule with zero drift. The one unquoted value is a worker thread id
+ * of bb's own shape, so it stays a link (see `workerThreadRef`).
  */
 
-import { THREAD_MENTION_PREFIX, TOOL_DETAIL } from "./constants.ts";
+import { THREAD_ID_PATTERN, THREAD_MENTION_PREFIX, TOOL_DETAIL } from "./constants.ts";
 import { cardExcerpt, type Ticket, ticketLabel } from "./ticket-model.ts";
 import { hasCurrentResult, isOpen } from "./ticket-transitions.ts";
 import { asData } from "./untrusted.ts";
@@ -31,16 +33,23 @@ function issueListPart(issues: readonly string[], key: string): string {
 }
 
 /**
- * The worker thread as a bb mention. The id is one bb itself issued, not
- * external text, so it is not quoted as data: quoting would break the link.
+ * The worker thread as a bb mention, so the user can open it from the chat.
+ * A bb-issued id is not quoted as data, because quoting breaks the link; an
+ * id of any other shape is quoted, so stored state cannot inject text.
+ * Null while the ticket has no worker.
  */
-function threadMention(threadId: string): string {
-  return `${THREAD_MENTION_PREFIX}${threadId}`;
+function workerThreadRef(ticket: Pick<Ticket, "workerThreadId">, key: string): string | null {
+  const id = ticket.workerThreadId;
+  if (id === null) {
+    return null;
+  }
+  return THREAD_ID_PATTERN.test(id) ? `${THREAD_MENTION_PREFIX}${id}` : asData(id, key);
 }
 
 /** Points at the worker thread once one exists; a queued ticket has none yet. */
-function threadPart(ticket: Pick<Ticket, "workerThreadId">): string {
-  return ticket.workerThreadId === null ? "" : ` | thread: ${threadMention(ticket.workerThreadId)}`;
+function threadPart(ticket: Pick<Ticket, "workerThreadId">, key: string): string {
+  const ref = workerThreadRef(ticket, key);
+  return ref === null ? "" : ` | thread: ${ref}`;
 }
 
 /** Formats one ticket as a single bounded line with every external value quoted as data. */
@@ -49,7 +58,7 @@ function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLine
   const ended = isOpen(ticket) || ticket.outcome === null ? "" : `: ${ticket.outcome}`;
   const stage = `${ticket.stage}${ended}`;
   const issue = issueListPart(ticket.issues, key);
-  const base = `${prefix}${ticketLabel(ticket)} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${threadPart(ticket)}`;
+  const base = `${prefix}${ticketLabel(ticket)} [${stage}] ${asData(ticket.title, key)} (project: ${asData(ticket.projectName, key)})${issue}${threadPart(ticket, key)}`;
   if (!(options.includePreview && hasCurrentResult(ticket))) {
     return base;
   }
@@ -63,4 +72,4 @@ function formatTicketLine(ticket: Ticket, key: string, options: FormatTicketLine
   return `${base}${question}${summary}${delivery}`;
 }
 
-export { formatTicketLine, threadMention };
+export { formatTicketLine, workerThreadRef };
