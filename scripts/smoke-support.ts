@@ -72,7 +72,7 @@ interface SpawnProfile {
 interface SpawnEnvironment {
   type?: string;
   hostId?: string;
-  workspace?: { type?: string };
+  workspace?: { type?: string; path?: string | null };
 }
 
 /** A thread start as the fake hosts record it: the fields that the smoke steps read back. */

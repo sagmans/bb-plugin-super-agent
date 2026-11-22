@@ -17,9 +17,10 @@ import {
   TOOL_PROJECTS,
   TOOL_REPORT,
   WORKER_TOOLS,
-  WORKSPACE_MANAGED_WORKTREE,
+  WORKSPACE_UNMANAGED,
 } from "../src/constants.ts";
 import {
+  clonePath,
   disposeRaces,
   endTurn,
   GONE_STATUS,
@@ -207,19 +208,52 @@ async function midTurnFollowUpRevivesDroppedTicket(): Promise<void> {
   );
 }
 
-/** A ticket on a git project gets its own worktree on the machine that holds the checkout. */
-async function gitProjectWorkerRunsOnItsHost(): Promise<void> {
-  const race = await startRace({ maxWorkers: ONE_SLOT });
-  const dispatched = await race.dispatch("a");
-  assert.equal(isToolError(dispatched), false, textOf(dispatched));
+/**
+ * A ticket on a git project gets its own clone on the machine that holds
+ * the checkout, and bb is never asked for a worktree: the worker runs in
+ * the clone as a folder that bb does not manage. The close of the ticket
+ * then checks that clone for removal.
+ */
+async function gitProjectWorkerRunsInItsOwnClone(): Promise<void> {
+  const race = await startRace({ maxWorkers: SPARE_SLOTS });
+  assert.equal(isToolError(await race.dispatch("a")), false);
+  assert.equal(isToolError(await race.dispatch("b")), false);
+  const [first, second] = race.workerSpawns();
+  assert.equal(first?.environment?.hostId, PROJECT_HOST_ID, "the worker named no host");
+  assert.deepEqual(first?.environment?.workspace, {
+    type: WORKSPACE_UNMANAGED,
+    path: clonePath(FIRST_TICKET_ID),
+  });
+  assert.notEqual(
+    second?.environment?.workspace?.path,
+    first?.environment?.workspace?.path,
+    "two tickets on one repository share a working tree",
+  );
+  assert.ok(!(first?.prompt ?? "").includes("worktree"), "the worker was told it has a worktree");
+  assert.ok((first?.prompt ?? "").includes("your own clone"), first?.prompt);
+  assert.deepEqual(
+    race.cloneCalls.retired,
+    [],
+    "the clone of an open ticket was checked for removal",
+  );
+  await race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID });
+  assert.deepEqual(race.cloneCalls.retired, [FIRST_TICKET_ID]);
+}
+
+/** A project with no git remote has nothing to clone: its worker runs in the project's folder. */
+async function plainFolderWorkerRunsInPlace(): Promise<void> {
+  const race = await startRace({ maxWorkers: ONE_SLOT, plainFolder: true });
+  assert.equal(isToolError(await race.dispatch("a")), false);
   const [worker] = race.workerSpawns();
-  assert.equal(worker?.environment?.hostId, PROJECT_HOST_ID, "the worker named no host");
-  assert.equal(worker?.environment?.workspace?.type, WORKSPACE_MANAGED_WORKTREE);
-  assert.equal((await openStages(race.harness))[FIRST_TICKET_ID], "working");
+  assert.equal(worker?.environment?.workspace?.type, WORKSPACE_UNMANAGED);
+  assert.deepEqual(race.cloneCalls.ensured, [], "a plain folder got a clone");
+  await race.harness.callRpc("ticket_close", { ticketId: FIRST_TICKET_ID });
+  assert.deepEqual(race.cloneCalls.retired, []);
 }
 
 const LIFECYCLE: Step[] = [
-  ["a git project's worker runs on the project's host", gitProjectWorkerRunsOnItsHost],
+  ["a git project's worker runs in its own clone", gitProjectWorkerRunsInItsOwnClone],
+  ["a plain folder's worker runs in the folder", plainFolderWorkerRunsInPlace],
   ["a replacement orchestrator gets its tools at once", replacedOrchestratorGetsItsTools],
   ["project text reaches the orchestrator only quoted", projectTextIsQuoted],
   [

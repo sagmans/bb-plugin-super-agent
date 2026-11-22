@@ -26,7 +26,8 @@ The idea comes from
    thread in bb's thread list, under its project. The dispatch confirmation
    always links it as `@thread:<id>`, or says why there is none: the ticket
    is queued, its worker is still starting, or no worker was started:
-   - a project with a git remote gets a managed worktree;
+   - a ticket on a project with a git remote gets its own clone; see
+     Ticket clones;
    - any other project runs in its own folder.
 4. Before each turn ends, the worker reports `ready`, `question`,
    `blocked`, `failed`, or `dropped`. A `ready` report names a delivery (a
@@ -77,8 +78,8 @@ The idea comes from
      comes back, so the result of the resumed work reaches it. A thread
      that dispatches a ticket also comes back, also after your own archive.
 8. A later message about a closed ticket resumes it with the same worker,
-   so the work continues with the context it has. bb removes the worktree
-   of a released worker; the resume restores it first. A worker that
+   so the work continues with the context it has. If the close removed
+   the ticket's clone, the resume makes it again first. A worker that
    cannot run again is replaced by a new one, which gets the request and
    your message.
 9. The plugin never tries a failed or blocked ticket again by itself. Ask
@@ -193,6 +194,40 @@ A worker is a regular thread of its project:
     before its thread is archived keeps tracking the thread, and its next
     close archives it. Each thread is archived once: if you restore it,
     it stays.
+
+### Ticket clones
+
+The plugin never uses a git worktree, and never asks bb for one. A linked
+worktree shares `.git/config` with your main clone, so one bad git command
+in a worker can change your own checkout.
+
+- **Place.** A ticket on a project with a git remote works in
+  `<folder of the main clone>/.clones/<repo>/<ticket id>/`. For a main
+  clone at `~/source/me/app`, ticket `T-12` works in
+  `~/source/me/.clones/app/T-12/`. A git identity or a signing key that
+  you configured for the folder of the main clone also applies there.
+- **Content.** The clone comes from the `origin` remote of the main clone,
+  on its default branch, with one commit of history (`--depth 1`), so a
+  ticket starts fast. Fetch, rebase, and push work as usual. The worker
+  gets older history only when a task needs it (`git fetch --deepen=<n>`).
+- **Hooks.** If the main clone turns on hooks with a `core.hooksPath`
+  inside the repository, the new clone gets the same value. The plugin
+  runs no script of the repository. The clone has no installed
+  dependencies; the worker installs them.
+- **Parallel tickets.** Each ticket has its own clone, so two tickets on
+  one repository never share a working tree. A retry, a new worker, and a
+  resume of the same ticket use the clone that the ticket has.
+- **Removal.** When a ticket closes, the plugin first reads the clone:
+  files that are not committed, stashed changes, and commits that are on
+  no remote branch. With none of these, it removes the clone and logs the
+  folder and the branch tips. With any of these, the clone stays, and the
+  log gives the reasons. See them with `bb plugin logs super-agent`.
+- **Machine.** bb has no call that runs a command on another machine, so
+  the plugin runs git on the bb server machine. A ticket on a git project
+  whose folder is on another host fails with that reason.
+- **Tickets from before.** A worker that an earlier plugin version
+  started keeps its bb worktree until its ticket closes. A later message
+  to that ticket starts a new worker in a clone.
 
 ## Settings
 
@@ -409,6 +444,13 @@ bb super-agent reset-context --thread <id> --clear # clear a specific Super Agen
   an account detail.
 - Tool inputs have length limits. A new project name must be a lowercase
   slug, and its folder must be directly inside `newProjectRoot`.
+- A ticket's clone is made without a shell, from the `origin` of the
+  main clone, in a folder whose name is the ticket id. The plugin's git
+  calls drop the variables that point git at another repository
+  (`GIT_DIR` and the like), and never wait for a password. Only a hooks
+  path inside the repository is copied to the clone. A clone is removed
+  only when it is directly inside the clone folder of its repository and
+  nothing in it is unpushed.
 - A new project is registered only on the host that can see the folder
   that the bb server created. If the plugin cannot find one host, it stops
   and asks for `newProjectHostId`.
@@ -466,6 +508,8 @@ Next, it runs the routing and resume cases:
   deleted worker;
 - a resume restores a destroyed workspace, and starts a new worker when
   it cannot;
+- a resume makes the ticket's clone again, and never asks bb for a
+  worktree;
 - a turn end that bb reports during a resume does not settle the ticket;
 - a resume that cannot wake the worker leaves the ticket closed;
 - a message sent during a turn keeps the ticket open;
@@ -520,5 +564,18 @@ Last, it runs the retry, stateless router, and coalescing cases:
   migrate legacy single-orchestrator tickets without cross-session leakage.
   They also check that load hides and unpins only the pre-upgrade Super Agent
   chat, so no global pinned Super Agent thread stays in bb's thread list.
+
+Last, it runs the clone cases with real git, a `file://` remote, and no
+fake host:
+
+- a ticket's clone is shallow, on the default branch, with the `origin`
+  and the hooks of the main clone, and the main clone gets no worktree;
+- parallel tickets do not share a working tree;
+- a shallow clone takes a commit, a rebase onto the remote, and a push
+  through the repository's hook, and gets no more history than it needs;
+- a close removes only a clone with nothing unpushed;
+- a `GIT_DIR` that leaked into the plugin does not reach the main clone;
+- a folder that is not the ticket's clone is refused and kept;
+- a clone that the worker's host cannot see fails the start.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.

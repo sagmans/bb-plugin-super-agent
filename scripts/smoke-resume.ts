@@ -118,6 +118,7 @@ async function expectNewWorker(race: Race): Promise<void> {
 async function resumeRestoresTheWorkspace(): Promise<void> {
   const race = await ticketThatClosedItself({
     maxWorkers: ONE_SLOT,
+    plainFolder: true,
     archiveDestroysWorkspace: true,
   });
   const callsBeforeResume = race.harness.sdk.calls.length;
@@ -146,6 +147,7 @@ async function resumeRestoresTheWorkspace(): Promise<void> {
 async function resumeWithLostWorkspaceStartsNewWorker(): Promise<void> {
   const race = await ticketThatClosedItself({
     maxWorkers: ONE_SLOT,
+    plainFolder: true,
     archiveDestroysWorkspace: true,
     restoreWorkspace: () => Promise.reject(new Error(RESTORE_FAILURE)),
   });
@@ -154,6 +156,43 @@ async function resumeWithLostWorkspaceStartsNewWorker(): Promise<void> {
   assert.ok(
     threadCalls(race.harness, "threads.archive", workerId(1)) > releasedByClose,
     "the worker that could not be restored stayed unarchived",
+  );
+  assert.equal(threadCalls(race.harness, "threads.send", workerId(1)), 0);
+}
+
+/**
+ * The close of a ticket removed its clone, so the resume makes it again
+ * before the worker gets the message, and the worker keeps its context.
+ */
+async function resumeMakesTheCloneAgain(): Promise<void> {
+  const race = await ticketThatClosedItself({ maxWorkers: ONE_SLOT });
+  assert.deepEqual(
+    race.cloneCalls.retired,
+    [FIRST_TICKET_ID],
+    "the close left the clone unchecked",
+  );
+  const clonesBeforeResume = race.cloneCalls.ensured.length;
+  const resumed = await followUp(race, FOLLOW_UP);
+  assert.equal(isToolError(resumed), false, textOf(resumed));
+  assert.equal(race.cloneCalls.ensured.length, clonesBeforeResume + 1, "the resume made no clone");
+  assert.equal(race.workerSpawns().length, 1, "the resume started a new worker and lost context");
+}
+
+/**
+ * A worker from an earlier plugin version ran in a bb worktree, which bb
+ * destroyed at the archive. The resume must not ask bb to bring that
+ * worktree back: a new worker in the ticket's clone takes the message.
+ */
+async function resumeRestoresNoWorktree(): Promise<void> {
+  const race = await ticketThatClosedItself({
+    maxWorkers: ONE_SLOT,
+    archiveDestroysWorkspace: true,
+  });
+  await expectNewWorker(race);
+  assert.equal(
+    threadCalls(race.harness, "threads.restoreEnvironment", workerId(1)),
+    0,
+    "the resume asked bb for a worktree",
   );
   assert.equal(threadCalls(race.harness, "threads.send", workerId(1)), 0);
 }
@@ -256,6 +295,8 @@ const RESUME: Step[] = [
   ["a resume whose worker is gone starts a new worker", resumeWithGoneWorkerStartsNewOne],
   ["a resume restores the worker's destroyed workspace", resumeRestoresTheWorkspace],
   ["a resume whose workspace is lost starts a new worker", resumeWithLostWorkspaceStartsNewWorker],
+  ["a resume makes the ticket's clone again", resumeMakesTheCloneAgain],
+  ["a resume never restores a bb worktree", resumeRestoresNoWorktree],
   ["a turn end during a resume is not the worker's answer", turnEndDuringResumeIsNotAnAnswer],
   [
     "a resume that cannot wake the worker leaves the ticket closed",

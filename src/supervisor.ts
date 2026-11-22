@@ -39,6 +39,7 @@ import { requireTicket } from "./ticket-refs.ts";
 import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
+import type { WorkerClones } from "./worker-clones.ts";
 import { WorkerControl } from "./worker-control.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
 import { releaseWorker, startWorker, workerFinalWords } from "./workers.ts";
@@ -50,6 +51,7 @@ interface SupervisorSettings {
   workerProfile: () => WorkerProfile;
   linearTracking: () => boolean;
   linearBridge: LinearBridge;
+  workerClones: WorkerClones;
   workerLockWaitMs: number;
   archiveUndoGraceMs: number;
 }
@@ -75,7 +77,7 @@ class Supervisor {
     this.orchestrator = orchestrator;
     this.settings = settings;
     this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
-    this.control = new WorkerControl(bb, store, settings.workerLockWaitMs);
+    this.control = new WorkerControl(bb, store, settings.workerClones, settings.workerLockWaitMs);
     this.related = new RelatedThreads(bb, store, this.control);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
@@ -116,7 +118,7 @@ class Supervisor {
       projectName: args.project.name,
       createdProject: args.project.created,
       // Parallel tickets on one repository must not share a checkout.
-      useWorktree: args.project.hasGitRemote,
+      ownClone: args.project.hasGitRemote,
       orchestratorThreadId: args.orchestratorThreadId,
       issues,
     });
@@ -410,7 +412,8 @@ class Supervisor {
     const ceiling = this.settings.workerPermissionCeiling();
     try {
       const profile = this.settings.workerProfile();
-      const thread = await startWorker(this.bb, ticket, { ceiling, profile });
+      const clones = this.settings.workerClones;
+      const thread = await startWorker(this.bb, ticket, { ceiling, profile, clones });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
         withFields(attached === undefined ? "worker discarded" : "worker launched", {
@@ -422,6 +425,8 @@ class Supervisor {
       );
       if (attached === undefined) {
         await releaseWorker(this.bb, thread.id, ticket.id);
+        // The ticket may have closed during the start; its new clone then goes too.
+        await this.control.releaseIfClosed(ticket.id);
       } else {
         await this.linear.bindLaunched(thread.id, attached.issues);
         await this.reconcileWorker(thread.id);
@@ -431,7 +436,7 @@ class Supervisor {
         withFields("worker launch failed", {
           ticketId: ticket.id,
           projectId: ticket.projectId,
-          useWorktree: ticket.useWorktree,
+          ownClone: ticket.ownClone,
           ceiling,
           cause: String(cause),
         }),

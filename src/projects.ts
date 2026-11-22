@@ -42,7 +42,7 @@ interface ResolvedProject {
   name: string;
   /** True when this dispatch made a new, empty folder for the project; the worker prompt says so. */
   created: boolean;
-  /** Worktrees need git; a project without a remote is treated as a plain folder. */
+  /** A ticket's own clone needs a remote; a project without one is treated as a plain folder. */
   hasGitRemote: boolean;
 }
 

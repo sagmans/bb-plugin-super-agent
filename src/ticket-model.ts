@@ -140,8 +140,10 @@ function collectStoredIssues(record: Record<string, unknown>): string[] {
 
 /**
  * Migrates older stored tickets without losing data: copies legacy `brief`
- * into `request`, promotes singular `issue` into `issues[]`, and drops any
- * malformed stored identifier so one bad field never costs the user every ticket.
+ * into `request`, promotes singular `issue` into `issues[]`, renames the
+ * `useWorktree` of the time when a git ticket ran in a bb worktree, and drops
+ * any malformed stored identifier so one bad field never costs the user every
+ * ticket.
  */
 function migrateTicket(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null) {
@@ -156,6 +158,9 @@ function migrateTicket(raw: unknown): unknown {
   };
   if (!("request" in record) && "brief" in record) {
     migrated.request = record.brief;
+  }
+  if (!("ownClone" in record) && "useWorktree" in record) {
+    migrated.ownClone = record.useWorktree;
   }
   return migrated;
 }
@@ -188,7 +193,11 @@ const ticketFieldsSchema = z.object({
   projectId: z.string(),
   projectName: z.string(),
   createdProject: z.boolean(),
-  useWorktree: z.boolean(),
+  /**
+   * True for a ticket on a git project: its worker runs in a clone made
+   * for this ticket, never in the project's own checkout.
+   */
+  ownClone: z.boolean(),
   /** Originating Super Agent thread that dispatched this ticket, or null for pre-upgrade tickets. */
   orchestratorThreadId: z.string().nullable().default(null),
   workerThreadId: z.string().nullable(),
@@ -278,7 +287,7 @@ type NewTicket = Pick<
   | "projectId"
   | "projectName"
   | "createdProject"
-  | "useWorktree"
+  | "ownClone"
   | "orchestratorThreadId"
 > & {
   /** Optional Linear issues attached or created before launching the worker. */

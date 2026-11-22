@@ -14,6 +14,7 @@ import { STATE_KV_KEY, THREAD_NOT_FOUND_CODE, TOOL_DISPATCH } from "../src/const
 import type { CreateLinearIssueInput, LinearBridge } from "../src/linear-bridge.ts";
 import type { CreateIssueDraft } from "../src/linear-sync.ts";
 import type { LinearIssueState } from "../src/ticket-model.ts";
+import type { CloneRequest, WorkerClones } from "../src/worker-clones.ts";
 import { type FakeThreadsOptions, fakeThreads, type Spawned } from "./smoke-race-threads.ts";
 import { isWorkerSpawn, PLUGIN_ID, type SpawnArgs } from "./smoke-support.ts";
 
@@ -27,6 +28,8 @@ const PERSONAL_PROJECT_ID = "proj_race_personal";
 const PROJECT_REMOTE = "https://example.invalid/race.git";
 const PROJECT_HOST_ID = "host_race";
 const PROJECT_PATH = "/race";
+/** Where the recording clones put a ticket's clone; no folder is ever made. */
+const CLONE_ROOT = "/.clones/race";
 const ONE_SLOT = 1;
 const SPARE_SLOTS = 3;
 const WORKER_FINAL_WORDS = "Finished the change and ran the tests.";
@@ -60,6 +63,12 @@ interface LinearCallLog {
   states: Map<string, LinearIssueState>;
 }
 
+/** Recorded clone calls, so a step can tell which ticket got a clone and which clone was checked for removal. */
+interface CloneCallLog {
+  ensured: CloneRequest[];
+  retired: string[];
+}
+
 interface RaceOptions extends FakeThreadsOptions {
   maxWorkers: number;
   workerLockWaitMs?: number;
@@ -72,6 +81,8 @@ interface RaceOptions extends FakeThreadsOptions {
   projectName?: string;
   extraProjects?: readonly ExtraProject[];
   linearBridge?: LinearBridge;
+  /** The project is a plain folder with no git remote, so its tickets get no clone. */
+  plainFolder?: boolean;
   /** Optional canned sequence of issue ids returned by the default recording bridge. */
   createdIssueIds?: readonly (string | null)[];
 }
@@ -87,6 +98,7 @@ interface DispatchFields {
 interface Race {
   harness: FakePluginHarness;
   linearCalls: LinearCallLog;
+  cloneCalls: CloneCallLog;
   workerSpawns: () => SpawnArgs[];
   orchestratorSpawns: () => SpawnArgs[];
   dispatch: (title: string, threadId?: string) => Promise<unknown>;
@@ -132,6 +144,24 @@ function recordingLinearBridge(createdIssueIds: readonly (string | null)[] = [])
   return { bridge, calls };
 }
 
+const clonePath = (ticketId: string) => `${CLONE_ROOT}/${ticketId}`;
+
+/** In-memory clones, so the fake hosts need no git, no network and no real folder. */
+function recordingClones(): { clones: WorkerClones; calls: CloneCallLog } {
+  const calls: CloneCallLog = { ensured: [], retired: [] };
+  const clones: WorkerClones = {
+    ensure: (request) => {
+      calls.ensured.push(request);
+      return Promise.resolve(clonePath(request.ticketId));
+    },
+    retire: ({ ticketId }) => {
+      calls.retired.push(ticketId);
+      return Promise.resolve({ kind: "removed", path: clonePath(ticketId), tips: [] });
+    },
+  };
+  return { clones, calls };
+}
+
 const workerId = (index: number) => `${WORKER_ID_PREFIX}${index}`;
 
 function threadGoneError(): Error {
@@ -150,12 +180,16 @@ const THREAD_HOST_CONFIG = {
   threadGoneError,
 };
 
-function buildProjects(projectName: string, extraProjects: readonly ExtraProject[]) {
+function buildProjects(
+  projectName: string,
+  extraProjects: readonly ExtraProject[],
+  plainFolder: boolean,
+) {
   const primary = {
     id: PROJECT_ID,
     name: projectName,
     kind: "standard",
-    gitRemoteUrl: PROJECT_REMOTE,
+    gitRemoteUrl: plainFolder ? null : PROJECT_REMOTE,
     sources: [{ type: "local_path", hostId: PROJECT_HOST_ID, path: PROJECT_PATH, isDefault: true }],
   };
   const extras = extraProjects.map((item) => ({
@@ -176,6 +210,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   const { primary, all } = buildProjects(
     options.projectName ?? PROJECT_NAME,
     options.extraProjects ?? [],
+    options.plainFolder ?? false,
   );
   const { bb, harness } = createFakePluginHost({
     pluginId: PLUGIN_ID,
@@ -191,6 +226,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   }
   const recorded = recordingLinearBridge(options.createdIssueIds);
   const linearBridge = options.linearBridge ?? recorded.bridge;
+  const cloned = recordingClones();
   await pluginWith({
     workerLockWaitMs: options.workerLockWaitMs,
     noticeRetryBaseMs: options.noticeRetryBaseMs ?? FAST_NOTICE_RETRY_MS,
@@ -198,6 +234,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
     contextCooldownMs: options.contextCooldownMs,
     archiveUndoGraceMs: options.archiveUndoGraceMs,
     linearBridge,
+    workerClones: cloned.clones,
   })(bb);
   await harness.callRpc("ensure_orchestrator", null);
   const dispatchRequest = (fields: DispatchFields, threadId = ORCHESTRATOR_ID) =>
@@ -207,6 +244,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   return {
     harness,
     linearCalls: recorded.calls,
+    cloneCalls: cloned.calls,
     workerSpawns: () => spawns().filter(isWorkerSpawn),
     orchestratorSpawns: () => spawns().filter((args) => !isWorkerSpawn(args)),
     dispatch: (title, threadId) => dispatchRequest({ title, request: `Do ${title}.` }, threadId),
@@ -216,7 +254,10 @@ async function startRace(options: RaceOptions): Promise<Race> {
 
 async function reload(race: Race): Promise<FakePluginHarness> {
   const { harness } = await race.harness.lifecycle.reload(
-    pluginWith({ linearBridge: recordingLinearBridge().bridge }),
+    pluginWith({
+      linearBridge: recordingLinearBridge().bridge,
+      workerClones: recordingClones().clones,
+    }),
   );
   liveHarnesses.add(harness);
   return harness;
@@ -239,6 +280,7 @@ type RaceSpawned = Spawned;
 
 export {
   ARCHIVED_LONG_AGO,
+  clonePath,
   disposeRaces,
   endTurn,
   FAILED_STATUS,

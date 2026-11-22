@@ -229,10 +229,22 @@ Delivery:
 - The project's own agent instructions decide how work is committed, branched, pushed and reviewed. Follow them.
 - Where they are silent, commit the work in this workspace and stop there. Do not merge, do not push to the default branch, and do not turn on auto-merge.
 - A code change is "ready" only when it is committed and the project's checks pass.
-- With state "ready", \`delivery\` is the one place where the user finds the result: a pull request URL, a branch name, a file path, or "this thread" when the user must read this conversation. Leave \`delivery\` out only when the summary is the whole result and you changed no files: the ticket then closes itself, and a worktree made for it may be removed.
+- With state "ready", \`delivery\` is the one place where the user finds the result: a pull request URL, a branch name, a file path, or "this thread" when the user must read this conversation. Leave \`delivery\` out only when the summary is the whole result and you changed no files: the ticket then closes itself. When a ticket closes, a clone made for it is removed unless it holds work that is not pushed.
 `.trim();
   return linear ? `${base}\n\n${LINEAR_RULES}` : base;
 }
+
+/**
+ * What a worker must know of a clone made for its ticket. A shallow clone
+ * with no installed packages surprises an agent that expects the user's
+ * checkout: it reads a short history as a broken repository, and a failed
+ * check as its own defect.
+ */
+const OWN_CLONE_NOTE = [
+  "You work in your own clone of the repository, made for this ticket, so other tickets cannot collide with your changes.",
+  "It is a shallow clone of the default branch (one commit of history) with no installed dependencies: install them as the project says, and run the project's hook setup if it has one.",
+  "Fetch, rebase and push work as usual. Get older history only when the task needs it, and only as far as needed (git fetch --deepen=<n>).",
+].join(" ");
 
 /**
  * The first prompt a worker sees: the user's request in their own words,
@@ -242,22 +254,13 @@ Delivery:
 function workerPrompt(
   ticket: Pick<
     Ticket,
-    | "id"
-    | "title"
-    | "request"
-    | "note"
-    | "projectName"
-    | "createdProject"
-    | "useWorktree"
-    | "issues"
+    "id" | "title" | "request" | "note" | "projectName" | "createdProject" | "ownClone" | "issues"
   >,
 ): string {
   const where = ticket.createdProject
     ? `This is a new, empty project named ${JSON.stringify(ticket.projectName)}, created for this ticket.`
     : `You work in the existing project ${JSON.stringify(ticket.projectName)}.`;
-  const workspace = ticket.useWorktree
-    ? ["You have your own git worktree, so other tickets cannot collide with your changes."]
-    : [];
+  const workspace = ticket.ownClone ? [OWN_CLONE_NOTE] : [];
   // Naming attached Linear issue(s) up front prevents both fresh and replacement
   // workers from searching redundantly or creating duplicate issues.
   const issue =

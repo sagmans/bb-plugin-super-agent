@@ -171,12 +171,58 @@ export const ROLE_ORCHESTRATOR = "orchestrator";
 export const ROLE_WORKER = "worker";
 
 /**
- * Worker workspace types bb accepts: a managed worktree isolates parallel
- * tickets on a git project; an unmanaged workspace runs in the folder of a
- * project with no git branch to branch from.
+ * The one worker workspace type the plugin asks bb for: a folder that bb
+ * runs in and does not manage. The plugin never asks for a bb managed
+ * worktree: a linked worktree shares `.git/config` with the main clone, so
+ * one bad git command in a worker changed the user's own checkout.
  */
-export const WORKSPACE_MANAGED_WORKTREE = "managed-worktree";
 export const WORKSPACE_UNMANAGED = "unmanaged";
+
+/**
+ * Worker clones. A ticket on a git project works in its own clone at
+ * `<folder of the main clone>/.clones/<repo>/<ticket id>/`. It sits beside
+ * the main clone so the user's path-scoped git identity and signing key
+ * apply there too.
+ */
+export const CLONES_DIRNAME = ".clones";
+/** History depth of a new clone: one commit, so a ticket starts fast on a large repository. */
+export const CLONE_DEPTH = 1;
+/** The remote that a worker clone copies from the main clone. */
+export const CLONE_REMOTE = "origin";
+/** Found on `PATH`, as for the user's own shell; no path is guessed. */
+export const GIT_BIN = "git";
+/** A clone talks to the network; a slow remote must not hold a worker slot forever. */
+export const GIT_CLONE_TIMEOUT_MS = 300_000;
+/** Every other git call reads or writes local files only. */
+export const GIT_LOCAL_TIMEOUT_MS = 30_000;
+export const GIT_MAX_BUFFER_BYTES = 1_048_576;
+/** The local config key that turns on a repository's own hooks. */
+export const GIT_HOOKS_PATH_KEY = "core.hooksPath";
+/** Stops git from waiting for a password on a terminal that the plugin does not have. */
+export const GIT_NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0" } as const;
+/**
+ * The variables that point git at a repository (`git rev-parse
+ * --local-env-vars`). The plugin's git calls never inherit them: a
+ * leaked `GIT_DIR` makes git change another repository than the folder it
+ * runs in. Variables for sign-in (`GIT_SSH_COMMAND`, `GIT_ASKPASS`) stay.
+ */
+export const GIT_REPOSITORY_ENV_KEYS = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_DIR",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_SHALLOW_FILE",
+  "GIT_WORK_TREE",
+] as const;
 
 /**
  * bb's mention syntax for a thread. bb renders it as a project-aware link,
@@ -582,5 +628,5 @@ export const RETRY_REASON = "Tried again from the Super Agent";
  * that is still restoring does not make the next caller give up.
  */
 export const WORKER_LOCK_WAIT_MS = 120_000;
-/** How long a resume waits for bb to restore the worktree of an archived worker. */
+/** How long a resume waits for bb to restore the workspace of an archived worker. */
 export const WORKSPACE_RESTORE_TIMEOUT_MS = 60_000;

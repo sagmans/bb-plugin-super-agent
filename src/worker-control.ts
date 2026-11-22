@@ -24,7 +24,8 @@ import { type Claim, canRetry } from "./ticket-claims.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
-import { releaseWorker, reviveWorker } from "./workers.ts";
+import type { WorkerClones } from "./worker-clones.ts";
+import { releaseWorker, retireClone, reviveWorker } from "./workers.ts";
 
 /** Sets a claimed worker to work: the user's words, a retry message, or a rerun of its failed turn. */
 type Send = (workerThreadId: string) => Promise<unknown>;
@@ -38,15 +39,18 @@ type Send = (workerThreadId: string) => Promise<unknown>;
 class WorkerControl {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
+  /** Makes and removes the clones of tickets on git projects. */
+  private readonly clones: WorkerClones;
   /** One lock per ticket id; see the file comment. */
   private readonly lock: KeyedLock;
   /** Woken workers whose message is not sent yet; see `isWaking`. */
   private readonly waking = new Set<string>();
 
   /** `lockWaitMs`: how long one operation of a ticket waits for the one before it. */
-  constructor(bb: BbPluginApi, store: TicketStore, lockWaitMs: number) {
+  constructor(bb: BbPluginApi, store: TicketStore, clones: WorkerClones, lockWaitMs: number) {
     this.bb = bb;
     this.store = store;
+    this.clones = clones;
     this.lock = new KeyedLock(lockWaitMs);
   }
 
@@ -277,7 +281,7 @@ class WorkerControl {
     }
     let revived: boolean;
     try {
-      revived = await reviveWorker(this.bb, ticket.workerThreadId, ticket.id);
+      revived = await reviveWorker(this.bb, this.clones, ticket, ticket.workerThreadId);
     } catch (cause) {
       // The wake may have unarchived the worker before it failed.
       await this.releaseClosedWorker(ticket.id);
@@ -319,16 +323,22 @@ class WorkerControl {
   }
 
   /**
-   * A closed ticket holds no agent process: its worker, if it still has
-   * one, is released. The ticket is read now, never taken from an earlier
-   * snapshot, so a ticket the user resumed meanwhile keeps its worker.
-   * Call it only inside the ticket's lock.
+   * A closed ticket holds no agent process and no clone it does not
+   * need: its worker, if it still has one, is released, and then its
+   * clone is removed when nothing in it is unpushed. The ticket is read
+   * now, never taken from an earlier snapshot, so a ticket the user
+   * resumed meanwhile keeps its worker and its clone. Call it only inside
+   * the ticket's lock: a resume makes the clone again under the same lock.
    */
   private async releaseClosedWorker(ticketId: string): Promise<void> {
     const ticket = this.store.ticket(ticketId);
-    if (ticket !== undefined && !isOpen(ticket) && ticket.workerThreadId !== null) {
+    if (ticket === undefined || isOpen(ticket)) {
+      return;
+    }
+    if (ticket.workerThreadId !== null) {
       await releaseWorker(this.bb, ticket.workerThreadId, ticket.id);
     }
+    await retireClone(this.bb, this.clones, ticket);
   }
 
   /**

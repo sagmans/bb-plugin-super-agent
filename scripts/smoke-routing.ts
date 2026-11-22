@@ -197,6 +197,11 @@ async function ticketFromEarlierVersionStillRuns(): Promise<void> {
   assert.equal(isToolError(retried), false, textOf(retried));
   const prompt = race.workerSpawns()[0]?.prompt ?? "";
   assert.ok(prompt.includes(STORED_BRIEF), "the stored task text was lost in the upgrade");
+  assert.deepEqual(
+    race.cloneCalls.ensured.map(({ ticketId }) => ticketId),
+    [FIRST_TICKET_ID],
+    "a ticket stored for a worktree did not get a clone",
+  );
 }
 
 const ROUTING: Step[] = [

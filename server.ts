@@ -24,6 +24,7 @@ import { defineSettings, settingReaders } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
+import { gitWorkerClones, type WorkerClones } from "./src/worker-clones.ts";
 import { profileForLog } from "./src/worker-profile.ts";
 
 /**
@@ -111,6 +112,8 @@ interface PluginOptions {
   archiveUndoGraceMs?: number;
   /** Override for Linear CLI calls so smoke scenarios stay offline and deterministic. */
   linearBridge?: LinearBridge;
+  /** Override for ticket clones, so smoke scenarios with a fake bb need no git and no network. */
+  workerClones?: WorkerClones;
 }
 
 function watchSettings(
@@ -166,6 +169,7 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     workerProfile: readers.workerProfile,
     linearTracking: readers.tools.linearTracking,
     linearBridge: options.linearBridge ?? new CliLinearBridge(bb.log),
+    workerClones: options.workerClones ?? gitWorkerClones(bb.sdk),
     workerLockWaitMs: options.workerLockWaitMs ?? WORKER_LOCK_WAIT_MS,
     archiveUndoGraceMs: options.archiveUndoGraceMs ?? ARCHIVE_UNDO_GRACE_MS,
   });
