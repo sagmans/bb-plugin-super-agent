@@ -12,8 +12,10 @@ import {
   LINEAR_STATE_NAME_MAX_LENGTH,
   LINEAR_STATE_TYPE_MAX_LENGTH,
   MAX_ISSUES_PER_TICKET,
+  MAX_RELATED_THREADS_PER_TICKET,
   NOTICE_EXCERPT_LENGTH,
   NOTICE_KEY_BYTES,
+  THREAD_ID_PATTERN,
 } from "./constants.ts";
 import { sessionSchema } from "./session-model.ts";
 import { migrateState } from "./state-migration.ts";
@@ -76,23 +78,24 @@ const REPORT_STAGE = {
 } as const satisfies Record<ReportState, TicketStage>;
 
 /**
- * Keeps only well-formed Linear identifiers, deduplicated in order and capped
- * so storage, worker prompts, and UI chips stay bounded.
+ * Keeps only well-formed ids, trimmed, deduplicated in order, and
+ * capped, so storage, prompts and UI chips stay bounded.
+ * Linear issues and related threads share it.
  */
-function normalizeIssues(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const clean: string[] = [];
+function normalizeIds(values: readonly string[], pattern: RegExp, max: number): string[] {
+  const clean = new Set<string>();
   for (const raw of values) {
-    const trimmed = raw.trim();
-    if (ISSUE_ID_PATTERN.test(trimmed) && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      clean.push(trimmed);
-      if (clean.length >= MAX_ISSUES_PER_TICKET) {
-        break;
-      }
+    const id = raw.trim();
+    if (pattern.test(id)) {
+      clean.add(id);
     }
   }
-  return clean;
+  return [...clean].slice(0, max);
+}
+
+/** Keeps only well-formed Linear identifiers; see `normalizeIds`. */
+function normalizeIssues(values: readonly string[]): string[] {
+  return normalizeIds(values, ISSUE_ID_PATTERN, MAX_ISSUES_PER_TICKET);
 }
 
 /** Appends newly discovered issue ids onto existing ones without dropping earlier links. */
@@ -209,6 +212,19 @@ const ticketFieldsSchema = z.object({
    */
   issues: z.array(z.string().regex(ISSUE_ID_PATTERN)).max(MAX_ISSUES_PER_TICKET).default([]),
   /**
+   * Threads the worker started for this ticket that bb does not tie to the
+   * worker, such as a thread for another Linear issue, as its reports named
+   * them. bb archives the worker's children, nested and hidden ones and the
+   * threads whose lifecycle it owns together with the worker; these it
+   * cannot find, so the release archives them (see `related-threads.ts`).
+   * A malformed stored list is dropped, never the ticket.
+   */
+  relatedThreads: z
+    .array(z.string().regex(THREAD_ID_PATTERN))
+    .max(MAX_RELATED_THREADS_PER_TICKET)
+    .default([])
+    .catch([]),
+  /**
    * Set by the report that will close the ticket, or by the close itself,
    * and cleared whenever work starts again. It has a meaning only while the
    * stage is `done`. A ticket closed by an earlier plugin version has none.
@@ -302,6 +318,7 @@ export {
   type LinearIssueState,
   mergeIssues,
   type NewTicket,
+  normalizeIds,
   normalizeIssues,
   PERSON_STAGES,
   type PluginState,

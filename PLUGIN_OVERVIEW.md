@@ -56,8 +56,12 @@ inbox. Archived Super Agent threads stay quiet until restored manually or
 woken by a follow-up message. When the last open ticket of a thread closes,
 the plugin asks that thread to check its chat: it archives itself when
 nothing else is pending and asks you when it cannot tell. A thread with an
-open ticket never archives itself. Answering a worker from the inbox goes straight
-to the worker thread without spending a router turn.
+open ticket never archives itself. When a ticket closes, its worker is
+archived together with every thread it started: bb takes the worker's child,
+nested, hidden and lifecycle-owned threads along, and the plugin archives the
+unlinked threads that the worker named in its reports, such as a thread for
+another issue, once they are done and read. Answering a worker from the inbox
+goes straight to the worker thread without spending a router turn.
 
 A limit (`8` by default) controls concurrent workers while extra tickets wait
 in a queue. Permission ceilings (`auto` for workers, `accept-edits` for Super

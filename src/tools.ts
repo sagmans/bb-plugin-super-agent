@@ -18,9 +18,11 @@ import {
   MAX_PROJECT_QUERY_LENGTH,
   MAX_PROJECTS_LISTED,
   MAX_QUESTION_LENGTH,
+  MAX_RELATED_THREADS_PER_TICKET,
   MAX_SUMMARY_LENGTH,
   ORCHESTRATOR_TOOLS,
   ROLE_WORKER,
+  THREAD_ID_PATTERN,
   TICKET_ID_PATTERN,
   TOOL_ARCHIVE_SELF,
   TOOL_PROJECTS,
@@ -122,20 +124,24 @@ const reportParameters = z.object({
   issue: issueIdSchema
     .optional()
     // Every worker sees this field, also with the tracking off, so it says when to fill it.
-    .describe("Primary tracker issue id. Leave out unless your instructions ask for it."),
+    .describe("Primary issue id; only if your instructions ask."),
   issues: issuesListSchema.optional().describe("Every Linear issue id of this ticket."),
+  threads: z
+    .array(z.string().trim().regex(THREAD_ID_PATTERN))
+    .max(MAX_RELATED_THREADS_PER_TICKET)
+    // The worker rules say when to fill it; a description here would push the tool past the advertised budget.
+    .optional(),
 });
 
 function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgentToolSelection {
   return registerAdvertisedTool(bb, {
     name: TOOL_REPORT,
-    description:
-      "Report this ticket's state to the Super Agent. Call it once before you end each turn.",
+    description: "Report this ticket's state to the Super Agent once before each turn ends.",
     presentation: {
       label: { pending: "Reporting to Super Agent", completed: "Reported to Super Agent" },
     },
     parameters: reportParameters,
-    async execute({ state, summary, question, delivery, issue, issues }, { threadId }) {
+    async execute({ state, summary, question, delivery, issue, issues, threads }, { threadId }) {
       const ticket = store.openTicketByWorker(threadId);
       if (ticket === undefined) {
         return refuse("Only the worker of an open Super Agent ticket may report.");
@@ -150,6 +156,7 @@ function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgent
         question: question ?? null,
         delivery: delivery ?? null,
         issues: reportedIssues,
+        threads: threads ?? [],
       });
       if (recorded === undefined) {
         return refuse("The ticket was closed before the report was saved. End your turn.");

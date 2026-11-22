@@ -332,6 +332,15 @@ class WorkerControl {
   }
 
   /**
+   * Whether an operation on the ticket runs or waits now, such as a
+   * resume that wakes its worker before the ticket reopens.
+   * `RelatedThreads` leaves the threads of such a ticket for a later look.
+   */
+  isBusy(ticketId: string): boolean {
+    return this.lock.isHeld(ticketId);
+  }
+
+  /**
    * A send found the worker deleted. A ticket that waits on the user gets
    * no status lookup, so this may be the first sign of it. The tool error
    * already tells the orchestrator, so no notice is sent as well. The

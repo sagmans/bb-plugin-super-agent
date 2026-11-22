@@ -53,6 +53,7 @@ import {
   claimNext,
   closeTicket,
   failTicket,
+  forgetRelatedThread,
   holdAccept,
   isOpen,
   isSettling,
@@ -301,6 +302,11 @@ class TicketStore {
       (ticket) => failTicket(ticket, summary),
     );
     return changed?.ticket;
+  }
+
+  /** See `forgetRelatedThread` in ticket-transitions.ts. */
+  forgetRelatedThread(threadId: string): Promise<void> {
+    return this.mutate((state) => forgetRelatedThread(state, threadId));
   }
 
   /** Undefined: the ticket closed before the report arrived. */

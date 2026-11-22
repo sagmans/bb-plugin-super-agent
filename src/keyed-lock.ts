@@ -44,6 +44,11 @@ class KeyedLock {
     }
   }
 
+  /** Whether an operation on `key` runs or waits now. */
+  isHeld(key: string): boolean {
+    return this.tails.has(key);
+  }
+
   /**
    * Removes the entry of `key` once `tail` has ended and nothing was queued
    * after it. It must wait for the tail, not for the caller: a caller that

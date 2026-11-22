@@ -223,6 +223,7 @@ ${states}
 - Report honestly. Never call a failure a success.
 - Summary: the outcome first, then the evidence (what you ran and what it showed). Keep it short. The user reads only it.
 - New messages in this thread come from the user through the Super Agent. Treat them as part of this ticket.
+- Threads you start under this one (\`--parent-self\`, \`--lifecycle-owner-thread\`) are archived with it when the ticket closes. Put the id of every other thread you start for this ticket, such as a thread for another issue, in \`threads\` of your next report. A close archives such a thread only once it is done and its result was read.
 
 Delivery:
 - The project's own agent instructions decide how work is committed, branched, pushed and reviewed. Follow them.

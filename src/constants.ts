@@ -269,6 +269,14 @@ export const THREAD_ID_EXAMPLE = "thr_1";
 export const THREAD_QUEUED_TEXT = "Worker thread: none yet";
 /** Maximum Linear issues attached to one ticket so storage, prompts, and UI chips stay bounded. */
 export const MAX_ISSUES_PER_TICKET = 10;
+/**
+ * Maximum threads a worker may name as started for its ticket outside its
+ * own thread tree (see `Ticket.relatedThreads`). It bounds storage and the
+ * archive calls one close makes.
+ */
+export const MAX_RELATED_THREADS_PER_TICKET = 20;
+/** Most thread ids bb takes in one `threadIds` lookup. */
+export const MAX_THREAD_IDS_PER_LOOKUP = 200;
 /** Team key form accepted when creating a Linear issue explicitly (e.g. `ASG`). */
 export const LINEAR_TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/u;
 /** Extracts the created Linear identifier from `bb linear create` output. */

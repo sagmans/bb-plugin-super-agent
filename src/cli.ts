@@ -103,6 +103,10 @@ function formatTicketLines(ticket: Ticket): string[] {
     ["Issues", issuesValue],
     ["Session", ticket.orchestratorThreadId],
     ["Worker", ticket.workerThreadId],
+    [
+      "Related threads",
+      ticket.relatedThreads.length === 0 ? null : ticket.relatedThreads.join(", "),
+    ],
     ["Delivery", ticket.delivery],
     ["Question", ticket.question],
     ["Summary", ticket.summary],

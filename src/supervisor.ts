@@ -32,6 +32,7 @@ import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
 import type { ResolvedProject } from "./projects.ts";
+import { RelatedThreads } from "./related-threads.ts";
 import { type CloseResult, unfinishedForWorker } from "./ticket-format.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
@@ -61,6 +62,7 @@ class Supervisor {
   private readonly linear: LinearSync;
   private readonly control: WorkerControl;
   private readonly archived: ArchivedWorkers;
+  private readonly related: RelatedThreads;
 
   constructor(
     bb: BbPluginApi,
@@ -74,6 +76,7 @@ class Supervisor {
     this.settings = settings;
     this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
     this.control = new WorkerControl(bb, store, settings.workerLockWaitMs);
+    this.related = new RelatedThreads(bb, store, this.control);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
       onClosed: async (ticketId) => {
@@ -138,6 +141,13 @@ class Supervisor {
     if (recorded === undefined) {
       return;
     }
+    const untracked = report.threads.filter((id) => !recorded.relatedThreads.includes(id));
+    if (untracked.length > 0) {
+      // Over the cap, or the worker's own thread: such a thread is never archived by the close.
+      this.bb.log.warn(
+        withFields("related threads not tracked", { ticketId: recorded.id, threadId, untracked }),
+      );
+    }
     await this.linear.syncReported(threadId, previous.issues, recorded.issues);
     return recorded;
   }
@@ -200,6 +210,11 @@ class Supervisor {
     return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
   }
 
+  /** Any thread ended its turn: a related thread of a closed ticket may be done now. */
+  onThreadIdle(): Promise<void> {
+    return this.related.recheck();
+  }
+
   /** A worker ended its turn: settle the stage, free the slot immediately, and queue the notice. */
   async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
     if (this.control.isWaking(threadId)) {
@@ -222,7 +237,7 @@ class Supervisor {
     await Promise.all([
       this.drainQueue(),
       unlink,
-      notify.then(() => this.control.releaseIfClosed(settled.ticket.id)),
+      notify.then(() => this.releaseClosed(settled.ticket.id)),
     ]);
   }
 
@@ -269,6 +284,9 @@ class Supervisor {
       ...this.store.unsettledAccepts().map((ticket) => this.finishAccepted(ticket)),
     ]);
     await this.drainQueue();
+    // A related thread may have finished while the plugin was not loaded.
+    // Last, so queued tickets never wait for its bb calls.
+    await this.related.recheck();
   }
 
   private async thenDrain(ticketId: string, operation: () => Promise<Ticket>): Promise<Ticket> {
@@ -351,7 +369,18 @@ class Supervisor {
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {
-    await Promise.all([this.control.releaseIfClosed(ticketId), this.drainQueue()]);
+    await Promise.all([this.releaseClosed(ticketId), this.drainQueue()]);
+  }
+
+  /**
+   * Releases a closed ticket's worker, then, outside the ticket's lock,
+   * starts a look at the threads its worker named. The look is not
+   * awaited: it makes bb calls for every waiting thread and never rejects.
+   */
+  private async releaseClosed(ticketId: string): Promise<void> {
+    await this.control.releaseIfClosed(ticketId);
+    // It never rejects; the catch only keeps the promise from floating.
+    this.related.recheck().catch(() => undefined);
   }
 
   private async reconcileWorker(threadId: string): Promise<void> {

@@ -30,11 +30,15 @@ Linear issue identifier (`ASG-123`):
 ```sh
 bb super-agent status                              # sessions, workers, notice mode, tickets
 bb super-agent status --json                       # full inbox and session snapshot as JSON
-bb super-agent show ASG-123                        # full ticket details by Linear issue or T-n
+bb super-agent show ASG-123                        # full ticket details and related threads
 bb super-agent show T-12 --json
 bb super-agent close ASG-123                       # accept ready work or stop an open ticket
 bb super-agent retry ASG-123                       # retry a failed or blocked ticket
 ```
+
+Closing a ticket archives its worker with all its child threads (reviews,
+audits, nested and hidden ones). Unlinked threads the worker named in its
+reports are archived too, once they are done and read.
 
 ## Maintain Router Context
 

@@ -172,6 +172,27 @@ A worker is a regular thread of its project:
   as with **Close T-n**. The close waits 30 seconds, the time in which bb
   lets you undo an archive: with **Undo**, the thread comes back with its
   ticket and its turn. A later message about a closed ticket resumes it.
+- When a ticket closes, its finished side threads are cleared with the
+  worker:
+  - bb archives the worker's whole thread tree with it: child threads
+    such as review and audit threads, nested and hidden ones, and threads
+    whose lifecycle the worker owns.
+  - A thread that the worker starts with no link, such as a thread for
+    another Linear issue, the worker names in its report (`threads`).
+    The ticket tracks it (`bb super-agent show` lists it), and the close
+    archives it with its own tree.
+  - Such a thread is archived only when it is done: its latest result was
+    read, nothing waits on you or in its queue, and every thread its
+    archive would take along (children and threads whose lifecycle it
+    owns) is idle and waits on nothing. A thread that is not done at the
+    close is looked at again after each turn end in bb and when the plugin
+    loads. A failed thread, or one with a failed thread below it, stays in
+    view.
+  - A thread older than the ticket, a Super Agent thread, and a thread an
+    open ticket still uses are never archived. A ticket that is resumed
+    before its thread is archived keeps tracking the thread, and its next
+    close archives it. Each thread is archived once: if you restore it,
+    it stays.
 
 ## Settings
 

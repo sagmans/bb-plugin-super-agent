@@ -7,11 +7,18 @@
  * stored.
  */
 
-import { MAX_CLOSED_TICKETS_KEPT, NO_FINAL_MESSAGE, TICKET_ID_PREFIX } from "./constants.ts";
+import {
+  MAX_CLOSED_TICKETS_KEPT,
+  MAX_RELATED_THREADS_PER_TICKET,
+  NO_FINAL_MESSAGE,
+  THREAD_ID_PATTERN,
+  TICKET_ID_PREFIX,
+} from "./constants.ts";
 import {
   excerpt,
   mergeIssues,
   type NewTicket,
+  normalizeIds,
   normalizeIssues,
   type PluginState,
   REPORT_STAGE,
@@ -34,6 +41,8 @@ interface Report {
   delivery: string | null;
   /** Tracker issues the worker named in this report; empty when it named none. */
   issues: readonly string[];
+  /** Threads outside its own tree the worker started for the ticket; see `Ticket.relatedThreads`. */
+  threads: readonly string[];
 }
 
 /**
@@ -76,6 +85,7 @@ function addTicket(state: PluginState, fields: NewTicket): Ticket {
     delivery: null,
     issue: issues[0] ?? null,
     issues,
+    relatedThreads: [],
     outcome: null,
     pendingStage: null,
     keepOpen: false,
@@ -170,6 +180,31 @@ const KEPT_OPEN_STAGE = "ready";
 const mustStayOpen = (ticket: Ticket, report: Report) =>
   ticket.keepOpen || (ticket.acceptPending && report.state === "ready");
 
+/**
+ * Adds newly named related threads to the ones a ticket already tracks,
+ * oldest first, so a later report never drops an earlier one; the
+ * worker's own thread is never its own related thread.
+ */
+const mergeRelatedThreads = (ticket: Ticket, incoming: readonly string[]): string[] =>
+  normalizeIds(
+    [...ticket.relatedThreads, ...incoming].filter((id) => id.trim() !== ticket.workerThreadId),
+    THREAD_ID_PATTERN,
+    MAX_RELATED_THREADS_PER_TICKET,
+  );
+
+/**
+ * A related thread was archived, or can never be: every closed ticket
+ * forgets it, so it is archived at most once and a thread the user
+ * brings back stays. Open tickets keep theirs for their own close.
+ */
+function forgetRelatedThread(state: PluginState, threadId: string): void {
+  for (const ticket of state.tickets) {
+    if (!isOpen(ticket)) {
+      ticket.relatedThreads = ticket.relatedThreads.filter((id) => id !== threadId);
+    }
+  }
+}
+
 /** Stores a report; the stage it asks for applies only when the turn ends. */
 function recordReport(ticket: Ticket, report: Report): void {
   const closing = closingOutcome(report);
@@ -182,6 +217,7 @@ function recordReport(ticket: Ticket, report: Report): void {
   const mergedIssues = mergeIssues(ticket.issues, report.issues);
   ticket.issues = mergedIssues;
   ticket.issue = mergedIssues[0] ?? null;
+  ticket.relatedThreads = mergeRelatedThreads(ticket, report.threads);
   ticket.outcome = outcome;
   // The outcome decides: every report that closes its ticket has one, so
   // `REPORT_STAGE` applies only to a report that never closes.
@@ -315,6 +351,7 @@ export {
   claimNext,
   closeTicket,
   failTicket,
+  forgetRelatedThread,
   hasCurrentResult,
   hasFreeSlot,
   holdAccept,

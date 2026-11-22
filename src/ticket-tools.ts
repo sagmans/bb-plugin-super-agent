@@ -147,12 +147,17 @@ function formatTicketDetail(ticket: Ticket, key: string): string {
     ticket.issues.length === 0
       ? asData(null, key)
       : ticket.issues.map((id) => asData(id, key)).join(", ");
+  const relatedValue =
+    ticket.relatedThreads.length === 0
+      ? asData(null, key)
+      : ticket.relatedThreads.map((id) => asData(id, key)).join(", ");
   const lines = [
     `${ticketLabel(ticket)} [${ticket.stage}${outcome}]`,
     `Title: ${asData(ticket.title, key)}`,
     `Project: ${asData(ticket.projectName, key)}`,
     `Issues: ${issuesValue}`,
     `Worker thread: ${workerThreadRef(ticket, key) ?? asData(null, key)}`,
+    `Related threads: ${relatedValue}`,
     `Delivery: ${asData(ticket.delivery, key)}`,
     `Question: ${asData(ticket.question, key)}`,
     `Summary: ${asData(ticket.summary, key)}`,

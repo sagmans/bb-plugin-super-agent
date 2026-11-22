@@ -70,6 +70,7 @@ function registerLifecycleEvents(
       await Promise.all([
         supervisor.onWorkerIdle(thread.id, lastAssistantText),
         orchestrator.onIdle(thread.id),
+        supervisor.onThreadIdle(),
       ]);
     }),
   );
