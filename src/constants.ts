@@ -198,6 +198,10 @@ export const GIT_LOCAL_TIMEOUT_MS = 30_000;
 export const GIT_MAX_BUFFER_BYTES = 1_048_576;
 /** The local config key that turns on a repository's own hooks. */
 export const GIT_HOOKS_PATH_KEY = "core.hooksPath";
+/** The file mode that git gives a submodule in the index. */
+export const GIT_SUBMODULE_MODE = "160000";
+/** Where a clone keeps the repositories of its submodules, inside `.git`. */
+export const GIT_SUBMODULES_DIR = ".git/modules";
 /** git's exit code for a config key that is not set. */
 export const GIT_CONFIG_UNSET_EXIT = 1;
 /**

@@ -25,6 +25,8 @@ import {
   GIT_CONFIG_UNSET_EXIT,
   GIT_HOOKS_PATH_KEY,
   GIT_INERT_CONFIG_KEYS,
+  GIT_SUBMODULE_MODE,
+  GIT_SUBMODULES_DIR,
   TICKET_ID_PATTERN,
 } from "./constants.ts";
 import { WorkerCloneError } from "./worker-clone-error.ts";
@@ -99,13 +101,16 @@ function isRepoRelative(hooksPath: string): boolean {
   );
 }
 
+/** git's own words for a failure, which the user needs to repair it (an expired sign-in, no network). */
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 /** The main clone's remote; the ticket's clone must come from the same place. */
 async function originOf(mainPath: string): Promise<string> {
   try {
     return await git(mainPath, ["remote", "get-url", CLONE_REMOTE]);
   } catch (cause) {
     throw new WorkerCloneError(
-      `Cannot read the ${CLONE_REMOTE} remote of ${mainPath} on the bb server machine. A ticket on a git project needs the project's folder there.`,
+      `Cannot read the ${CLONE_REMOTE} remote of ${mainPath} on the bb server machine. A ticket on a git project needs the project's folder there. ${messageOf(cause)}`,
       { cause },
     );
   }
@@ -139,9 +144,10 @@ async function create(root: string, path: string, origin: string) {
       { timeoutMs: GIT_CLONE_TIMEOUT_MS },
     );
   } catch (cause) {
-    throw new WorkerCloneError(`Cannot clone ${withoutCredentials(origin)} into ${path}.`, {
-      cause,
-    });
+    throw new WorkerCloneError(
+      `Cannot clone ${withoutCredentials(origin)} into ${path}. ${messageOf(cause)}`,
+      { cause },
+    );
   }
 }
 
@@ -204,6 +210,20 @@ async function unknownSettings(path: string): Promise<string[]> {
 }
 
 /**
+ * Whether the clone holds a submodule. A submodule is a second repository
+ * with settings and commits of its own, so neither the settings check nor
+ * the unpushed-work check of the clone covers it. Reading the index and
+ * one folder runs nothing.
+ */
+async function hasSubmodules(path: string): Promise<boolean> {
+  if (await isPresent(join(path, GIT_SUBMODULES_DIR))) {
+    return true;
+  }
+  const entries = await gitInClone(path, ["ls-files", "--stage"]);
+  return entries.split("\n").some((entry) => entry.startsWith(`${GIT_SUBMODULE_MODE} `));
+}
+
+/**
  * Everything that a delete would lose. The remote is not asked: a push
  * moves the clone's own remote-tracking refs, so they already say what
  * the remote has. A clone that the plugin cannot read safely is kept.
@@ -222,11 +242,23 @@ async function reasonsToKeep(root: string, path: string): Promise<string[]> {
   if (unknown.length > 0) {
     return [`git settings that the plugin does not read past: ${unknown.join(", ")}`];
   }
+  if (await hasSubmodules(path)) {
+    return ["submodules, which the plugin does not read"];
+  }
   const [changes, stashes, unpushed] = await Promise.all([
-    gitInClone(path, ["status", "--porcelain"]),
+    // No submodule is left here; the option keeps git out of one that appears meanwhile.
+    gitInClone(path, ["status", "--porcelain", "--ignore-submodules=all"]),
     // The ref, not `git stash list`: that is `git log`, which can run a signature program.
     gitInClone(path, ["for-each-ref", "refs/stash"]),
-    gitInClone(path, ["rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes"]),
+    gitInClone(path, [
+      "rev-list",
+      "--max-count=1",
+      "HEAD",
+      "--branches",
+      "--tags",
+      "--not",
+      "--remotes",
+    ]),
   ]);
   return [
     ...(changes === "" ? [] : ["uncommitted or untracked files"]),

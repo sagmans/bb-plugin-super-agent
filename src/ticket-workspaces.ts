@@ -2,9 +2,8 @@
  * Where the worker of a ticket runs, from the first start to the close.
  * One owner for the whole life of that folder, so the rule "a ticket on a
  * git project works in its own clone, any other ticket in the project's
- * folder" is written once: `place` before a worker starts or wakes,
- * `holds` to tell a worker that still runs somewhere else, and `release`
- * when the ticket has closed.
+ * folder" is written once: `place` before a worker starts, `reopen`
+ * before one wakes, and `release` when the ticket has closed.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -17,6 +16,9 @@ import type { WorkerClones } from "./worker-clones.ts";
 
 /** The ticket fields that decide where its worker runs. */
 type Placed = Pick<Ticket, "id" | "projectId" | "ownClone">;
+
+/** The bb environment of a worker, as `place` builds it. */
+type Placement = Awaited<ReturnType<TicketWorkspaces["place"]>>;
 
 class TicketWorkspaces {
   private readonly bb: BbPluginApi;
@@ -55,18 +57,22 @@ class TicketWorkspaces {
   }
 
   /**
-   * Whether a worker thread runs in the folder that `place` gave. bb
-   * knows the folder of every thread, so this is read, not guessed: a
-   * worker that an earlier plugin version started in a bb worktree is
-   * told apart from one in the ticket's clone, whatever state bb left
-   * that worktree in.
+   * Makes the ticket's folder ready for a worker that wakes, and tells
+   * whether that worker runs in it. Only a ticket with its own clone can
+   * have a worker somewhere else: one that an earlier plugin version
+   * started in a bb worktree. bb knows the folder of every thread, so
+   * this is read, not guessed, whatever state bb left that worktree in.
    */
-  async holds(environmentId: string | null, path: string): Promise<boolean> {
+  async reopen(ticket: Placed, environmentId: string | null): Promise<boolean> {
+    if (!ticket.ownClone) {
+      return true;
+    }
+    const { workspace } = await this.place(ticket);
     if (environmentId === null) {
       return false;
     }
     const environment = await this.bb.sdk.environments.get({ environmentId });
-    return environment.path === path;
+    return environment.path === workspace.path;
   }
 
   /**
@@ -109,4 +115,4 @@ class TicketWorkspaces {
   }
 }
 
-export { type Placed, TicketWorkspaces };
+export { type Placed, type Placement, TicketWorkspaces };

@@ -47,6 +47,9 @@ const COMMAND_SETTING = "core.fsmonitor";
 /** The file that the planted command makes, when git runs it. */
 const COMMAND_MARKER = "ran-by-git";
 const UNSAFE_TICKET_ID = "../escape";
+const SUBMODULE = "sub";
+/** A filter makes git run a command for each file it reads; here it sits in the submodule's own settings. */
+const SUBMODULE_FILTER = "planted";
 
 async function cloneIsShallowWithOriginAndHooks(): Promise<void> {
   const sandbox = makeSandbox();
@@ -171,6 +174,58 @@ async function cloneSettingsRunNoCommandAtTheClose(): Promise<void> {
   assert.equal(existsSync(marker), false, "the reuse ran a command from the clone's settings");
 }
 
+/**
+ * A submodule is a repository of its own inside the clone: its settings
+ * can name a command, and its commits can be unpushed while the clone's
+ * are pushed. The plugin reads neither, so such a clone stays, and the
+ * check runs no command of the submodule.
+ */
+async function cloneWithSubmoduleStaysUnread(): Promise<void> {
+  const sandbox = makeSandbox();
+  const path = await ensure(sandbox, TICKET_A);
+  const marker = join(sandbox.top, COMMAND_MARKER);
+  run(
+    path,
+    "-c",
+    "protocol.file.allow=always",
+    "submodule",
+    "--quiet",
+    "add",
+    sandbox.origin,
+    SUBMODULE,
+  );
+  run(path, "commit", "--quiet", "-m", "add submodule");
+  run(path, "push", "--quiet", "origin", `HEAD:${BRANCH}`);
+  // The clone's own settings look plain again, so only the submodule check can keep it.
+  run(path, "config", "--local", "--remove-section", `submodule.${SUBMODULE}`);
+  const inner = join(path, SUBMODULE);
+  commitFile(inner, "only-in-the-submodule.txt");
+  // Set after the commit, so only a later git that reads the changed file can run it.
+  run(inner, "config", "--local", `filter.${SUBMODULE_FILTER}.clean`, `touch ${marker}`);
+  writeFileSync(join(inner, ".gitattributes"), `* filter=${SUBMODULE_FILTER}\n`);
+  writeFileSync(join(inner, "only-in-the-submodule.txt"), "changed\n");
+  const retired = await retire(sandbox, TICKET_A);
+  assert.equal(retired.kind, "kept", JSON.stringify(retired));
+  assert.ok(JSON.stringify(retired).includes("submodules"), JSON.stringify(retired));
+  assert.equal(existsSync(marker), false, "the plugin ran a command from the submodule's settings");
+  assert.ok(
+    existsSync(join(inner, "only-in-the-submodule.txt")),
+    "unpushed submodule work was removed",
+  );
+}
+
+/** A tag that only the clone has is work, like a commit on no remote branch. */
+async function unpushedTagKeepsTheClone(): Promise<void> {
+  const sandbox = makeSandbox();
+  const path = await ensure(sandbox, TICKET_A);
+  run(path, "checkout", "--quiet", "--detach");
+  commitFile(path, "tagged.txt");
+  // The tag must not depend on the signing setup of whoever runs the step.
+  run(path, "-c", "tag.gpgsign=false", "tag", "release-candidate");
+  run(path, "checkout", "--quiet", BRANCH);
+  assert.equal((await retire(sandbox, TICKET_A)).kind, "kept");
+}
+
 /** A clone that lost its hook setting gets it back when its ticket works again. */
 async function reusedCloneGetsItsHooksBack(): Promise<void> {
   const sandbox = makeSandbox();
@@ -240,6 +295,8 @@ const CLONES: Step[] = [
   ["a close removes only a clone with nothing unpushed", closeRemovesOnlyPushedClone],
   ["a branch pushed under its own name lets the clone go", pushedFeatureBranchLetsTheCloneGo],
   ["a clone's git settings run no command at the close", cloneSettingsRunNoCommandAtTheClose],
+  ["a clone with a submodule stays, and is not read", cloneWithSubmoduleStaysUnread],
+  ["a tag that is not pushed keeps the clone", unpushedTagKeepsTheClone],
   ["a reused clone gets its hooks back", reusedCloneGetsItsHooksBack],
   ["a leaked GIT_DIR does not reach the main clone", leakedGitDirDoesNotReachTheMainClone],
   ["a folder that is not the ticket's clone is refused", foreignFolderIsRefusedAndKept],

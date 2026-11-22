@@ -221,14 +221,17 @@ in a worker can change your own checkout.
   one repository never share a working tree. A retry, a new worker, and a
   resume of the same ticket use the clone that the ticket has.
 - **Removal.** When a ticket closes, the plugin first reads the clone:
-  files that are not committed, stashed changes, and commits that are on
-  no remote branch. With none of these, it removes the clone and logs the
-  folder and the branch tips. With any of these, the clone stays, and the
+  files that are not committed (files that git ignores do not count),
+  stashed changes, and commits or tags that are on no remote branch.
+  With none of these, it removes the clone and logs the folder and the
+  branch tips. With any of these, the clone stays, and the
   log gives the reasons. See them with `bb plugin logs super-agent`.
   A clone whose git settings hold more than the plain ones (remote,
   branch, identity, signing, hooks path) also stays, and the plugin does
   not read it: such a setting can name a command, and the plugin must not
-  run a command that a worker wrote.
+  run a command that a worker wrote. A clone with a submodule stays for
+  the same reason, and because the plugin does not check a submodule for
+  unpushed work.
 - **Machine.** bb has no call that runs a command on another machine, so
   the plugin runs git on the bb server machine. A ticket on a git project
   whose folder is on another host fails with that reason.
@@ -592,6 +595,8 @@ fake host:
 - a close removes only a clone with nothing unpushed;
 - a branch pushed under its own name lets the clone go;
 - a clone's git settings run no command at the close;
+- a clone with a submodule stays, and the plugin runs nothing from it;
+- a tag that is not pushed keeps the clone;
 - a reused clone gets its hooks back;
 - a `GIT_DIR` that leaked into the plugin does not reach the main clone;
 - a folder that is not the ticket's clone is refused and kept;

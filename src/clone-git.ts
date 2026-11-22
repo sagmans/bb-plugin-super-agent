@@ -42,6 +42,8 @@ interface GitCall {
   timeoutMs?: number;
   /** An exit code that means "nothing", such as a config key that is not set. */
   emptyOnExit?: number;
+  /** The folder is a ticket's clone, whose config the worker can write: see `GIT_IN_CLONE_ARGS`. */
+  inClone?: boolean;
 }
 
 /**
@@ -51,10 +53,11 @@ interface GitCall {
  */
 function git(cwd: string, args: readonly string[], call: GitCall = {}) {
   const timeout = call.timeoutMs ?? GIT_LOCAL_TIMEOUT_MS;
+  const [command] = args;
   return new Promise<string>((done, fail) => {
     execFile(
       GIT_BIN,
-      args,
+      call.inClone ? [...GIT_IN_CLONE_ARGS, ...args] : args,
       { cwd, timeout, maxBuffer: GIT_MAX_BUFFER_BYTES, env: gitEnv() },
       (error, stdout, stderr) => {
         if (error === null) {
@@ -66,7 +69,6 @@ function git(cwd: string, args: readonly string[], call: GitCall = {}) {
           return;
         }
         const detail = withoutCredentials(stderr.trim() || stdout.trim() || error.message);
-        const command = args.find((arg) => !(GIT_IN_CLONE_ARGS as readonly string[]).includes(arg));
         fail(new WorkerCloneError(`git ${command} failed in ${cwd}: ${detail}`, { cause: error }));
       },
     );
@@ -75,7 +77,7 @@ function git(cwd: string, args: readonly string[], call: GitCall = {}) {
 
 /** git inside a ticket's clone, whose config the worker can write: see `GIT_IN_CLONE_ARGS`. */
 function gitInClone(path: string, args: readonly string[], call?: GitCall): Promise<string> {
-  return git(path, [...GIT_IN_CLONE_ARGS, ...args], call);
+  return git(path, args, { ...call, inClone: true });
 }
 
 export { git, gitEnv, gitInClone, withoutCredentials };

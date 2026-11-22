@@ -161,7 +161,7 @@ class Supervisor {
   async drainQueue(): Promise<void> {
     let next = await this.store.claimNextQueued(this.settings.maxWorkers());
     while (next !== undefined) {
-      // biome-ignore lint/performance/noAwaitInLoops: one launch at a time keeps spawn load bounded; the claim, not this order, enforces the limit.
+      // biome-ignore lint/performance/noAwaitInLoops: one launch at a time keeps the load of thread starts and of clones (network, disk) bounded; the claim, not this order, enforces the limit.
       await this.launch(next);
       next = await this.store.claimNextQueued(this.settings.maxWorkers());
     }
@@ -415,7 +415,13 @@ class Supervisor {
     const ceiling = this.settings.workerPermissionCeiling();
     try {
       const profile = this.settings.workerProfile();
-      const thread = await startWorker(this.bb, this.workspaces, ticket, { ceiling, profile });
+      // The folder is made under the ticket's lock: a close that arrives
+      // meanwhile must not check or remove a clone that git still writes.
+      // The thread start is not under it, so a close never waits for bb.
+      const environment = await this.control.exclusive(ticket.id, () =>
+        this.workspaces.place(ticket),
+      );
+      const thread = await startWorker(this.bb, ticket, { ceiling, profile, environment });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
         withFields(attached === undefined ? "worker discarded" : "worker launched", {
@@ -444,7 +450,10 @@ class Supervisor {
         }),
       );
       const failed = await this.store.failLaunch(ticket, reasonOf(cause));
-      if (failed !== undefined) {
+      if (failed === undefined) {
+        // The ticket closed during the start; what the start made of its clone goes too.
+        await this.control.releaseIfClosed(ticket.id);
+      } else {
         await this.orchestrator.notify(failed, NOTE_LAUNCH_FAILED);
       }
     }

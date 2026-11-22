@@ -121,16 +121,19 @@ class WorkerControl {
    */
   async releaseIfClosed(ticketId: string): Promise<void> {
     try {
-      await this.lock.run(ticketId, () => this.releaseClosedWorker(ticketId));
+      await this.lock.run(ticketId, () => this.releaseClosedTicket(ticketId));
     } catch (cause) {
       if (!(cause instanceof LockTimeoutError)) {
         throw cause;
       }
       this.bb.log.error(
-        withFields("worker release skipped: a closed ticket may still hold a running worker", {
-          ticketId,
-          cause: String(cause),
-        }),
+        withFields(
+          "ticket release skipped: a closed ticket may still hold a running worker or its clone",
+          {
+            ticketId,
+            cause: String(cause),
+          },
+        ),
       );
     }
   }
@@ -173,7 +176,7 @@ class WorkerControl {
       // A follow-up can leave a closed ticket with a running worker: a
       // close that ran during the send was answered by a message that woke
       // the worker again, and an undone resume has already unarchived it.
-      await this.releaseClosedWorker(ticketId);
+      await this.releaseClosedTicket(ticketId);
     }
   }
 
@@ -290,7 +293,7 @@ class WorkerControl {
       revived = await reviveWorker(this.bb, this.workspaces, ticket, ticket.workerThreadId);
     } catch (cause) {
       // The wake may have unarchived the worker before it failed.
-      await this.releaseClosedWorker(ticket.id);
+      await this.releaseClosedTicket(ticket.id);
       if (cause instanceof WorkerCloneError) {
         // Not a passing failure: the same message would fail the same
         // way, so the user gets the reason, not a request to send again.
@@ -341,7 +344,7 @@ class WorkerControl {
    * resumed meanwhile keeps its worker and its clone. Call it only inside
    * the ticket's lock: a resume makes the clone again under the same lock.
    */
-  private async releaseClosedWorker(ticketId: string): Promise<void> {
+  private async releaseClosedTicket(ticketId: string): Promise<void> {
     const ticket = this.store.ticket(ticketId);
     if (ticket === undefined || isOpen(ticket)) {
       return;

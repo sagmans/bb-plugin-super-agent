@@ -18,11 +18,13 @@ import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { type Ticket, workerThreadTitle } from "./ticket-model.ts";
-import type { Placed, TicketWorkspaces } from "./ticket-workspaces.ts";
+import type { Placed, Placement, TicketWorkspaces } from "./ticket-workspaces.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
-/** What the settings decide for one worker start. */
+/** What the settings and the ticket's folder decide for one worker start. */
 interface WorkerStart {
+  /** Where the worker runs: what `TicketWorkspaces.place` gave for the ticket. */
+  environment: Placement;
   /** The most access the worker may start with. */
   ceiling: PermissionMode;
   /** What the worker runs on; an empty profile leaves every choice to bb. */
@@ -44,11 +46,9 @@ interface WorkerStart {
  */
 async function startWorker(
   bb: BbPluginApi,
-  workspaces: TicketWorkspaces,
   ticket: Ticket,
-  { ceiling, profile }: WorkerStart,
+  { ceiling, profile, environment }: WorkerStart,
 ) {
-  const environment = await workspaces.place(ticket);
   try {
     return await startWithin({
       ceiling,
@@ -143,8 +143,8 @@ async function unarchiveWorker(bb: BbPluginApi, threadId: string, ticketId: stri
  * did not finish in time. A failed restore cannot be told from a lost
  * workspace, so it always replaces the worker, which is released again
  * first. A failed lookup of the thread, before the restore, is temporary:
- * it throws, so the user can send the message again; so does a clone that
- * cannot be made.
+ * it throws, so the user can send the message again. A clone that cannot
+ * be made throws too, but as a `WorkerCloneError`: it would fail again.
  */
 async function reviveWorker(
   bb: BbPluginApi,
@@ -154,13 +154,12 @@ async function reviveWorker(
 ): Promise<boolean> {
   const ticketId = ticket.id;
   try {
-    const clone = ticket.ownClone ? (await workspaces.place(ticket)).workspace.path : null;
     await unarchiveWorker(bb, threadId, ticketId);
     const thread = await bb.sdk.threads.get({ threadId });
     if (thread.deletedAt !== null) {
       return false;
     }
-    if (clone !== null && !(await workspaces.holds(thread.environmentId, clone))) {
+    if (!(await workspaces.reopen(ticket, thread.environmentId))) {
       await releaseWorker(bb, threadId, ticketId);
       return false;
     }
