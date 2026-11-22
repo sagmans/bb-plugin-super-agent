@@ -36,22 +36,15 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isThreadGone } from "./bb-errors.ts";
-import {
-  MAX_THREAD_IDS_PER_LOOKUP,
-  THREAD_STATUS_FAILED,
-  THREAD_STATUS_IDLE,
-} from "./constants.ts";
+import { NO_QUEUED_WORK, THREAD_STATUS_FAILED, THREAD_STATUS_IDLE } from "./constants.ts";
 import { withFields } from "./log.ts";
+import { type BbThreadRow, readThreadTree } from "./thread-tree.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
 import type { WorkerControl } from "./worker-control.ts";
 
 type BbThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
-type BbThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
-
-/** bb's `queuedWork` of a thread with no message waiting to run. */
-const NO_QUEUED_WORK = "none";
 
 /** What the thread's tree says, read in one look. */
 type TreeState = "done" | "failed" | "too large" | "busy";
@@ -227,33 +220,15 @@ class RelatedThreads {
   }
 
   /**
-   * The state of the thread and everything bb's archive would take with
-   * it: its descendants, hidden ones included, and the cascade bb names
-   * (lifecycle-owned threads have no parent link). The thread's own row
-   * must be among the rows, so a short answer never reads as done; a
-   * descendant bb leaves out is deleted or archived, so it runs nothing.
+   * The state of the thread and its tree (see `readThreadTree`). The
+   * thread's own row must be among the rows, so a short answer never
+   * reads as done.
    */
   private async treeState(threadId: string): Promise<TreeState> {
-    const [descendants, cascade] = await Promise.all([
-      this.bb.sdk.threads.experimental_listDescendants({
-        threadIds: [threadId],
-        includeHidden: true,
-      }),
-      this.bb.sdk.threads.experimental_listCascade({ threadIds: [threadId], action: "archive" }),
-    ]);
-    const tree = new Set([
-      threadId,
-      ...(descendants.threads[0]?.descendantIds ?? []),
-      ...(cascade.threads[0]?.cascadeThreadIds ?? []),
-    ]);
-    if (tree.size > MAX_THREAD_IDS_PER_LOOKUP) {
+    const rows = await readThreadTree(this.bb, threadId);
+    if (rows === null) {
       return "too large";
     }
-    const rows = await this.bb.sdk.threads.list({
-      threadIds: [...tree],
-      includeHidden: true,
-      limit: tree.size,
-    });
     const root = rows.find((row) => row.id === threadId);
     if (root === undefined) {
       return "busy";

@@ -40,6 +40,7 @@ import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
 import { TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
+import { WaitingWorkers, type WaitTimings } from "./waiting-workers.ts";
 import type { WorkerClones } from "./worker-clones.ts";
 import { WorkerControl } from "./worker-control.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
@@ -55,6 +56,8 @@ interface SupervisorSettings {
   workerClones: WorkerClones;
   workerLockWaitMs: number;
   archiveUndoGraceMs: number;
+  /** See `WaitingWorkers`. */
+  waitingWorkers: WaitTimings;
 }
 
 class Supervisor {
@@ -66,6 +69,7 @@ class Supervisor {
   private readonly control: WorkerControl;
   private readonly archived: ArchivedWorkers;
   private readonly related: RelatedThreads;
+  private readonly waiting: WaitingWorkers;
 
   constructor(
     bb: BbPluginApi,
@@ -81,6 +85,9 @@ class Supervisor {
     const workspaces = new TicketWorkspaces(bb, settings.workerClones);
     this.control = new WorkerControl(bb, store, workspaces, settings.workerLockWaitMs);
     this.related = new RelatedThreads(bb, store, this.control);
+    this.waiting = new WaitingWorkers(bb, settings.waitingWorkers, (threadId) =>
+      this.reconcileWorker(threadId),
+    );
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
       onClosed: async (ticketId) => {
@@ -95,6 +102,7 @@ class Supervisor {
   /** Drops what still waits to run later; the plugin entry calls it when bb unloads the plugin. */
   dispose(): void {
     this.archived.dispose();
+    this.waiting.dispose();
   }
 
   /** Records a ticket (creating a Linear issue first when asked) and starts or queues it at once. */
@@ -214,14 +222,18 @@ class Supervisor {
     return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
   }
 
-  /** Any thread ended its turn: a related thread of a closed ticket may be done now. */
+  /**
+   * Any thread ended its turn: a related thread of a closed ticket may be
+   * done now, and so may a thread a waiting worker started.
+   */
   onThreadIdle(): Promise<void> {
+    this.waiting.onThreadEnded();
     return this.related.recheck();
   }
 
   /** A worker ended its turn: settle the stage, free the slot immediately, and queue the notice. */
   async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
-    if (this.control.isWaking(threadId)) {
+    if (this.control.isWaking(threadId) || (await this.waitsOnStartedThreads(threadId))) {
       return;
     }
     const settled = await this.store.settleTurn(threadId, lastAssistantText);
@@ -245,8 +257,13 @@ class Supervisor {
     ]);
   }
 
-  /** Marks a worker turn failed first in event order, then enriches it with the cause from bb. */
+  /**
+   * Marks a worker turn failed first in event order, then enriches it with
+   * the cause from bb. Any thread may have failed: a waiting worker may
+   * have started it.
+   */
   async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
+    this.waiting.onThreadEnded();
     const failedNow = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
     if (failedNow === undefined) {
       return;
@@ -370,6 +387,20 @@ class Supervisor {
         withFields("idle request failed", { ticketId: closed.id, cause: String(cause) }),
       );
     });
+  }
+
+  /**
+   * A turn that ended with no report while threads its worker started
+   * still run is not a result: the ticket stays working (see
+   * `WaitingWorkers`). A report is the worker's own word that it is done
+   * with this turn, so it settles whatever still runs.
+   */
+  private waitsOnStartedThreads(threadId: string): Promise<boolean> {
+    const ticket = this.store.openTicketByWorker(threadId);
+    if (ticket === undefined || !isSettling(ticket) || ticket.pendingStage !== null) {
+      return Promise.resolve(false);
+    }
+    return this.waiting.waitsOnStartedThreads(threadId, ticket.id);
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

@@ -14,6 +14,8 @@ import {
   NOTICE_RETRY_BASE_MS,
   NOTICE_SEND_ATTEMPTS,
   TICKETS_CHANGED_CHANNEL,
+  WAITING_WORKER_GRACE_MS,
+  WAITING_WORKER_RECHECK_MS,
   WORKER_LOCK_WAIT_MS,
 } from "./src/constants.ts";
 import { CliLinearBridge, type LinearBridge } from "./src/linear-bridge.ts";
@@ -110,6 +112,8 @@ interface PluginOptions {
   contextCooldownMs?: number;
   /** See `ARCHIVE_UNDO_GRACE_MS`; the smoke scenarios shorten it, so an archive step does not wait for bb's real window. */
   archiveUndoGraceMs?: number;
+  /** See `WAITING_WORKER_GRACE_MS`; the smoke scenarios shorten it, so a waiting worker settles within a run. */
+  waitingWorkerGraceMs?: number;
   /** Override for Linear CLI calls so smoke scenarios stay offline and deterministic. */
   linearBridge?: LinearBridge;
   /** Override for ticket clones, so smoke scenarios with a fake bb need no git and no network. */
@@ -172,6 +176,10 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     workerClones: options.workerClones ?? gitWorkerClones(bb.sdk),
     workerLockWaitMs: options.workerLockWaitMs ?? WORKER_LOCK_WAIT_MS,
     archiveUndoGraceMs: options.archiveUndoGraceMs ?? ARCHIVE_UNDO_GRACE_MS,
+    waitingWorkers: {
+      graceMs: options.waitingWorkerGraceMs ?? WAITING_WORKER_GRACE_MS,
+      recheckMs: WAITING_WORKER_RECHECK_MS,
+    },
   });
   // A reloaded plugin starts fresh instances; drop pending archive and coalescing timers on dispose.
   bb.onDispose(() => {

@@ -4,8 +4,9 @@
  * the routing, resume and retry rules taken from the dsh-superagent design,
  * the rules that came with regular worker threads, the optional Linear
  * tracking, the worker profile, the cause of a failed worker turn, the
- * threads a worker started that its ticket's close clears, and the clone
- * of a ticket on a git project, with real git.
+ * threads a worker started that its ticket's close clears, the clone
+ * of a ticket on a git project, with real git, and a worker that ends a
+ * turn to wait for the threads it started.
  * Each loads the real plugin into the SDK's fake host.
  */
 
@@ -61,6 +62,7 @@ const { runSessionsLifecycle } = await import("./smoke-sessions-lifecycle.ts");
 const { runAdvertised } = await import("./smoke-advertised.ts");
 const { runRelatedThreads } = await import("./smoke-related-threads.ts");
 const { runClones } = await import("./smoke-clones.ts");
+const { runWaitingWorkers } = await import("./smoke-waiting-workers.ts");
 await runJourney();
 await runRaces();
 await runRecovery();
@@ -84,4 +86,5 @@ await runSessionsLifecycle();
 await runAdvertised();
 await runRelatedThreads();
 await runClones();
+await runWaitingWorkers();
 process.stdout.write("Smoke scenarios passed.\n");

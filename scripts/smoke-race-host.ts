@@ -73,6 +73,7 @@ interface RaceOptions extends FakeThreadsOptions {
   maxWorkers: number;
   workerLockWaitMs?: number;
   archiveUndoGraceMs?: number;
+  waitingWorkerGraceMs?: number;
   settings?: Record<string, unknown>;
   noticeRetryBaseMs?: number;
   noticeCoalesceMs?: number;
@@ -242,6 +243,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
     noticeCoalesceMs: options.noticeCoalesceMs ?? 0,
     contextCooldownMs: options.contextCooldownMs,
     archiveUndoGraceMs: options.archiveUndoGraceMs,
+    waitingWorkerGraceMs: options.waitingWorkerGraceMs,
     linearBridge,
     workerClones: cloned.clones,
   })(bb);

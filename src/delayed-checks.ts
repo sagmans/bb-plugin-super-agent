@@ -24,6 +24,14 @@ class DelayedChecks {
     timers.set(key, timer);
   }
 
+  /**
+   * Whether a check for `key` still waits to run, so a caller that must
+   * not push a pending check later can leave it as it is.
+   */
+  isPending(key: string): boolean {
+    return this.timers?.has(key) ?? false;
+  }
+
   /** Drops every pending check, and takes no new one. */
   dispose(): void {
     for (const timer of this.timers?.values() ?? []) {

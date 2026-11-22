@@ -541,6 +541,8 @@ export const REQUEST_REFUSED_CODE = "invalid_request";
 export const THREAD_STATUS_IDLE = "idle";
 /** The status of a thread whose last turn failed. */
 export const THREAD_STATUS_FAILED = "error";
+/** bb's `queuedWork` of a thread with no message waiting to run. */
+export const NO_QUEUED_WORK = "none";
 
 /** Summary for a turn that ended with neither a report nor a final message. */
 export const NO_FINAL_MESSAGE = "(no final message)";
@@ -613,6 +615,20 @@ export const WORKER_ARCHIVED_REASON = "the user archived the worker thread";
  * would return the thread without its ticket.
  */
 export const ARCHIVE_UNDO_GRACE_MS = 30_000;
+/**
+ * A worker that ends a turn with no report while threads it started still
+ * run waits for them (see `WaitingWorkers`). When such a thread ends, the
+ * worker usually starts its next turn within seconds; its ticket settles
+ * only if the worker is still idle after this grace, so the user does not
+ * get a "Ready for review" that the next turn takes back.
+ */
+export const WAITING_WORKER_GRACE_MS = 60_000;
+/**
+ * A waiting worker is looked at again after this long even when no
+ * thread ended meanwhile: a thread it started can be archived or deleted,
+ * which bb reports with no turn end.
+ */
+export const WAITING_WORKER_RECHECK_MS = 10 * 60_000;
 /**
  * Notice delivery. A notice is the only way the user hears of a result, and
  * a send can fail in passing (bb restarts, the host is busy), so it is

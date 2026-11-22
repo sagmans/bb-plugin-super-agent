@@ -42,6 +42,13 @@ The idea comes from
    attention:
    - `ready` with no delivery: the ticket closes itself with one notice;
    - `dropped`: the ticket closes with no notice.
+
+   A worker can end a turn with no report only to wait for threads it
+   started, such as review threads. While one of its child or
+   lifecycle-owned threads runs, the ticket stays **Working** and you get no
+   notice. When those threads end, the worker usually goes on by itself. If
+   it is still idle a minute later, the ticket settles as a turn end with no
+   report.
 6. You can answer directly inside the **Triage Inbox** card (sent straight to
    the worker without spending a router turn), reply inside the Super Agent
    thread, or open the worker thread and write there. Accept ready results
