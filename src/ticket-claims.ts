@@ -79,7 +79,12 @@ function applyAcceptance(ticket: Ticket, acceptance: Acceptance): void {
  * ticket resumes: only the user writes here, so their message lifts their
  * own stop.
  */
-function claimTicket(ticket: Ticket | undefined, fold: Fold, acceptance: Acceptance): Claim {
+function claimTicket(
+  ticket: Ticket | undefined,
+  fold: Fold,
+  acceptance: Acceptance,
+  turnRuns: boolean,
+): Claim {
   if (ticket === undefined) {
     return { kind: "missing" };
   }
@@ -113,8 +118,9 @@ function claimTicket(ticket: Ticket | undefined, fold: Fold, acceptance: Accepta
     ticket.outcome = null;
   }
   // Only a message that lands in a running turn can wait behind it; one
-  // that starts the turn is read before the worker reports.
-  ticket.keepOpen = ticket.stage === "working";
+  // that starts the turn is read before the worker reports. A working
+  // ticket whose worker waits for its threads runs no turn.
+  ticket.keepOpen = ticket.stage === "working" && turnRuns;
   ticket.stage = "working";
   touch(ticket);
   return {
@@ -139,10 +145,12 @@ const foldWords =
 /**
  * A user follow-up. A ticket without a worker gets the user's words in
  * its request, marked as theirs; a worker gets them as a message, which
- * the caller sends.
+ * the caller sends. `turnRuns` is false while the worker waits for
+ * threads it started (see `WaitingWorkers`): its ticket is working, but
+ * the message starts a turn rather than landing in one.
  */
-function applyFollowUp(ticket: Ticket | undefined, text: string): Claim {
-  return claimTicket(ticket, foldWords(FOLLOW_UP_LABEL, text), "clear");
+function applyFollowUp(ticket: Ticket | undefined, text: string, turnRuns: boolean): Claim {
+  return claimTicket(ticket, foldWords(FOLLOW_UP_LABEL, text), "clear", turnRuns);
 }
 
 /**
@@ -156,7 +164,8 @@ function applyAccept(ticket: Ticket | undefined, text: string): Accept {
   if (ticket !== undefined && ticket.stage !== "ready") {
     return { kind: "refused", stage: ticket.stage };
   }
-  return claimTicket(ticket, foldWords(ACCEPT_NOTE_LABEL, text), "set");
+  // A ready ticket runs no turn.
+  return claimTicket(ticket, foldWords(ACCEPT_NOTE_LABEL, text), "set", false);
 }
 
 /** A retry adds no words: the request stays as the user wrote it. */
@@ -186,7 +195,8 @@ function applyRetry(state: PluginState, id: string, limit: number): Retry {
   if (ticket !== undefined && ticket.workerThreadId !== null && !hasFreeSlot(state, limit)) {
     return { kind: "busy" };
   }
-  return claimTicket(ticket, keepRequest, "keep");
+  // A failed or blocked ticket runs no turn.
+  return claimTicket(ticket, keepRequest, "keep", false);
 }
 
 /**

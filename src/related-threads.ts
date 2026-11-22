@@ -27,8 +27,9 @@
  * thread is not checked.
  *
  * A thread that is not done yet gets another look after each close, each
- * turn end in bb (a lifecycle-owned thread has no parent link to follow,
- * so any turn end counts) and when the plugin loads. One look runs at a
+ * turn end, failure, archive or delete in bb (a lifecycle-owned thread has
+ * no parent link to follow, so any such event counts) and when the plugin
+ * loads. One look runs at a
  * time. Each thread is archived at most once: after the archive, or when
  * it can never qualify, the tickets forget it, so a thread the user
  * brings back stays.

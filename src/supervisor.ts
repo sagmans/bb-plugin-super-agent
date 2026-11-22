@@ -46,6 +46,12 @@ import { WorkerControl } from "./worker-control.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
 import { releaseWorker, startWorker, workerFinalWords } from "./workers.ts";
 
+/**
+ * A worker's last words for a turn with no report: the text of bb's turn
+ * end, or a read of the thread for a turn end found by a reconcile.
+ */
+type FinalWords = string | null | (() => Promise<string | null>);
+
 /** What the plugin entry decides for the supervisor. */
 interface SupervisorSettings {
   maxWorkers: () => number;
@@ -83,7 +89,11 @@ class Supervisor {
     this.settings = settings;
     this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
     const workspaces = new TicketWorkspaces(bb, settings.workerClones);
-    this.control = new WorkerControl(bb, store, workspaces, settings.workerLockWaitMs);
+    // Read lazily: `waiting` is made below, and needs `control` first.
+    this.control = new WorkerControl(bb, store, workspaces, {
+      lockWaitMs: settings.workerLockWaitMs,
+      isWaiting: (id) => this.waiting.isWaiting(id),
+    });
     this.related = new RelatedThreads(bb, store, this.control);
     this.waiting = new WaitingWorkers(bb, settings.waitingWorkers, (threadId) =>
       this.lookAtWaitingWorker(threadId),
@@ -238,27 +248,25 @@ class Supervisor {
    * `WaitingWorkers`). A report is the worker's own word that it is done
    * with this turn, so it settles whatever still runs.
    */
-  async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
-    if (this.control.isWaking(threadId)) {
-      return;
-    }
+  async onWorkerIdle(threadId: string, finalWords: FinalWords): Promise<void> {
     const seen = this.store.openTicketByWorker(threadId);
-    const unreported = seen !== undefined && endsUnreported(seen);
-    if (unreported && (await this.waiting.holdForStartedThreads(threadId, seen.id))) {
+    if (this.control.isWaking(threadId) || seen === undefined) {
       return;
     }
-    // After a read of bb, only the ticket as this turn end saw it settles.
-    const settled = await this.store.settleTurn(
-      threadId,
-      lastAssistantText,
-      unreported ? seen : undefined,
+    const mayWait = endsUnreported(seen);
+    const settled = await this.waiting.settleTurnEnd(
+      { workerThreadId: threadId, ticketId: seen.id, mayWait },
+      async () => {
+        const words = typeof finalWords === "function" ? await finalWords() : finalWords;
+        // After a read of bb, only the ticket as this turn end saw it settles.
+        return mayWait
+          ? this.store.settleTurnSeen(seen, words)
+          : this.store.settleTurn(threadId, words);
+      },
     );
     if (settled === undefined) {
-      // A wait that is not over keeps its looks: the ticket may still be working.
-      this.waiting.lookLater(threadId);
       return;
     }
-    this.waiting.forget(threadId);
     if (settled.ticket.acceptPending && settled.ticket.stage === "ready") {
       await Promise.all([this.drainQueue(), this.finishAccepted(settled.ticket)]);
       return;
@@ -447,7 +455,8 @@ class Supervisor {
       } else if (thread.archivedAt !== null) {
         await this.onWorkerArchived(threadId);
       } else if (working && thread.status === THREAD_STATUS_IDLE) {
-        await this.onWorkerIdle(threadId, await workerFinalWords(this.bb, threadId));
+        // Read only when the turn settles: a waiting worker is looked at often.
+        await this.onWorkerIdle(threadId, () => workerFinalWords(this.bb, threadId));
       } else if (working && thread.status === THREAD_STATUS_FAILED) {
         await this.onWorkerFailed(threadId, null);
       }

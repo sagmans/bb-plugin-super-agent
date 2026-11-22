@@ -88,7 +88,9 @@ function registerLifecycleEvents(
   );
   bb.events.on(
     "thread.deleted",
-    guard("thread.deleted", ({ thread }) => supervisor.onThreadDeleted(thread.id)),
+    guard("thread.deleted", async ({ thread }) => {
+      await Promise.all([supervisor.onThreadDeleted(thread.id), supervisor.onThreadEnded()]);
+    }),
   );
   bb.events.on(
     "thread.archived",
@@ -96,6 +98,7 @@ function registerLifecycleEvents(
       await Promise.all([
         orchestrator.onArchived(thread.id),
         supervisor.onWorkerArchived(thread.id),
+        supervisor.onThreadEnded(),
       ]);
     }),
   );
@@ -119,6 +122,8 @@ interface PluginOptions {
   archiveUndoGraceMs?: number;
   /** See `WAITING_WORKER_GRACE_MS`; the smoke scenarios shorten it, so a waiting worker settles within a run. */
   waitingWorkerGraceMs?: number;
+  /** See `WAITING_WORKER_RECHECK_MS`; the smoke scenarios shorten it to reach a recheck. */
+  waitingWorkerRecheckMs?: number;
   /** See `WAITING_WORKER_MAX_WAIT_MS`; the smoke scenarios shorten it to reach the limit. */
   waitingWorkerMaxWaitMs?: number;
   /** Override for Linear CLI calls so smoke scenarios stay offline and deterministic. */
@@ -153,11 +158,11 @@ function watchSettings(
   };
 }
 
-/** See `WaitingWorkers`; the smoke scenarios shorten the grace and the limit. */
+/** See `WaitingWorkers`; the smoke scenarios shorten each wait. */
 function waitTimings(options: PluginOptions): WaitTimings {
   return {
     graceMs: options.waitingWorkerGraceMs ?? WAITING_WORKER_GRACE_MS,
-    recheckMs: WAITING_WORKER_RECHECK_MS,
+    recheckMs: options.waitingWorkerRecheckMs ?? WAITING_WORKER_RECHECK_MS,
     maxWaitMs: options.waitingWorkerMaxWaitMs ?? WAITING_WORKER_MAX_WAIT_MS,
   };
 }

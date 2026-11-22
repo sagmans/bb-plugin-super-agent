@@ -132,15 +132,15 @@ function requeueUnstarted(state: PluginState): void {
 }
 
 /**
- * Whether a launch still owns the ticket it claimed: only while the ticket
- * is untouched since that claim. After a close, or a close and a message
- * that started a second launch, the result of this launch is no longer the
- * ticket's. Linking its worker would run a closed ticket, or replace the
- * other worker and leave that one running with no owner; recording its
- * failure would fail a ticket whose other launch works.
+ * Whether the ticket is untouched since a caller read it as `seen`, for a
+ * caller that waited on bb in between. A launch owns the ticket it claimed
+ * only while this holds: after a close, or a close and a message that
+ * started a second launch, linking its worker would run a closed ticket or
+ * leave the other worker with no owner, and its failure would fail a
+ * ticket whose other launch works. A turn end that read bb settles only
+ * while this holds, so it never settles over the turn that followed it.
  */
-const isUnchangedSince = (ticket: Ticket, claimed: Ticket) =>
-  ticket.updatedAt === claimed.updatedAt;
+const isUnchangedSince = (ticket: Ticket, seen: Ticket) => ticket.updatedAt === seen.updatedAt;
 
 /** Links a spawned worker; callers match `isUnchangedSince` first. */
 function attachWorker(ticket: Ticket, threadId: string): void {

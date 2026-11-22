@@ -318,22 +318,29 @@ class TicketStore {
     await this.changeOpen((ticket) => ticket.workerThreadId === threadId, markWorking);
   }
 
-  /**
-   * A worker turn ended; see `settleTurn`. With `seen`, the turn settles
-   * only if the ticket has not changed since: a caller that read bb in
-   * between must not settle over a turn that started meanwhile.
-   * Undefined: nothing settled.
-   */
+  /** A worker turn ended; see `settleTurn`. Undefined: nothing settled. */
   async settleTurn(
     threadId: string,
     lastAssistantText: string | null,
-    seen?: Ticket,
   ): Promise<{ ticket: Ticket; reported: boolean } | undefined> {
     const changed = await this.changeOpen(
-      (ticket) =>
-        ticket.workerThreadId === threadId &&
-        isSettling(ticket) &&
-        (seen === undefined || isUnchangedSince(ticket, seen)),
+      (ticket) => ticket.workerThreadId === threadId && isSettling(ticket),
+      (ticket) => settleTurn(ticket, lastAssistantText),
+    );
+    return changed && { ticket: changed.ticket, reported: changed.result };
+  }
+
+  /**
+   * Settles the turn end that saw the ticket as `seen`, only if the ticket
+   * has not changed since: a caller that read bb in between must not
+   * settle over a turn that started meanwhile. Undefined: nothing settled.
+   */
+  async settleTurnSeen(
+    seen: Ticket,
+    lastAssistantText: string | null,
+  ): Promise<{ ticket: Ticket; reported: boolean } | undefined> {
+    const changed = await this.changeOpen(
+      (ticket) => ticket.id === seen.id && isSettling(ticket) && isUnchangedSince(ticket, seen),
       (ticket) => settleTurn(ticket, lastAssistantText),
     );
     return changed && { ticket: changed.ticket, reported: changed.result };
@@ -375,11 +382,12 @@ class TicketStore {
   }
 
   /** Applies a user follow-up; see `applyFollowUp` for the rule. */
-  followUp(id: string, text: string): Promise<Claim> {
+  followUp(id: string, text: string, turnRuns: boolean): Promise<Claim> {
     return this.mutate((state) =>
       applyFollowUp(
         state.tickets.find((candidate) => candidate.id === id),
         text,
+        turnRuns,
       ),
     );
   }

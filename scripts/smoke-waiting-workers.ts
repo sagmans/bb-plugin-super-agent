@@ -22,7 +22,7 @@ import {
 import { openStages, orchestratorMessages } from "./smoke-race-queries.ts";
 import type { OtherThread } from "./smoke-race-threads.ts";
 import { FIRST_TICKET_ID, pause, runSteps, type Step, waitUntil } from "./smoke-support.ts";
-import { DELIVERY, reportAndEndTurn } from "./smoke-ticket-steps.ts";
+import { ANSWER, DELIVERY, followUp, reportAndEndTurn } from "./smoke-ticket-steps.ts";
 
 /** A review thread the worker started as its child. */
 const CHILD_REVIEW = "thr_wait_child_review";
@@ -36,6 +36,12 @@ const PAST_GRACE_MS = 60;
 const MAX_WAIT_MS = 150;
 /** Longer than the wait limit. */
 const PAST_MAX_WAIT_MS = 200;
+/** Shorter than the wait limit; two of them are longer. */
+const UNDER_MAX_WAIT_MS = 100;
+/** The recheck in the step that needs one; real bb looks every ten minutes. */
+const RECHECK_MS = 40;
+/** Longer than a recheck and the look it starts. */
+const PAST_RECHECK_MS = 120;
 
 /** The fake host's view of the worker and the threads it started; a step changes them. */
 interface Waiting {
@@ -45,7 +51,9 @@ interface Waiting {
 }
 
 /** One ticket whose worker started a child and a lifecycle-owned review thread, both running. */
-async function workerWithRunningReviews(maxWaitMs?: number): Promise<Waiting> {
+async function workerWithRunningReviews(
+  timings: { maxWaitMs?: number; recheckMs?: number } = {},
+): Promise<Waiting> {
   const worker = { status: RUNNING_STATUS };
   const threads = new Map<string, OtherThread>([
     [CHILD_REVIEW, { status: RUNNING_STATUS, createdAt: Date.now(), archivedAt: null }],
@@ -54,7 +62,8 @@ async function workerWithRunningReviews(maxWaitMs?: number): Promise<Waiting> {
   const race = await startRace({
     maxWorkers: SPARE_SLOTS,
     waitingWorkerGraceMs: GRACE_MS,
-    waitingWorkerMaxWaitMs: maxWaitMs,
+    waitingWorkerMaxWaitMs: timings.maxWaitMs,
+    waitingWorkerRecheckMs: timings.recheckMs,
     otherThreads: threads,
     descendants: new Map([[workerId(1), [CHILD_REVIEW]]]),
     cascade: new Map([[workerId(1), [OWNED_REVIEW]]]),
@@ -187,12 +196,10 @@ async function workerGoesOn(waiting: Waiting): Promise<void> {
 }
 
 async function waitLimitSettlesWhateverRuns(): Promise<void> {
-  const waiting = await workerWithRunningReviews(MAX_WAIT_MS);
+  const waiting = await workerWithRunningReviews({ maxWaitMs: MAX_WAIT_MS });
   await endTurnUnreported(waiting);
+  // No thread ends: the look at the limit finds both reviews running, and settles.
   await pause(PAST_MAX_WAIT_MS);
-  // The next look finds the owned review still running, but the limit has passed.
-  await reviewEnds(waiting, CHILD_REVIEW);
-  await pause(PAST_GRACE_MS);
   await waitUntil(
     async () => (await openStages(waiting.race.harness))[FIRST_TICKET_ID] === "ready",
     "the ticket to settle once the wait limit passed",
@@ -200,13 +207,68 @@ async function waitLimitSettlesWhateverRuns(): Promise<void> {
 }
 
 async function eachWaitHasItsOwnLimit(): Promise<void> {
-  const waiting = await workerWithRunningReviews(MAX_WAIT_MS);
+  const waiting = await workerWithRunningReviews({ maxWaitMs: MAX_WAIT_MS });
   await endTurnUnreported(waiting);
-  await pause(PAST_MAX_WAIT_MS);
+  await pause(UNDER_MAX_WAIT_MS);
   // The worker went on and waits again, for a second review round: a new wait.
   await workerGoesOn(waiting);
   await endTurnUnreported(waiting);
+  // Both waits together pass the limit; neither does alone.
+  await pause(UNDER_MAX_WAIT_MS);
   await assertStillWorking(waiting, "a second wait counted the first one's time");
+}
+
+/** The ticket settles to `ready` once the looks have run; `label` names what made it settle. */
+async function settlesReady(waiting: Waiting, label: string): Promise<void> {
+  await waitUntil(
+    async () => (await openStages(waiting.race.harness))[FIRST_TICKET_ID] === "ready",
+    label,
+  );
+}
+
+async function archivedReviewEndsTheWait(): Promise<void> {
+  const waiting = await workerWithRunningReviews();
+  await endTurnUnreported(waiting);
+  await reviewEnds(waiting, CHILD_REVIEW);
+  await pause(PAST_GRACE_MS);
+  await assertStillWorking(waiting, "the owned review still ran");
+  // The user archives the last review while it runs: bb lists it no more.
+  const owned = waiting.threads.get(OWNED_REVIEW);
+  assert.ok(owned !== undefined, `the fake host has no ${OWNED_REVIEW}`);
+  owned.status = TURN_ENDED_STATUS;
+  await waiting.race.harness.emitThreadEvent("thread.archived", {
+    thread: makeThreadResponse({ id: OWNED_REVIEW }),
+  });
+  await pause(PAST_GRACE_MS);
+  await settlesReady(waiting, "the archive of the last review to end the wait");
+}
+
+async function reviewThatStopsSilentlyIsFoundByTheRecheck(): Promise<void> {
+  const waiting = await workerWithRunningReviews({ recheckMs: RECHECK_MS });
+  await endTurnUnreported(waiting);
+  // The look after the worker's own turn end finds the reviews still running.
+  await pause(PAST_RECHECK_MS);
+  await assertStillWorking(waiting, "running reviews were settled by a recheck");
+  // Both reviews stop, and bb sends no event for either.
+  for (const thread of waiting.threads.values()) {
+    thread.status = TURN_ENDED_STATUS;
+  }
+  await pause(PAST_RECHECK_MS);
+  await settlesReady(waiting, "the recheck to find the reviews stopped");
+}
+
+async function followUpToWaitingWorkerStartsTurn(): Promise<void> {
+  const waiting = await workerWithRunningReviews();
+  await endTurnUnreported(waiting);
+  await followUp(waiting.race, "Skip the reviews.");
+  await workerGoesOn(waiting);
+  // The message started this turn, so its result with nothing to review closes the ticket.
+  await reportAndEndTurn(waiting.race, { state: "ready", summary: ANSWER });
+  assert.deepEqual(
+    await openStages(waiting.race.harness),
+    {},
+    "a message to a waiting worker kept its result open",
+  );
 }
 
 export function runWaitingWorkers(): Promise<void> {
@@ -219,6 +281,12 @@ export function runWaitingWorkers(): Promise<void> {
     ["a turn that already started is not settled", turnThatAlreadyStartedIsNotSettled],
     ["the wait limit settles whatever runs", waitLimitSettlesWhateverRuns],
     ["each wait has its own limit", eachWaitHasItsOwnLimit],
+    ["an archived review ends the wait", archivedReviewEndsTheWait],
+    [
+      "a review that stops silently is found by the recheck",
+      reviewThatStopsSilentlyIsFoundByTheRecheck,
+    ],
+    ["a follow-up to a waiting worker starts a turn", followUpToWaitingWorkerStartsTurn],
   ];
   return runSteps("waiting workers", steps, disposeRaces);
 }

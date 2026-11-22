@@ -46,18 +46,24 @@ class WorkerControl {
   private readonly lock: KeyedLock;
   /** Woken workers whose message is not sent yet; see `isWaking`. */
   private readonly waking = new Set<string>();
+  /** Whether a worker waits for threads it started, so it runs no turn; see `WaitingWorkers`. */
+  private readonly isWaiting: (threadId: string) => boolean;
 
-  /** `lockWaitMs`: how long one operation of a ticket waits for the one before it. */
+  /**
+   * `lockWaitMs`: how long one operation of a ticket waits for the one
+   * before it. `isWaiting` comes from the supervisor, which owns the waits.
+   */
   constructor(
     bb: BbPluginApi,
     store: TicketStore,
     workspaces: TicketWorkspaces,
-    lockWaitMs: number,
+    options: { lockWaitMs: number; isWaiting: (threadId: string) => boolean },
   ) {
     this.bb = bb;
+    this.isWaiting = options.isWaiting;
     this.store = store;
     this.workspaces = workspaces;
-    this.lock = new KeyedLock(lockWaitMs);
+    this.lock = new KeyedLock(options.lockWaitMs);
   }
 
   /**
@@ -179,7 +185,9 @@ class WorkerControl {
       this.waking.add(woken);
     }
     try {
-      const claim = await this.store.followUp(ticketId, text);
+      const workerThreadId = this.store.ticket(ticketId)?.workerThreadId ?? null;
+      const turnRuns = workerThreadId === null || !this.isWaiting(workerThreadId);
+      const claim = await this.store.followUp(ticketId, text, turnRuns);
       return await this.setToWork(ticketId, claim, (threadId) => this.sendText(threadId, text));
     } finally {
       if (woken !== null) {

@@ -48,8 +48,10 @@ The idea comes from
    lifecycle-owned threads runs, the ticket stays **Working** and you get no
    notice. When those threads end, the worker usually goes on by itself. If
    it is still idle a minute later, the ticket settles as a turn end with no
-   report. It settles at once when such a thread waits on your answer, and
-   after two hours of waiting at the latest.
+   report. A thread that waits on your answer, or whose queued message
+   failed, does not count as running: when no other thread runs, the ticket
+   settles. A thread that stops with no event is found within ten minutes.
+   No wait lasts longer than two hours.
 6. You can answer directly inside the **Triage Inbox** card (sent straight to
    the worker without spending a router turn), reply inside the Super Agent
    thread, or open the worker thread and write there. Accept ready results
