@@ -33,11 +33,11 @@ const STAGE_BADGE_CLASS: Record<TicketView["stage"], string> = {
 /**
  * Bounds the host markdown inside the card. bb's chat tables "break out" to
  * the nearest horizontal clip ancestor and to the container query width; the
- * inbox scroller is the only such ancestor otherwise, so tables spilled past
- * the card. This wrapper is both, and a table wider than the card scrolls
- * here instead of overlapping the page.
+ * inbox scroller was the only such ancestor, so tables spilled past the card.
+ * This wrapper is both, so a table is capped at the card width and the host's
+ * own table scroller handles anything wider.
  */
-const SUMMARY_MARKDOWN_CLASS = "@container min-w-0 overflow-x-auto text-sm text-muted-foreground";
+const SUMMARY_MARKDOWN_CLASS = "@container overflow-x-auto text-sm text-muted-foreground";
 const OPEN_THREAD_ICON = "ExternalLink";
 const SESSION_THREAD_ICON = "MessageSquare";
 
@@ -297,7 +297,7 @@ function TriageTicketCard({
 }: TriageTicketCardProps) {
   const showReply = ticket.stage !== "working" && ticket.stage !== "queued";
   return (
-    <article className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-4">
+    <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <TicketIdentityBadges ticket={ticket} />

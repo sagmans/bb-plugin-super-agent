@@ -180,7 +180,7 @@ function NewSessionComposer() {
   );
 
   return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto p-4 md:p-6">
+    <div className="flex h-full flex-col justify-center overflow-y-auto p-4 md:p-6">
       <div className="flex w-full flex-col gap-4">
         <ComposerIntro actionError={actionError} />
 
