@@ -9,7 +9,9 @@
 
 import assert from "node:assert/strict";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { WorkerCloneError } from "../src/worker-clone-error.ts";
 import {
+  clonePath,
   disposeRaces,
   endTurn,
   ONE_SLOT,
@@ -41,6 +43,10 @@ const FOLLOW_UP = "Also add a keyboard shortcut for it.";
 const SEND_FAILURE = "the host is offline";
 const RESTORE_FAILURE = "the branch no longer exists";
 const LOOKUP_FAILURE = "the server is restarting";
+/** Where a worker of an earlier plugin version runs: a bb worktree, not the ticket's clone. */
+const LEGACY_WORKTREE = "/bb/worktrees/thr_legacy-1";
+/** A clone failure that the same message would meet again. */
+const CLONE_FAILURE = "The folder is not the ticket's clone.";
 /** What the user reads when the worker of a closed ticket could not be woken. */
 const WAKE_REFUSAL = "Could not wake the worker";
 /** The one notice a ticket sends when it closes itself, before any resume. */
@@ -179,22 +185,43 @@ async function resumeMakesTheCloneAgain(): Promise<void> {
 }
 
 /**
- * A worker from an earlier plugin version ran in a bb worktree, which bb
- * destroyed at the archive. The resume must not ask bb to bring that
- * worktree back: a new worker in the ticket's clone takes the message.
+ * A worker from an earlier plugin version runs in a bb worktree. Whether
+ * bb destroyed that worktree at the archive or left it, the resume must
+ * not put the worker back to work there: a new worker in the ticket's
+ * clone takes the message.
  */
-async function resumeRestoresNoWorktree(): Promise<void> {
+async function resumeLeavesTheWorktree(archiveDestroysWorkspace: boolean): Promise<void> {
   const race = await ticketThatClosedItself({
     maxWorkers: ONE_SLOT,
-    archiveDestroysWorkspace: true,
+    archiveDestroysWorkspace,
+    workerFolder: LEGACY_WORKTREE,
   });
   await expectNewWorker(race);
+  assert.equal(race.workerSpawns()[1]?.environment?.workspace?.path, clonePath(FIRST_TICKET_ID));
   assert.equal(
     threadCalls(race.harness, "threads.restoreEnvironment", workerId(1)),
     0,
     "the resume asked bb for a worktree",
   );
   assert.equal(threadCalls(race.harness, "threads.send", workerId(1)), 0);
+}
+
+/**
+ * A clone that cannot be made fails the same way on the next try, so the
+ * user reads the reason and is not asked to send the message again.
+ */
+async function resumeWithNoCloneGivesTheReason(): Promise<void> {
+  const failures: Error[] = [];
+  const race = await ticketThatClosedItself({
+    maxWorkers: ONE_SLOT,
+    cloneFailure: () => failures[0],
+  });
+  failures.push(new WorkerCloneError(CLONE_FAILURE));
+  const refused = await followUp(race, FOLLOW_UP);
+  assert.equal(isToolError(refused), true);
+  assert.ok(textOf(refused).includes(CLONE_FAILURE), textOf(refused));
+  assert.equal(textOf(refused).includes(WAKE_REFUSAL), false, textOf(refused));
+  assert.deepEqual(await openStages(race.harness), {}, "the ticket did not stay closed");
 }
 
 /**
@@ -296,7 +323,9 @@ const RESUME: Step[] = [
   ["a resume restores the worker's destroyed workspace", resumeRestoresTheWorkspace],
   ["a resume whose workspace is lost starts a new worker", resumeWithLostWorkspaceStartsNewWorker],
   ["a resume makes the ticket's clone again", resumeMakesTheCloneAgain],
-  ["a resume never restores a bb worktree", resumeRestoresNoWorktree],
+  ["a resume leaves a destroyed bb worktree alone", () => resumeLeavesTheWorktree(true)],
+  ["a resume replaces a worker that still has a bb worktree", () => resumeLeavesTheWorktree(false)],
+  ["a resume that cannot make the clone gives the reason", resumeWithNoCloneGivesTheReason],
   ["a turn end during a resume is not the worker's answer", turnEndDuringResumeIsNotAnAnswer],
   [
     "a resume that cannot wake the worker leaves the ticket closed",

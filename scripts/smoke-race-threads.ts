@@ -42,6 +42,11 @@ interface FakeThreadsOptions {
   unarchiveOrchestrator?: () => Promise<unknown>;
   archiveDestroysWorkspace?: boolean;
   restoreWorkspace?: () => Promise<unknown>;
+  /**
+   * Where bb says the workers run, when that is not the folder of their
+   * start: a worker of an earlier plugin version sits in a bb worktree.
+   */
+  workerFolder?: string;
   sendToOrchestrator?: () => Promise<unknown>;
   /** Runs while bb archives a Super Agent thread, to stage what happens in that time. */
   archiveOrchestrator?: () => Promise<unknown>;
@@ -61,6 +66,9 @@ interface ThreadHostConfig {
   workerFinalWords: string;
   threadGoneError: () => Error;
 }
+
+/** The id bb gives the environment of a thread; one per thread is enough for the fake. */
+const environmentIdOf = (threadId: string) => `env_${threadId}`;
 
 const startedWorker: Spawner = (_spawn, id) => Promise.resolve({ id, status: "starting" });
 
@@ -89,6 +97,7 @@ function resolveLookup(threadId: string, context: LookupContext) {
     status,
     archivedAt: isRouter ? null : (options.workerArchivedAt?.() ?? null),
     deletedAt: null,
+    environmentId: environmentIdOf(threadId),
     canRestoreEnvironment: destroyed.has(threadId),
   });
 }
@@ -144,6 +153,19 @@ function fakeTree(options: FakeThreadsOptions) {
   };
 }
 
+/** The folder each worker started in, by environment id, as bb would report it. */
+type WorkerFolders = Map<string, string | null>;
+
+function fakeEnvironments(options: FakeThreadsOptions, folders: WorkerFolders) {
+  return {
+    get: ({ environmentId }: { environmentId: string }) =>
+      Promise.resolve({
+        id: environmentId,
+        path: options.workerFolder ?? folders.get(environmentId) ?? null,
+      }),
+  };
+}
+
 function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
   const spawnWorker = options.spawnWorker ?? startedWorker;
   let workers = 0;
@@ -151,7 +173,9 @@ function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
   const routerIds = new Set(config.orchestratorIds);
   const destroyed = new Set<string>();
   const lookup: LookupContext = { options, config, routerIds, destroyed };
-  return {
+  const folders: WorkerFolders = new Map();
+  const environments = fakeEnvironments(options, folders);
+  const threads = {
     spawn: async (args: SpawnArgs) => {
       checkSpawnEnvironment(args.environment);
       if (!isWorkerSpawn(args)) {
@@ -172,7 +196,9 @@ function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
         return { id, status: config.idleStatus };
       }
       workers += 1;
-      return spawnWorker(args, config.workerId(workers));
+      const spawned = await spawnWorker(args, config.workerId(workers));
+      folders.set(environmentIdOf(spawned.id), args.environment?.workspace?.path ?? null);
+      return spawned;
     },
     get: ({ threadId }: { threadId: string }) => resolveLookup(threadId, lookup),
     output: () => ({ output: config.workerFinalWords }),
@@ -198,6 +224,7 @@ function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
     clearContext: () => ({ ok: true }),
     ...fakeTree(options),
   };
+  return { threads, environments };
 }
 
 export { type FakeThreadsOptions, fakeThreads, type OtherThread, type Spawned };

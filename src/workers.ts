@@ -12,15 +12,13 @@ import {
   THREAD_STATUS_IDLE,
   WORKER_MODE_SETTING_LABEL,
   WORKSPACE_RESTORE_TIMEOUT_MS,
-  WORKSPACE_UNMANAGED,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type PermissionMode, startWithin } from "./permission-modes.ts";
-import { defaultSource } from "./projects.ts";
 import { workerPrompt } from "./prompts.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { type Ticket, workerThreadTitle } from "./ticket-model.ts";
-import type { WorkerClones } from "./worker-clones.ts";
+import type { Placed, TicketWorkspaces } from "./ticket-workspaces.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
 /** What the settings decide for one worker start. */
@@ -29,71 +27,6 @@ interface WorkerStart {
   ceiling: PermissionMode;
   /** What the worker runs on; an empty profile leaves every choice to bb. */
   profile: WorkerProfile;
-  /** Makes the clone of a ticket on a git project. */
-  clones: WorkerClones;
-}
-
-/** The ticket fields that decide where its worker runs. */
-type Placed = Pick<Ticket, "id" | "projectId" | "ownClone">;
-
-/**
- * Every worker runs on the machine that holds its project's checkout. bb
- * refuses a host environment without a `hostId` for any workspace except
- * the personal one, though the SDK type marks it optional (ticket T-4 hit
- * this), so the host always comes from the project's default source.
- *
- * A ticket on a git project runs in its own clone, so parallel tickets
- * cannot collide (see `worker-clones.ts` for why it is no bb worktree).
- * Other folders run in place. Both are unmanaged workspaces: bb's project
- * default needs a git branch and refuses a plain folder (seen while
- * dogfooding), but an unmanaged workspace at a named path does not.
- */
-async function environmentFor(bb: BbPluginApi, ticket: Placed, clones: WorkerClones) {
-  const source = await projectFolder(bb, ticket.projectId);
-  const path = ticket.ownClone
-    ? await clones.ensure({ mainPath: source.path, hostId: source.hostId, ticketId: ticket.id })
-    : source.path;
-  const workspace = { type: WORKSPACE_UNMANAGED, path } as const;
-  return { type: "host", hostId: source.hostId, workspace } as const;
-}
-
-/** The local folder of a project, on the machine that holds it. */
-async function projectFolder(bb: BbPluginApi, projectId: string) {
-  const project = await bb.sdk.projects.get({ projectId });
-  const source = defaultSource(project);
-  if (source === undefined || source.type !== "local_path") {
-    throw new SupervisorError(`Project ${project.name} has no local folder to run a worker in.`);
-  }
-  return source;
-}
-
-/**
- * Removes the clone of a ticket that ended, when nothing in it would be
- * lost; the log line is the report. A clone with unpushed work stays for
- * the user. A failure here never fails the close: the ticket is closed
- * either way, and a clone left behind loses nothing.
- */
-async function retireClone(bb: BbPluginApi, clones: WorkerClones, ticket: Placed): Promise<void> {
-  if (!ticket.ownClone) {
-    return;
-  }
-  try {
-    const { path: mainPath } = await projectFolder(bb, ticket.projectId);
-    const retired = await clones.retire({ mainPath, ticketId: ticket.id });
-    if (retired.kind === "removed") {
-      bb.log.info(withFields("worker clone removed", { ticketId: ticket.id, ...retired }));
-    } else if (retired.kind === "kept") {
-      bb.log.warn(withFields("worker clone kept", { ticketId: ticket.id, ...retired }));
-    }
-  } catch (cause) {
-    bb.log.warn(
-      withFields("worker clone check failed; the clone stays", {
-        ticketId: ticket.id,
-        projectId: ticket.projectId,
-        cause: String(cause),
-      }),
-    );
-  }
 }
 
 /**
@@ -111,10 +44,11 @@ async function retireClone(bb: BbPluginApi, clones: WorkerClones, ticket: Placed
  */
 async function startWorker(
   bb: BbPluginApi,
+  workspaces: TicketWorkspaces,
   ticket: Ticket,
-  { ceiling, profile, clones }: WorkerStart,
+  { ceiling, profile }: WorkerStart,
 ) {
-  const environment = await environmentFor(bb, ticket, clones);
+  const environment = await workspaces.place(ticket);
   try {
     return await startWithin({
       ceiling,
@@ -197,9 +131,12 @@ async function unarchiveWorker(bb: BbPluginApi, threadId: string, ticketId: stri
  * bb with a managed worktree: the environment turns `destroyed` and sends
  * fail), so that workspace is restored too. The restore call returns
  * while the thread is still `starting`; the wait for `idle` is what makes
- * the send that follows safe. A ticket with its own clone is never
- * restored: what bb would bring back is the worktree of a worker from an
- * earlier plugin version, and a new worker in a clone replaces it.
+ * the send that follows safe.
+ *
+ * A worker of a ticket with its own clone must run in that clone. One
+ * that runs anywhere else was started by an earlier plugin version in a
+ * bb worktree; it is released, and a new worker in the clone replaces it,
+ * so no worker goes back to work in a worktree.
  *
  * Returns false when this worker cannot take the message, and the caller
  * then starts a new worker: its thread is gone, or the restore failed or
@@ -211,26 +148,24 @@ async function unarchiveWorker(bb: BbPluginApi, threadId: string, ticketId: stri
  */
 async function reviveWorker(
   bb: BbPluginApi,
-  clones: WorkerClones,
+  workspaces: TicketWorkspaces,
   ticket: Placed,
   threadId: string,
 ): Promise<boolean> {
   const ticketId = ticket.id;
   try {
-    if (ticket.ownClone) {
-      await environmentFor(bb, ticket, clones);
-    }
+    const clone = ticket.ownClone ? (await workspaces.place(ticket)).workspace.path : null;
     await unarchiveWorker(bb, threadId, ticketId);
     const thread = await bb.sdk.threads.get({ threadId });
     if (thread.deletedAt !== null) {
       return false;
     }
-    if (!thread.canRestoreEnvironment) {
-      return true;
-    }
-    if (ticket.ownClone) {
+    if (clone !== null && !(await workspaces.holds(thread.environmentId, clone))) {
       await releaseWorker(bb, threadId, ticketId);
       return false;
+    }
+    if (!thread.canRestoreEnvironment) {
+      return true;
     }
   } catch (cause) {
     if (isThreadGone(cause)) {
@@ -272,4 +207,4 @@ async function workerFinalWords(bb: BbPluginApi, threadId: string): Promise<stri
   }
 }
 
-export { releaseWorker, retireClone, reviveWorker, startWorker, workerFinalWords };
+export { releaseWorker, reviveWorker, startWorker, workerFinalWords };

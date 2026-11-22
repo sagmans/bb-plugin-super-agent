@@ -13,22 +13,18 @@
  * another machine.
  */
 
-import { execFile } from "node:child_process";
 import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
-import process from "node:process";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { git, gitInClone, withoutCredentials } from "./clone-git.ts";
 import {
   CLONE_DEPTH,
   CLONE_REMOTE,
   CLONES_DIRNAME,
-  GIT_BIN,
   GIT_CLONE_TIMEOUT_MS,
+  GIT_CONFIG_UNSET_EXIT,
   GIT_HOOKS_PATH_KEY,
-  GIT_LOCAL_TIMEOUT_MS,
-  GIT_MAX_BUFFER_BYTES,
-  GIT_NO_PROMPT_ENV,
-  GIT_REPOSITORY_ENV_KEYS,
+  GIT_INERT_CONFIG_KEYS,
   TICKET_ID_PATTERN,
 } from "./constants.ts";
 import { WorkerCloneError } from "./worker-clone-error.ts";
@@ -55,38 +51,6 @@ interface WorkerClones {
   ensure: (request: CloneRequest) => Promise<string>;
   /** Removes the clone of a ticket that ended, only when nothing in it would be lost. */
   retire: (request: Pick<CloneRequest, "mainPath" | "ticketId">) => Promise<CloneRetirement>;
-}
-
-/**
- * The environment of every git call of the plugin, and of the smoke
- * scenario that proves it: see `GIT_REPOSITORY_ENV_KEYS`.
- */
-function gitEnv(): NodeJS.ProcessEnv {
-  // biome-ignore lint/style/noProcessEnv: git needs PATH, HOME and the user's sign-in variables from the bb process.
-  const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_NO_PROMPT_ENV };
-  for (const key of GIT_REPOSITORY_ENV_KEYS) {
-    delete env[key];
-  }
-  return env;
-}
-
-/** Runs git without a shell and returns its trimmed output; the folder is always named. */
-function git(cwd: string, args: readonly string[], timeoutMs = GIT_LOCAL_TIMEOUT_MS) {
-  return new Promise<string>((done, fail) => {
-    execFile(
-      GIT_BIN,
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: GIT_MAX_BUFFER_BYTES, env: gitEnv() },
-      (error, stdout, stderr) => {
-        if (error === null) {
-          done(stdout.trim());
-          return;
-        }
-        const detail = stderr.trim() || stdout.trim() || error.message;
-        fail(new Error(`git ${args[0]} failed in ${cwd}: ${detail}`, { cause: error }));
-      },
-    );
-  });
 }
 
 /** Whether something is at the path; a symlink counts, and is refused later. */
@@ -151,46 +115,68 @@ async function originOf(mainPath: string): Promise<string> {
  * A shallow clone from the remote, never from the main clone's folder:
  * git ignores `--depth` for a local path, and the remote also gives the
  * newest default branch, not the state of the user's checkout.
+ *
+ * `--depth` alone follows only the default branch. A branch that the
+ * worker pushes would then get no remote-tracking ref, and the check
+ * before a removal would read its commits as unpushed for ever. So every
+ * branch is followed, each with one commit.
  */
-async function create(mainPath: string, root: string, path: string, origin: string) {
+async function create(root: string, path: string, origin: string) {
   try {
     await mkdir(root, { recursive: true });
     await git(
       root,
-      ["clone", `--depth=${CLONE_DEPTH}`, "--origin", CLONE_REMOTE, "--", origin, path],
-      GIT_CLONE_TIMEOUT_MS,
+      [
+        "clone",
+        `--depth=${CLONE_DEPTH}`,
+        "--no-single-branch",
+        "--origin",
+        CLONE_REMOTE,
+        "--",
+        origin,
+        path,
+      ],
+      { timeoutMs: GIT_CLONE_TIMEOUT_MS },
     );
   } catch (cause) {
-    throw new WorkerCloneError(`Cannot clone ${origin} into ${path}.`, { cause });
+    throw new WorkerCloneError(`Cannot clone ${withoutCredentials(origin)} into ${path}.`, {
+      cause,
+    });
   }
-  await copyHooksPath(mainPath, path);
 }
 
 /**
  * Turns on the repository's hooks in the new clone, as they are in the
  * main clone. Only the config value is copied; no script of the
- * repository runs here, outside the worker's permission mode.
+ * repository runs here, outside the worker's permission mode. It runs
+ * for a clone that exists too: a start that failed after the clone was
+ * made must not leave a clone whose pushes skip the hooks.
  */
 async function copyHooksPath(mainPath: string, path: string): Promise<void> {
-  const hooksPath = await git(mainPath, ["config", "--local", "--get", GIT_HOOKS_PATH_KEY]).catch(
-    // Exit 1 is git's answer for a key that is not set.
-    () => "",
-  );
+  const hooksPath = await git(mainPath, ["config", "--local", "--get", GIT_HOOKS_PATH_KEY], {
+    emptyOnExit: GIT_CONFIG_UNSET_EXIT,
+  });
   if (!(isRepoRelative(hooksPath) && (await isPresent(join(path, hooksPath))))) {
     return;
   }
-  await git(path, ["config", "--local", GIT_HOOKS_PATH_KEY, hooksPath]);
+  await gitInClone(path, ["config", "--local", GIT_HOOKS_PATH_KEY, hooksPath]);
 }
 
 /** A folder already at the ticket's place is used only when it is that clone. */
 async function requireOwnClone(path: string, origin: string): Promise<void> {
-  const problem = await cloneProblem(path);
-  const found = problem === null ? await git(path, ["remote", "get-url", CLONE_REMOTE]) : "";
-  if (problem !== null || found !== origin) {
+  const problem =
+    (await cloneProblem(path)) ??
+    ((await remoteOf(path)) === origin ? null : `not a clone of ${withoutCredentials(origin)}`);
+  if (problem !== null) {
     throw new WorkerCloneError(
-      `${path} exists and is not this ticket's clone of ${origin}${problem === null ? "" : ` (${problem})`}. Move it away, then try the ticket again.`,
+      `${path} exists and is not this ticket's clone (${problem}). Move it away, then try the ticket again.`,
     );
   }
+}
+
+/** The remote of a folder at a ticket's place; empty when it has none. */
+function remoteOf(path: string): Promise<string> {
+  return gitInClone(path, ["remote", "get-url", CLONE_REMOTE]).catch(() => "");
 }
 
 /** Why the folder is not a clone of its own, or null when it is one. */
@@ -199,7 +185,7 @@ async function cloneProblem(path: string): Promise<string | null> {
     return "not a plain folder";
   }
   try {
-    const top = await git(path, ["rev-parse", "--show-toplevel"]);
+    const top = await gitInClone(path, ["rev-parse", "--show-toplevel"]);
     return (await realpath(top)) === (await realpath(path)) ? null : "not the top of a clone";
   } catch {
     return "not a git clone";
@@ -207,22 +193,40 @@ async function cloneProblem(path: string): Promise<string | null> {
 }
 
 /**
+ * The clone's own settings that the plugin does not know to be inert:
+ * see `GIT_INERT_CONFIG_KEYS`. Reading the list runs nothing.
+ */
+async function unknownSettings(path: string): Promise<string[]> {
+  const keys = await gitInClone(path, ["config", "--local", "--list", "--name-only"]);
+  return keys
+    .split("\n")
+    .filter((key) => key !== "" && !GIT_INERT_CONFIG_KEYS.some((inert) => inert.test(key)));
+}
+
+/**
  * Everything that a delete would lose. The remote is not asked: a push
  * moves the clone's own remote-tracking refs, so they already say what
- * the remote has.
+ * the remote has. A clone that the plugin cannot read safely is kept.
  */
 async function reasonsToKeep(root: string, path: string): Promise<string[]> {
   const problem = await cloneProblem(path);
   if (problem !== null) {
     return [problem];
   }
+  // Cannot differ today: the ticket id holds no separator and a symlink is
+  // refused above. It stays as the last check before a recursive delete.
   if (dirname(await realpath(path)) !== (await realpath(root))) {
     return ["not inside the clone folder"];
   }
+  const unknown = await unknownSettings(path);
+  if (unknown.length > 0) {
+    return [`git settings that the plugin does not read past: ${unknown.join(", ")}`];
+  }
   const [changes, stashes, unpushed] = await Promise.all([
-    git(path, ["status", "--porcelain"]),
-    git(path, ["stash", "list"]),
-    git(path, ["rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes"]),
+    gitInClone(path, ["status", "--porcelain"]),
+    // The ref, not `git stash list`: that is `git log`, which can run a signature program.
+    gitInClone(path, ["for-each-ref", "refs/stash"]),
+    gitInClone(path, ["rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes"]),
   ]);
   return [
     ...(changes === "" ? [] : ["uncommitted or untracked files"]),
@@ -233,7 +237,7 @@ async function reasonsToKeep(root: string, path: string): Promise<string[]> {
 
 /** The branch tips of a clone about to be removed, for the report of the delete. */
 async function branchTips(path: string): Promise<string[]> {
-  const tips = await git(path, [
+  const tips = await gitInClone(path, [
     "for-each-ref",
     "--format=%(refname:short)@%(objectname:short)",
     "refs/heads",
@@ -252,8 +256,9 @@ async function ensureClone(hosts: Hosts, request: CloneRequest): Promise<string>
     // clone it has, with whatever work is in it.
     await requireOwnClone(path, origin);
   } else {
-    await create(mainPath, root, path, origin);
+    await create(root, path, origin);
   }
+  await copyHooksPath(mainPath, path);
   const seen = await hosts.pathsExist({ hostId, paths: [path] });
   if (seen.existence[path] !== true) {
     throw new WorkerCloneError(
@@ -288,4 +293,4 @@ function gitWorkerClones(sdk: { hosts: Hosts }): WorkerClones {
   return { ensure: (request) => ensureClone(sdk.hosts, request), retire: retireClone };
 }
 
-export { type CloneRequest, type CloneRetirement, gitEnv, gitWorkerClones, type WorkerClones };
+export { type CloneRequest, type CloneRetirement, gitWorkerClones, type WorkerClones };

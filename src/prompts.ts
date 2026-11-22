@@ -244,6 +244,7 @@ const OWN_CLONE_NOTE = [
   "You work in your own clone of the repository, made for this ticket, so other tickets cannot collide with your changes.",
   "It is a shallow clone of the default branch (one commit of history) with no installed dependencies: install them as the project says, and run the project's hook setup if it has one.",
   "Fetch, rebase and push work as usual. Get older history only when the task needs it, and only as far as needed (git fetch --deepen=<n>).",
+  "The user's own checkout does not see this clone's commits or branches. Push what you deliver; if the project's rules do not let you push, give this folder's path in `delivery`.",
 ].join(" ");
 
 /**

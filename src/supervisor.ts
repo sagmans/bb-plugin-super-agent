@@ -37,6 +37,7 @@ import { type CloseResult, unfinishedForWorker } from "./ticket-format.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
 import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
+import { TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
 import type { WorkerClones } from "./worker-clones.ts";
@@ -63,6 +64,7 @@ class Supervisor {
   private readonly settings: SupervisorSettings;
   private readonly linear: LinearSync;
   private readonly control: WorkerControl;
+  private readonly workspaces: TicketWorkspaces;
   private readonly archived: ArchivedWorkers;
   private readonly related: RelatedThreads;
 
@@ -77,7 +79,8 @@ class Supervisor {
     this.orchestrator = orchestrator;
     this.settings = settings;
     this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
-    this.control = new WorkerControl(bb, store, settings.workerClones, settings.workerLockWaitMs);
+    this.workspaces = new TicketWorkspaces(bb, settings.workerClones);
+    this.control = new WorkerControl(bb, store, this.workspaces, settings.workerLockWaitMs);
     this.related = new RelatedThreads(bb, store, this.control);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
@@ -412,8 +415,7 @@ class Supervisor {
     const ceiling = this.settings.workerPermissionCeiling();
     try {
       const profile = this.settings.workerProfile();
-      const clones = this.settings.workerClones;
-      const thread = await startWorker(this.bb, ticket, { ceiling, profile, clones });
+      const thread = await startWorker(this.bb, this.workspaces, ticket, { ceiling, profile });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(
         withFields(attached === undefined ? "worker discarded" : "worker launched", {

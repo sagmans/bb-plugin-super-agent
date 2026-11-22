@@ -198,6 +198,40 @@ export const GIT_LOCAL_TIMEOUT_MS = 30_000;
 export const GIT_MAX_BUFFER_BYTES = 1_048_576;
 /** The local config key that turns on a repository's own hooks. */
 export const GIT_HOOKS_PATH_KEY = "core.hooksPath";
+/** git's exit code for a config key that is not set. */
+export const GIT_CONFIG_UNSET_EXIT = 1;
+/**
+ * Put before every git command that the plugin runs inside a ticket's
+ * clone. The worker can write that clone's config, and git runs programs
+ * that a config names (a file-system monitor, a hook). The plugin runs
+ * outside the worker's permission mode, so it must run none of them.
+ */
+export const GIT_IN_CLONE_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "--no-optional-locks",
+] as const;
+/**
+ * The local settings that a clone may hold when the plugin reads its
+ * working tree: those of a new clone, and those of a normal commit, fetch
+ * and push. Any other setting may name a program that git runs (a filter,
+ * a diff or merge driver), so the plugin then keeps the clone unread.
+ * An allowlist, because git keeps adding settings that run a program.
+ */
+export const GIT_INERT_CONFIG_KEYS = [
+  /^core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|hookspath)$/u,
+  /^remote\..+\.(?:url|pushurl|fetch)$/u,
+  /^branch\..+\.(?:remote|merge|rebase|pushremote)$/u,
+  /^user\.(?:name|email|signingkey)$/u,
+  /^(?:commit|tag)\.gpgsign$/u,
+  /^gpg\.format$/u,
+  /^push\.(?:default|autosetupremote)$/u,
+  /^pull\.(?:rebase|ff)$/u,
+] as const;
+/** Sign-in data inside a URL (`https://user:token@host`); it must not reach a message or a log. */
+export const URL_CREDENTIALS_PATTERN = /(?<=:\/\/)[^/@\s]+@/gu;
 /** Stops git from waiting for a password on a terminal that the plugin does not have. */
 export const GIT_NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0" } as const;
 /**

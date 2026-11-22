@@ -83,6 +83,8 @@ interface RaceOptions extends FakeThreadsOptions {
   linearBridge?: LinearBridge;
   /** The project is a plain folder with no git remote, so its tickets get no clone. */
   plainFolder?: boolean;
+  /** Makes the next clone request fail with what it returns; nothing fails while it returns nothing. */
+  cloneFailure?: () => Error | undefined;
   /** Optional canned sequence of issue ids returned by the default recording bridge. */
   createdIssueIds?: readonly (string | null)[];
 }
@@ -147,11 +149,18 @@ function recordingLinearBridge(createdIssueIds: readonly (string | null)[] = [])
 const clonePath = (ticketId: string) => `${CLONE_ROOT}/${ticketId}`;
 
 /** In-memory clones, so the fake hosts need no git, no network and no real folder. */
-function recordingClones(): { clones: WorkerClones; calls: CloneCallLog } {
+function recordingClones(failure?: () => Error | undefined): {
+  clones: WorkerClones;
+  calls: CloneCallLog;
+} {
   const calls: CloneCallLog = { ensured: [], retired: [] };
   const clones: WorkerClones = {
     ensure: (request) => {
       calls.ensured.push(request);
+      const failed = failure?.();
+      if (failed !== undefined) {
+        return Promise.reject(failed);
+      }
       return Promise.resolve(clonePath(request.ticketId));
     },
     retire: ({ ticketId }) => {
@@ -217,7 +226,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
     settings: { ...options.settings, maxConcurrentWorkers: options.maxWorkers },
     sdk: {
       projects: { list: () => all, get: () => primary },
-      threads: fakeThreads(options, THREAD_HOST_CONFIG),
+      ...fakeThreads(options, THREAD_HOST_CONFIG),
     },
   });
   liveHarnesses.add(harness);
@@ -226,7 +235,7 @@ async function startRace(options: RaceOptions): Promise<Race> {
   }
   const recorded = recordingLinearBridge(options.createdIssueIds);
   const linearBridge = options.linearBridge ?? recorded.bridge;
-  const cloned = recordingClones();
+  const cloned = recordingClones(options.cloneFailure);
   await pluginWith({
     workerLockWaitMs: options.workerLockWaitMs,
     noticeRetryBaseMs: options.noticeRetryBaseMs ?? FAST_NOTICE_RETRY_MS,

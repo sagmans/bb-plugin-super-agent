@@ -23,9 +23,10 @@ import { SupervisorError } from "./supervisor-error.ts";
 import { type Claim, canRetry } from "./ticket-claims.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
+import type { TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
-import type { WorkerClones } from "./worker-clones.ts";
-import { releaseWorker, retireClone, reviveWorker } from "./workers.ts";
+import { WorkerCloneError } from "./worker-clone-error.ts";
+import { releaseWorker, reviveWorker } from "./workers.ts";
 
 /** Sets a claimed worker to work: the user's words, a retry message, or a rerun of its failed turn. */
 type Send = (workerThreadId: string) => Promise<unknown>;
@@ -39,18 +40,23 @@ type Send = (workerThreadId: string) => Promise<unknown>;
 class WorkerControl {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
-  /** Makes and removes the clones of tickets on git projects. */
-  private readonly clones: WorkerClones;
+  /** Where each ticket's worker runs; see `TicketWorkspaces`. */
+  private readonly workspaces: TicketWorkspaces;
   /** One lock per ticket id; see the file comment. */
   private readonly lock: KeyedLock;
   /** Woken workers whose message is not sent yet; see `isWaking`. */
   private readonly waking = new Set<string>();
 
   /** `lockWaitMs`: how long one operation of a ticket waits for the one before it. */
-  constructor(bb: BbPluginApi, store: TicketStore, clones: WorkerClones, lockWaitMs: number) {
+  constructor(
+    bb: BbPluginApi,
+    store: TicketStore,
+    workspaces: TicketWorkspaces,
+    lockWaitMs: number,
+  ) {
     this.bb = bb;
     this.store = store;
-    this.clones = clones;
+    this.workspaces = workspaces;
     this.lock = new KeyedLock(lockWaitMs);
   }
 
@@ -281,10 +287,15 @@ class WorkerControl {
     }
     let revived: boolean;
     try {
-      revived = await reviveWorker(this.bb, this.clones, ticket, ticket.workerThreadId);
+      revived = await reviveWorker(this.bb, this.workspaces, ticket, ticket.workerThreadId);
     } catch (cause) {
       // The wake may have unarchived the worker before it failed.
       await this.releaseClosedWorker(ticket.id);
+      if (cause instanceof WorkerCloneError) {
+        // Not a passing failure: the same message would fail the same
+        // way, so the user gets the reason, not a request to send again.
+        throw cause;
+      }
       throw new SupervisorError(
         `Could not wake the worker of ticket ${ticket.id}. Send the message again.`,
         { cause },
@@ -338,7 +349,7 @@ class WorkerControl {
     if (ticket.workerThreadId !== null) {
       await releaseWorker(this.bb, ticket.workerThreadId, ticket.id);
     }
-    await retireClone(this.bb, this.clones, ticket);
+    await this.workspaces.release(ticket);
   }
 
   /**
