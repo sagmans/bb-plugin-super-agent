@@ -86,7 +86,7 @@ class Supervisor {
     this.control = new WorkerControl(bb, store, workspaces, settings.workerLockWaitMs);
     this.related = new RelatedThreads(bb, store, this.control);
     this.waiting = new WaitingWorkers(bb, settings.waitingWorkers, (threadId) =>
-      this.reconcileWorker(threadId),
+      this.lookAtWaitingWorker(threadId),
     );
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
@@ -247,7 +247,6 @@ class Supervisor {
     if (unreported && (await this.waiting.holdForStartedThreads(threadId, seen.id))) {
       return;
     }
-    this.waiting.forget(threadId);
     // After a read of bb, only the ticket as this turn end saw it settles.
     const settled = await this.store.settleTurn(
       threadId,
@@ -255,8 +254,11 @@ class Supervisor {
       unreported ? seen : undefined,
     );
     if (settled === undefined) {
+      // A wait that is not over keeps its looks: the ticket may still be working.
+      this.waiting.lookLater(threadId);
       return;
     }
+    this.waiting.forget(threadId);
     if (settled.ticket.acceptPending && settled.ticket.stage === "ready") {
       await Promise.all([this.drainQueue(), this.finishAccepted(settled.ticket)]);
       return;
@@ -272,6 +274,11 @@ class Supervisor {
       unlink,
       notify.then(() => this.releaseClosed(settled.ticket.id)),
     ]);
+  }
+
+  /** A thread started a turn: a worker that waited for its threads has gone on. */
+  onThreadActive(threadId: string): void {
+    this.waiting.forget(threadId);
   }
 
   /** Marks a worker turn failed first in event order, then enriches it with the cause from bb. */
@@ -399,6 +406,20 @@ class Supervisor {
         withFields("idle request failed", { ticketId: closed.id, cause: String(cause) }),
       );
     });
+  }
+
+  /**
+   * A waiting worker's look (see `WaitingWorkers`): its wait ends once its
+   * ticket no longer waits on a turn of it, as after a close, a failure,
+   * or the loss of the worker; otherwise the reconcile settles or holds.
+   */
+  private async lookAtWaitingWorker(threadId: string): Promise<void> {
+    const ticket = this.store.openTicketByWorker(threadId);
+    if (ticket === undefined || !isSettling(ticket)) {
+      this.waiting.forget(threadId);
+      return;
+    }
+    await this.reconcileWorker(threadId);
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

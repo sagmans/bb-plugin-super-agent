@@ -7,6 +7,7 @@
  */
 
 import assert from "node:assert/strict";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { NOTE_NO_REPORT } from "../src/constants.ts";
 import {
   disposeRaces,
@@ -31,6 +32,10 @@ const OWNED_REVIEW = "thr_wait_owned_review";
 const GRACE_MS = 20;
 /** Longer than the grace, so a look that would settle the ticket has run. */
 const PAST_GRACE_MS = 60;
+/** The wait limit in the steps that reach it; real bb allows two hours. */
+const MAX_WAIT_MS = 150;
+/** Longer than the wait limit. */
+const PAST_MAX_WAIT_MS = 200;
 
 /** The fake host's view of the worker and the threads it started; a step changes them. */
 interface Waiting {
@@ -40,7 +45,7 @@ interface Waiting {
 }
 
 /** One ticket whose worker started a child and a lifecycle-owned review thread, both running. */
-async function workerWithRunningReviews(): Promise<Waiting> {
+async function workerWithRunningReviews(maxWaitMs?: number): Promise<Waiting> {
   const worker = { status: RUNNING_STATUS };
   const threads = new Map<string, OtherThread>([
     [CHILD_REVIEW, { status: RUNNING_STATUS, createdAt: Date.now(), archivedAt: null }],
@@ -49,6 +54,7 @@ async function workerWithRunningReviews(): Promise<Waiting> {
   const race = await startRace({
     maxWorkers: SPARE_SLOTS,
     waitingWorkerGraceMs: GRACE_MS,
+    waitingWorkerMaxWaitMs: maxWaitMs,
     otherThreads: threads,
     descendants: new Map([[workerId(1), [CHILD_REVIEW]]]),
     cascade: new Map([[workerId(1), [OWNED_REVIEW]]]),
@@ -172,6 +178,37 @@ async function turnThatAlreadyStartedIsNotSettled(): Promise<void> {
   );
 }
 
+/** The worker starts its next turn, as bb tells the plugin. */
+async function workerGoesOn(waiting: Waiting): Promise<void> {
+  waiting.worker.status = RUNNING_STATUS;
+  await waiting.race.harness.emitThreadEvent("thread.active", {
+    thread: makeThreadResponse({ id: workerId(1) }),
+  });
+}
+
+async function waitLimitSettlesWhateverRuns(): Promise<void> {
+  const waiting = await workerWithRunningReviews(MAX_WAIT_MS);
+  await endTurnUnreported(waiting);
+  await pause(PAST_MAX_WAIT_MS);
+  // The next look finds the owned review still running, but the limit has passed.
+  await reviewEnds(waiting, CHILD_REVIEW);
+  await pause(PAST_GRACE_MS);
+  await waitUntil(
+    async () => (await openStages(waiting.race.harness))[FIRST_TICKET_ID] === "ready",
+    "the ticket to settle once the wait limit passed",
+  );
+}
+
+async function eachWaitHasItsOwnLimit(): Promise<void> {
+  const waiting = await workerWithRunningReviews(MAX_WAIT_MS);
+  await endTurnUnreported(waiting);
+  await pause(PAST_MAX_WAIT_MS);
+  // The worker went on and waits again, for a second review round: a new wait.
+  await workerGoesOn(waiting);
+  await endTurnUnreported(waiting);
+  await assertStillWorking(waiting, "a second wait counted the first one's time");
+}
+
 export function runWaitingWorkers(): Promise<void> {
   const steps: Step[] = [
     ["an unreported turn waits for running reviews", unreportedTurnWaitsForRunningReviews],
@@ -180,6 +217,8 @@ export function runWaitingWorkers(): Promise<void> {
     ["an unreported turn with nothing running settles", unreportedTurnWithNothingRunningSettles],
     ["a review waiting on the user does not hold", reviewWaitingOnTheUserDoesNotHold],
     ["a turn that already started is not settled", turnThatAlreadyStartedIsNotSettled],
+    ["the wait limit settles whatever runs", waitLimitSettlesWhateverRuns],
+    ["each wait has its own limit", eachWaitHasItsOwnLimit],
   ];
   return runSteps("waiting workers", steps, disposeRaces);
 }

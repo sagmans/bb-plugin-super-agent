@@ -628,9 +628,8 @@ export const WAITING_WORKER_GRACE_MS = 60_000;
 /**
  * A waiting worker is looked at again after this long even when no
  * thread ended meanwhile: a thread it started can be archived or deleted,
- * which bb reports with no turn end.
+ * which bb reports with no turn end. Ten minutes.
  */
-/** Ten minutes. */
 export const WAITING_WORKER_RECHECK_MS = 600_000;
 /**
  * The longest a worker may wait for threads it started. A thread can run

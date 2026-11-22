@@ -66,6 +66,7 @@ function registerLifecycleEvents(
   bb.events.on(
     "thread.active",
     guard("thread.active", async ({ thread }) => {
+      supervisor.onThreadActive(thread.id);
       await Promise.all([orchestrator.onActive(thread.id), store.markActive(thread.id)]);
     }),
   );
@@ -118,6 +119,8 @@ interface PluginOptions {
   archiveUndoGraceMs?: number;
   /** See `WAITING_WORKER_GRACE_MS`; the smoke scenarios shorten it, so a waiting worker settles within a run. */
   waitingWorkerGraceMs?: number;
+  /** See `WAITING_WORKER_MAX_WAIT_MS`; the smoke scenarios shorten it to reach the limit. */
+  waitingWorkerMaxWaitMs?: number;
   /** Override for Linear CLI calls so smoke scenarios stay offline and deterministic. */
   linearBridge?: LinearBridge;
   /** Override for ticket clones, so smoke scenarios with a fake bb need no git and no network. */
@@ -150,12 +153,12 @@ function watchSettings(
   };
 }
 
-/** See `WaitingWorkers`; only the grace is shortened in the smoke scenarios. */
+/** See `WaitingWorkers`; the smoke scenarios shorten the grace and the limit. */
 function waitTimings(options: PluginOptions): WaitTimings {
   return {
     graceMs: options.waitingWorkerGraceMs ?? WAITING_WORKER_GRACE_MS,
     recheckMs: WAITING_WORKER_RECHECK_MS,
-    maxWaitMs: WAITING_WORKER_MAX_WAIT_MS,
+    maxWaitMs: options.waitingWorkerMaxWaitMs ?? WAITING_WORKER_MAX_WAIT_MS,
   };
 }
 
