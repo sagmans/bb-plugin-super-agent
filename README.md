@@ -597,6 +597,7 @@ fake host:
 - a clone's git settings run no command at the close;
 - a clone with a submodule stays, and the plugin runs nothing from it;
 - a tag that is not pushed keeps the clone;
+- a clone of a large repository is removed;
 - a reused clone gets its hooks back;
 - a `GIT_DIR` that leaked into the plugin does not reach the main clone;
 - a folder that is not the ticket's clone is refused and kept;

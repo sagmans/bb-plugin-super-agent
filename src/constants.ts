@@ -196,6 +196,8 @@ export const GIT_CLONE_TIMEOUT_MS = 300_000;
 /** Every other git call reads or writes local files only. */
 export const GIT_LOCAL_TIMEOUT_MS = 30_000;
 export const GIT_MAX_BUFFER_BYTES = 1_048_576;
+/** The most of git's own words that a message or a log line carries. */
+export const GIT_ERROR_DETAIL_MAX_CHARS = 2000;
 /** The local config key that turns on a repository's own hooks. */
 export const GIT_HOOKS_PATH_KEY = "core.hooksPath";
 /** The file mode that git gives a submodule in the index. */

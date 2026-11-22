@@ -16,7 +16,7 @@
 import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { git, gitInClone, withoutCredentials } from "./clone-git.ts";
+import { git, gitInClone, gitInCloneFinds, withoutCredentials } from "./clone-git.ts";
 import {
   CLONE_DEPTH,
   CLONE_REMOTE,
@@ -39,8 +39,9 @@ interface CloneRequest {
 }
 
 /**
- * What became of a closed ticket's clone. `kept` names every reason, so
- * the log line is the report of the check that ran before any delete.
+ * What became of a closed ticket's clone. `kept` names every kind of
+ * unpushed work, or the one thing that stopped the plugin from reading
+ * the clone, so the log line is the report of the check before a delete.
  */
 type CloneRetirement =
   | { kind: "absent" }
@@ -219,8 +220,9 @@ async function hasSubmodules(path: string): Promise<boolean> {
   if (await isPresent(join(path, GIT_SUBMODULES_DIR))) {
     return true;
   }
-  const entries = await gitInClone(path, ["ls-files", "--stage"]);
-  return entries.split("\n").some((entry) => entry.startsWith(`${GIT_SUBMODULE_MODE} `));
+  return gitInCloneFinds(path, ["ls-files", "--stage"], (entry) =>
+    entry.startsWith(`${GIT_SUBMODULE_MODE} `),
+  );
 }
 
 /**

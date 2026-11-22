@@ -5,10 +5,11 @@
  * from a clone's settings) are in one place, away from the clone's life.
  */
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import process from "node:process";
 import {
   GIT_BIN,
+  GIT_ERROR_DETAIL_MAX_CHARS,
   GIT_IN_CLONE_ARGS,
   GIT_LOCAL_TIMEOUT_MS,
   GIT_MAX_BUFFER_BYTES,
@@ -34,6 +35,11 @@ function gitEnv(): NodeJS.ProcessEnv {
 /** A remote URL, or git's own words, without the sign-in data a URL can hold. */
 function withoutCredentials(text: string): string {
   return text.replace(URL_CREDENTIALS_PATTERN, "");
+}
+
+/** git's own words for a failure, cut to a size that a message and a log line can hold. */
+function detailOf(text: string): string {
+  return withoutCredentials(text).slice(0, GIT_ERROR_DETAIL_MAX_CHARS);
 }
 
 /** How one git call differs from a local read. */
@@ -68,7 +74,7 @@ function git(cwd: string, args: readonly string[], call: GitCall = {}) {
           done("");
           return;
         }
-        const detail = withoutCredentials(stderr.trim() || stdout.trim() || error.message);
+        const detail = detailOf(stderr.trim() || stdout.trim() || error.message);
         fail(new WorkerCloneError(`git ${command} failed in ${cwd}: ${detail}`, { cause: error }));
       },
     );
@@ -80,4 +86,52 @@ function gitInClone(path: string, args: readonly string[], call?: GitCall): Prom
   return git(path, args, { ...call, inClone: true });
 }
 
-export { git, gitEnv, gitInClone, withoutCredentials };
+/**
+ * Whether git inside a ticket's clone prints a line that `wanted`
+ * accepts. The output is read as it comes and never kept, so a list with
+ * one line for each file of a large repository has no size limit, and
+ * git stops at the first line that answers the question.
+ */
+function gitInCloneFinds(
+  path: string,
+  args: readonly string[],
+  wanted: (line: string) => boolean,
+): Promise<boolean> {
+  const [command] = args;
+  return new Promise<boolean>((done, fail) => {
+    const child = spawn(GIT_BIN, [...GIT_IN_CLONE_ARGS, ...args], {
+      cwd: path,
+      env: gitEnv(),
+      timeout: GIT_LOCAL_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let found = false;
+    let rest = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop() ?? "";
+      if (!found && lines.some(wanted)) {
+        found = true;
+        child.kill();
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      errors = (errors + chunk).slice(0, GIT_ERROR_DETAIL_MAX_CHARS);
+    });
+    const failed = (detail: string, cause?: unknown) =>
+      fail(new WorkerCloneError(`git ${command} failed in ${path}: ${detail}`, { cause }));
+    child.on("error", (cause) => failed(detailOf(cause.message), cause));
+    child.on("close", (code, signal) => {
+      if (found || (code === 0 && wanted(rest))) {
+        done(true);
+      } else if (code === 0) {
+        done(false);
+      } else {
+        failed(detailOf(errors.trim() || `exit ${code ?? signal}`));
+      }
+    });
+  });
+}
+
+export { git, gitEnv, gitInClone, gitInCloneFinds, withoutCredentials };

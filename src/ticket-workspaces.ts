@@ -2,8 +2,11 @@
  * Where the worker of a ticket runs, from the first start to the close.
  * One owner for the whole life of that folder, so the rule "a ticket on a
  * git project works in its own clone, any other ticket in the project's
- * folder" is written once: `place` before a worker starts, `reopen`
- * before one wakes, and `release` when the ticket has closed.
+ * folder" is written once: `place` before a worker starts, `prepare`
+ * and `runsIn` before one wakes, and `release` when the ticket has
+ * closed. Call `place`, `prepare` and `release` only inside the ticket's
+ * lock, which `WorkerControl` holds: a clone must never be checked or
+ * removed while git still makes it.
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -17,8 +20,12 @@ import type { WorkerClones } from "./worker-clones.ts";
 /** The ticket fields that decide where its worker runs. */
 type Placed = Pick<Ticket, "id" | "projectId" | "ownClone">;
 
-/** The bb environment of a worker, as `place` builds it. */
-type Placement = Awaited<ReturnType<TicketWorkspaces["place"]>>;
+/** The bb environment of a worker: always a named folder on the host of its project. */
+interface Placement {
+  type: "host";
+  hostId: string;
+  workspace: { type: typeof WORKSPACE_UNMANAGED; path: string };
+}
 
 class TicketWorkspaces {
   private readonly bb: BbPluginApi;
@@ -43,7 +50,7 @@ class TicketWorkspaces {
    * project default needs a git branch and refuses a plain folder (seen
    * while dogfooding), but an unmanaged workspace at a named path does not.
    */
-  async place(ticket: Placed) {
+  async place(ticket: Placed): Promise<Placement> {
     const source = await this.projectFolder(ticket.projectId);
     const path = ticket.ownClone
       ? await this.clones.ensure({
@@ -52,27 +59,35 @@ class TicketWorkspaces {
           ticketId: ticket.id,
         })
       : source.path;
-    const workspace = { type: WORKSPACE_UNMANAGED, path } as const;
-    return { type: "host", hostId: source.hostId, workspace } as const;
+    return { type: "host", hostId: source.hostId, workspace: { type: WORKSPACE_UNMANAGED, path } };
   }
 
   /**
-   * Makes the ticket's folder ready for a worker that wakes, and tells
-   * whether that worker runs in it. Only a ticket with its own clone can
-   * have a worker somewhere else: one that an earlier plugin version
-   * started in a bb worktree. bb knows the folder of every thread, so
-   * this is read, not guessed, whatever state bb left that worktree in.
+   * Makes the clone of a ticket ready again for a worker that wakes; the
+   * close may have removed it. Null for a ticket with no clone of its
+   * own: its worker runs in the project's folder, which the plugin never
+   * removes.
    */
-  async reopen(ticket: Placed, environmentId: string | null): Promise<boolean> {
-    if (!ticket.ownClone) {
+  async prepare(ticket: Placed): Promise<Placement | null> {
+    return ticket.ownClone ? await this.place(ticket) : null;
+  }
+
+  /**
+   * Whether a worker thread runs in the clone that `prepare` gave. Only
+   * a ticket with its own clone can have a worker somewhere else: one
+   * that an earlier plugin version started in a bb worktree. bb knows
+   * the folder of every thread, so this is read, not guessed, whatever
+   * state bb left that worktree in.
+   */
+  async runsIn(clone: Placement | null, environmentId: string | null): Promise<boolean> {
+    if (clone === null) {
       return true;
     }
-    const { workspace } = await this.place(ticket);
     if (environmentId === null) {
       return false;
     }
     const environment = await this.bb.sdk.environments.get({ environmentId });
-    return environment.path === workspace.path;
+    return environment.path === clone.workspace.path;
   }
 
   /**

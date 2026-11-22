@@ -47,6 +47,9 @@ const COMMAND_SETTING = "core.fsmonitor";
 /** The file that the planted command makes, when git runs it. */
 const COMMAND_MARKER = "ran-by-git";
 const UNSAFE_TICKET_ID = "../escape";
+/** Enough tracked files, with names long enough, that their list passes the size git's output may have in one piece. */
+const MANY_FILES = 12_000;
+const LONG_NAME = "a-file-with-a-long-name-so-the-list-of-all-files-is-large".repeat(2);
 const SUBMODULE = "sub";
 /** A filter makes git run a command for each file it reads; here it sits in the submodule's own settings. */
 const SUBMODULE_FILTER = "planted";
@@ -214,6 +217,24 @@ async function cloneWithSubmoduleStaysUnread(): Promise<void> {
   );
 }
 
+/**
+ * The check before a removal reads the list of all tracked files. On a
+ * large repository that list is long; the clone must still go.
+ */
+async function largeCloneIsRemoved(): Promise<void> {
+  const sandbox = makeSandbox();
+  const path = await ensure(sandbox, TICKET_A);
+  mkdirSync(join(path, "many"));
+  for (let index = 0; index < MANY_FILES; index += 1) {
+    writeFileSync(join(path, "many", `${LONG_NAME}-${index}.txt`), "");
+  }
+  run(path, "add", "--", "many");
+  run(path, "commit", "--quiet", "-m", "add many files");
+  run(path, "push", "--quiet", "origin", `HEAD:${BRANCH}`);
+  const retired = await retire(sandbox, TICKET_A);
+  assert.equal(retired.kind, "removed", JSON.stringify(retired).slice(0, 300));
+}
+
 /** A tag that only the clone has is work, like a commit on no remote branch. */
 async function unpushedTagKeepsTheClone(): Promise<void> {
   const sandbox = makeSandbox();
@@ -297,6 +318,7 @@ const CLONES: Step[] = [
   ["a clone's git settings run no command at the close", cloneSettingsRunNoCommandAtTheClose],
   ["a clone with a submodule stays, and is not read", cloneWithSubmoduleStaysUnread],
   ["a tag that is not pushed keeps the clone", unpushedTagKeepsTheClone],
+  ["a clone of a large repository is removed", largeCloneIsRemoved],
   ["a reused clone gets its hooks back", reusedCloneGetsItsHooksBack],
   ["a leaked GIT_DIR does not reach the main clone", leakedGitDirDoesNotReachTheMainClone],
   ["a folder that is not the ticket's clone is refused", foreignFolderIsRefusedAndKept],

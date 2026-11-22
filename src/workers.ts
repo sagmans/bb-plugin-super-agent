@@ -154,12 +154,14 @@ async function reviveWorker(
 ): Promise<boolean> {
   const ticketId = ticket.id;
   try {
+    // Before bb hears of the wake: a clone that cannot be made leaves the worker untouched.
+    const clone = await workspaces.prepare(ticket);
     await unarchiveWorker(bb, threadId, ticketId);
     const thread = await bb.sdk.threads.get({ threadId });
     if (thread.deletedAt !== null) {
       return false;
     }
-    if (!(await workspaces.reopen(ticket, thread.environmentId))) {
+    if (!(await workspaces.runsIn(clone, thread.environmentId))) {
       await releaseWorker(bb, threadId, ticketId);
       return false;
     }

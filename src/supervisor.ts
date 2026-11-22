@@ -64,7 +64,6 @@ class Supervisor {
   private readonly settings: SupervisorSettings;
   private readonly linear: LinearSync;
   private readonly control: WorkerControl;
-  private readonly workspaces: TicketWorkspaces;
   private readonly archived: ArchivedWorkers;
   private readonly related: RelatedThreads;
 
@@ -79,8 +78,8 @@ class Supervisor {
     this.orchestrator = orchestrator;
     this.settings = settings;
     this.linear = new LinearSync(settings.linearTracking, settings.linearBridge);
-    this.workspaces = new TicketWorkspaces(bb, settings.workerClones);
-    this.control = new WorkerControl(bb, store, this.workspaces, settings.workerLockWaitMs);
+    const workspaces = new TicketWorkspaces(bb, settings.workerClones);
+    this.control = new WorkerControl(bb, store, workspaces, settings.workerLockWaitMs);
     this.related = new RelatedThreads(bb, store, this.control);
     this.archived = new ArchivedWorkers(bb, store, this.control, {
       undoGraceMs: settings.archiveUndoGraceMs,
@@ -415,12 +414,7 @@ class Supervisor {
     const ceiling = this.settings.workerPermissionCeiling();
     try {
       const profile = this.settings.workerProfile();
-      // The folder is made under the ticket's lock: a close that arrives
-      // meanwhile must not check or remove a clone that git still writes.
-      // The thread start is not under it, so a close never waits for bb.
-      const environment = await this.control.exclusive(ticket.id, () =>
-        this.workspaces.place(ticket),
-      );
+      const environment = await this.control.prepareWorkspace(ticket);
       const thread = await startWorker(this.bb, ticket, { ceiling, profile, environment });
       const attached = await this.store.attachWorker(ticket, thread.id);
       this.bb.log.info(

@@ -23,7 +23,7 @@ import { SupervisorError } from "./supervisor-error.ts";
 import { type Claim, canRetry } from "./ticket-claims.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
-import type { TicketWorkspaces } from "./ticket-workspaces.ts";
+import type { Placement, TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
 import { WorkerCloneError } from "./worker-clone-error.ts";
 import { releaseWorker, reviveWorker } from "./workers.ts";
@@ -136,6 +136,18 @@ class WorkerControl {
         ),
       );
     }
+  }
+
+  /**
+   * The folder a new worker of the ticket starts in, made under the
+   * ticket's lock: a close that arrives meanwhile must not check or
+   * remove a clone that git still writes. That close waits for the clone,
+   * and gives up after the lock wait; the launch then finds the ticket
+   * closed and releases it. The thread start that follows is outside the
+   * lock, so a close never waits for a worker to start.
+   */
+  prepareWorkspace(ticket: Ticket): Promise<Placement> {
+    return this.exclusive(ticket.id, () => this.workspaces.place(ticket));
   }
 
   /**
