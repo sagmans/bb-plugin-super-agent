@@ -30,7 +30,7 @@ const OWNED_REVIEW = "thr_wait_owned_review";
 /** Short in the smoke run; real bb waits a minute (see `WAITING_WORKER_GRACE_MS`). */
 const GRACE_MS = 20;
 /** Longer than the grace, so a look that would settle the ticket has run. */
-const PAST_GRACE_MS = GRACE_MS * 3;
+const PAST_GRACE_MS = 60;
 
 /** The fake host's view of the worker and the threads it started; a step changes them. */
 interface Waiting {
@@ -133,12 +133,53 @@ async function unreportedTurnWithNothingRunningSettles(): Promise<void> {
   );
 }
 
+async function reviewWaitingOnTheUserDoesNotHold(): Promise<void> {
+  const waiting = await workerWithRunningReviews();
+  // Blocked on a permission prompt: only the user moves it, so they must hear now.
+  const child = waiting.threads.get(CHILD_REVIEW);
+  assert.ok(child !== undefined, `the fake host has no ${CHILD_REVIEW}`);
+  child.pending = true;
+  await reviewEnds(waiting, OWNED_REVIEW);
+  await endTurnUnreported(waiting);
+  assert.deepEqual(
+    await openStages(waiting.race.harness),
+    { [FIRST_TICKET_ID]: "ready" },
+    "a review blocked on the user held its worker's ticket",
+  );
+}
+
+async function turnThatAlreadyStartedIsNotSettled(): Promise<void> {
+  const race = await startRace({
+    maxWorkers: SPARE_SLOTS,
+    waitingWorkerGraceMs: GRACE_MS,
+    // bb lists the worker running again when its tree is read.
+    otherThreads: new Map([
+      [workerId(1), { status: RUNNING_STATUS, createdAt: Date.now(), archivedAt: null }],
+    ]),
+  });
+  await race.dispatch("a");
+  await endTurn(race.harness, workerId(1));
+  await pause(PAST_GRACE_MS);
+  assert.deepEqual(
+    await openStages(race.harness),
+    { [FIRST_TICKET_ID]: "working" },
+    "a turn end settled over the turn that followed it",
+  );
+  assert.deepEqual(
+    orchestratorMessages(race.harness),
+    [],
+    "the user heard of a turn still running",
+  );
+}
+
 export function runWaitingWorkers(): Promise<void> {
   const steps: Step[] = [
     ["an unreported turn waits for running reviews", unreportedTurnWaitsForRunningReviews],
     ["a worker that goes on is not settled", workerThatGoesOnIsNotSettled],
     ["a report settles whatever still runs", reportSettlesWhateverRuns],
     ["an unreported turn with nothing running settles", unreportedTurnWithNothingRunningSettles],
+    ["a review waiting on the user does not hold", reviewWaitingOnTheUserDoesNotHold],
+    ["a turn that already started is not settled", turnThatAlreadyStartedIsNotSettled],
   ];
   return runSteps("waiting workers", steps, disposeRaces);
 }

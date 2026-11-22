@@ -36,7 +36,7 @@ import { RelatedThreads } from "./related-threads.ts";
 import { type CloseResult, unfinishedForWorker } from "./ticket-format.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
-import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
+import { endsUnreported, isOpen, isSettling, type Report } from "./ticket-transitions.ts";
 import { TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
 import { endsQuietly, settledNote } from "./turn-notice.ts";
@@ -223,20 +223,37 @@ class Supervisor {
   }
 
   /**
-   * Any thread ended its turn: a related thread of a closed ticket may be
-   * done now, and so may a thread a waiting worker started.
+   * Any thread ended its turn or failed: a related thread of a closed
+   * ticket may be done now, and so may a thread a waiting worker started.
    */
-  onThreadIdle(): Promise<void> {
+  onThreadEnded(): Promise<void> {
     this.waiting.onThreadEnded();
     return this.related.recheck();
   }
 
-  /** A worker ended its turn: settle the stage, free the slot immediately, and queue the notice. */
+  /**
+   * A worker ended its turn: settle the stage, free the slot immediately,
+   * and queue the notice. A turn with no report while the worker's tree
+   * still runs is not a result: the ticket stays working (see
+   * `WaitingWorkers`). A report is the worker's own word that it is done
+   * with this turn, so it settles whatever still runs.
+   */
   async onWorkerIdle(threadId: string, lastAssistantText: string | null): Promise<void> {
-    if (this.control.isWaking(threadId) || (await this.waitsOnStartedThreads(threadId))) {
+    if (this.control.isWaking(threadId)) {
       return;
     }
-    const settled = await this.store.settleTurn(threadId, lastAssistantText);
+    const seen = this.store.openTicketByWorker(threadId);
+    const unreported = seen !== undefined && endsUnreported(seen);
+    if (unreported && (await this.waiting.holdForStartedThreads(threadId, seen.id))) {
+      return;
+    }
+    this.waiting.forget(threadId);
+    // After a read of bb, only the ticket as this turn end saw it settles.
+    const settled = await this.store.settleTurn(
+      threadId,
+      lastAssistantText,
+      unreported ? seen : undefined,
+    );
     if (settled === undefined) {
       return;
     }
@@ -257,13 +274,8 @@ class Supervisor {
     ]);
   }
 
-  /**
-   * Marks a worker turn failed first in event order, then enriches it with
-   * the cause from bb. Any thread may have failed: a waiting worker may
-   * have started it.
-   */
+  /** Marks a worker turn failed first in event order, then enriches it with the cause from bb. */
   async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
-    this.waiting.onThreadEnded();
     const failedNow = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
     if (failedNow === undefined) {
       return;
@@ -387,20 +399,6 @@ class Supervisor {
         withFields("idle request failed", { ticketId: closed.id, cause: String(cause) }),
       );
     });
-  }
-
-  /**
-   * A turn that ended with no report while threads its worker started
-   * still run is not a result: the ticket stays working (see
-   * `WaitingWorkers`). A report is the worker's own word that it is done
-   * with this turn, so it settles whatever still runs.
-   */
-  private waitsOnStartedThreads(threadId: string): Promise<boolean> {
-    const ticket = this.store.openTicketByWorker(threadId);
-    if (ticket === undefined || !isSettling(ticket) || ticket.pendingStage !== null) {
-      return Promise.resolve(false);
-    }
-    return this.waiting.waitsOnStartedThreads(threadId, ticket.id);
   }
 
   private async releaseAndDrain(ticketId: string): Promise<void> {

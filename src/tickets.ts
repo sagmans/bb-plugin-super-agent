@@ -318,13 +318,22 @@ class TicketStore {
     await this.changeOpen((ticket) => ticket.workerThreadId === threadId, markWorking);
   }
 
-  /** A worker turn ended; see `settleTurn`. Undefined: nothing settled. */
+  /**
+   * A worker turn ended; see `settleTurn`. With `seen`, the turn settles
+   * only if the ticket has not changed since: a caller that read bb in
+   * between must not settle over a turn that started meanwhile.
+   * Undefined: nothing settled.
+   */
   async settleTurn(
     threadId: string,
     lastAssistantText: string | null,
+    seen?: Ticket,
   ): Promise<{ ticket: Ticket; reported: boolean } | undefined> {
     const changed = await this.changeOpen(
-      (ticket) => ticket.workerThreadId === threadId && isSettling(ticket),
+      (ticket) =>
+        ticket.workerThreadId === threadId &&
+        isSettling(ticket) &&
+        (seen === undefined || isUnchangedSince(ticket, seen)),
       (ticket) => settleTurn(ticket, lastAssistantText),
     );
     return changed && { ticket: changed.ticket, reported: changed.result };

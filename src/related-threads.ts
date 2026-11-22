@@ -36,9 +36,9 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isThreadGone } from "./bb-errors.ts";
-import { NO_QUEUED_WORK, THREAD_STATUS_FAILED, THREAD_STATUS_IDLE } from "./constants.ts";
+import { THREAD_STATUS_FAILED } from "./constants.ts";
 import { withFields } from "./log.ts";
-import { type BbThreadRow, readThreadTree } from "./thread-tree.ts";
+import { type BbThreadRow, isSettled, readThreadTree } from "./thread-tree.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
 import type { TicketStore } from "./tickets.ts";
@@ -236,7 +236,7 @@ class RelatedThreads {
     if (rows.some((row) => row.status === THREAD_STATUS_FAILED)) {
       return "failed";
     }
-    return rows.every(settled) && isRead(root) ? "done" : "busy";
+    return rows.every(isSettled) && isRead(root) ? "done" : "busy";
   }
 
   /** A thread the plugin still needs: a Super Agent thread, a worker being woken, or a worker or related thread of an open ticket. */
@@ -249,12 +249,6 @@ class RelatedThreads {
       .some((open) => open.workerThreadId === threadId || open.relatedThreads.includes(threadId));
   }
 }
-
-/** The thread runs nothing and waits on nothing: no question, no permission, no queued message. */
-const settled = (row: BbThreadRow): boolean =>
-  row.status === THREAD_STATUS_IDLE &&
-  !row.hasPendingInteraction &&
-  row.queuedWork === NO_QUEUED_WORK;
 
 /** The user has read the thread's latest result, so archiving it hides nothing unseen. */
 const isRead = (row: BbThreadRow): boolean =>

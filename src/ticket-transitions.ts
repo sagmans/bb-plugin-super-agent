@@ -237,6 +237,12 @@ const hasCurrentResult = (ticket: Ticket) =>
 const isSettling = (ticket: Ticket) => ticket.stage === "working";
 
 /**
+ * A turn end now would settle with no report (see `settleTurn`), which is
+ * when a worker may only be waiting for threads it started.
+ */
+const endsUnreported = (ticket: Ticket) => isSettling(ticket) && ticket.pendingStage === null;
+
+/**
  * A worker turn ended on a working ticket: apply its report, or, without
  * one, put the turn's last words in front of the user. Returns whether the
  * worker reported.
@@ -350,6 +356,7 @@ export {
   canFail,
   claimNext,
   closeTicket,
+  endsUnreported,
   failTicket,
   forgetRelatedThread,
   hasCurrentResult,

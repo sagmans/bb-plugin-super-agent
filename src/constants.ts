@@ -543,6 +543,8 @@ export const THREAD_STATUS_IDLE = "idle";
 export const THREAD_STATUS_FAILED = "error";
 /** bb's `queuedWork` of a thread with no message waiting to run. */
 export const NO_QUEUED_WORK = "none";
+/** bb's `queuedWork` of a thread with a message queued behind its turn. */
+export const QUEUED_WORK_WAITING = "waiting";
 
 /** Summary for a turn that ended with neither a report nor a final message. */
 export const NO_FINAL_MESSAGE = "(no final message)";
@@ -628,7 +630,16 @@ export const WAITING_WORKER_GRACE_MS = 60_000;
  * thread ended meanwhile: a thread it started can be archived or deleted,
  * which bb reports with no turn end.
  */
-export const WAITING_WORKER_RECHECK_MS = 10 * 60_000;
+/** Ten minutes. */
+export const WAITING_WORKER_RECHECK_MS = 600_000;
+/**
+ * The longest a worker may wait for threads it started. A thread can run
+ * for good (a server or watcher thread) or stay stuck on an offline host;
+ * past this, the turn settles as one with no report, so the user hears of
+ * it. Twice the 45-minute wait that review rules give one reviewer, for
+ * a second review round: two hours.
+ */
+export const WAITING_WORKER_MAX_WAIT_MS = 7_200_000;
 /**
  * Notice delivery. A notice is the only way the user hears of a result, and
  * a send can fail in passing (bb restarts, the host is busy), so it is

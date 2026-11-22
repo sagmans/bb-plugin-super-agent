@@ -15,6 +15,7 @@ import {
   NOTICE_SEND_ATTEMPTS,
   TICKETS_CHANGED_CHANNEL,
   WAITING_WORKER_GRACE_MS,
+  WAITING_WORKER_MAX_WAIT_MS,
   WAITING_WORKER_RECHECK_MS,
   WORKER_LOCK_WAIT_MS,
 } from "./src/constants.ts";
@@ -26,6 +27,7 @@ import { defineSettings, settingReaders } from "./src/settings.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
 import { registerTools } from "./src/tools.ts";
+import type { WaitTimings } from "./src/waiting-workers.ts";
 import { gitWorkerClones, type WorkerClones } from "./src/worker-clones.ts";
 import { profileForLog } from "./src/worker-profile.ts";
 
@@ -73,13 +75,15 @@ function registerLifecycleEvents(
       await Promise.all([
         supervisor.onWorkerIdle(thread.id, lastAssistantText),
         orchestrator.onIdle(thread.id),
-        supervisor.onThreadIdle(),
+        supervisor.onThreadEnded(),
       ]);
     }),
   );
   bb.events.on(
     "thread.failed",
-    guard("thread.failed", ({ thread, error }) => supervisor.onWorkerFailed(thread.id, error)),
+    guard("thread.failed", async ({ thread, error }) => {
+      await Promise.all([supervisor.onWorkerFailed(thread.id, error), supervisor.onThreadEnded()]);
+    }),
   );
   bb.events.on(
     "thread.deleted",
@@ -146,6 +150,15 @@ function watchSettings(
   };
 }
 
+/** See `WaitingWorkers`; only the grace is shortened in the smoke scenarios. */
+function waitTimings(options: PluginOptions): WaitTimings {
+  return {
+    graceMs: options.waitingWorkerGraceMs ?? WAITING_WORKER_GRACE_MS,
+    recheckMs: WAITING_WORKER_RECHECK_MS,
+    maxWaitMs: WAITING_WORKER_MAX_WAIT_MS,
+  };
+}
+
 async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
   const settings = defineSettings(bb);
   let values = await settings.get();
@@ -176,10 +189,7 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     workerClones: options.workerClones ?? gitWorkerClones(bb.sdk),
     workerLockWaitMs: options.workerLockWaitMs ?? WORKER_LOCK_WAIT_MS,
     archiveUndoGraceMs: options.archiveUndoGraceMs ?? ARCHIVE_UNDO_GRACE_MS,
-    waitingWorkers: {
-      graceMs: options.waitingWorkerGraceMs ?? WAITING_WORKER_GRACE_MS,
-      recheckMs: WAITING_WORKER_RECHECK_MS,
-    },
+    waitingWorkers: waitTimings(options),
   });
   // A reloaded plugin starts fresh instances; drop pending archive and coalescing timers on dispose.
   bb.onDispose(() => {

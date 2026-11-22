@@ -7,7 +7,13 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { MAX_THREAD_IDS_PER_LOOKUP } from "./constants.ts";
+import {
+  MAX_THREAD_IDS_PER_LOOKUP,
+  NO_QUEUED_WORK,
+  QUEUED_WORK_WAITING,
+  THREAD_STATUS_FAILED,
+  THREAD_STATUS_IDLE,
+} from "./constants.ts";
 
 type BbThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
@@ -34,4 +40,29 @@ async function readThreadTree(bb: BbPluginApi, threadId: string): Promise<BbThre
   return bb.sdk.threads.list({ threadIds: [...tree], includeHidden: true, limit: tree.size });
 }
 
-export { type BbThreadRow, readThreadTree };
+/**
+ * The thread runs nothing and waits on nothing: no question, no
+ * permission, no queued message. What a tree must be before its archive.
+ */
+const isSettled = (row: BbThreadRow): boolean =>
+  row.status === THREAD_STATUS_IDLE &&
+  !row.hasPendingInteraction &&
+  row.queuedWork === NO_QUEUED_WORK;
+
+/**
+ * The thread runs a turn, or will start one with no one's help: what a
+ * worker may wait for. A thread blocked on the user's answer, or whose
+ * queued message failed, gets no further by waiting; a `pending` thread is
+ * one bb has not started yet, so it still counts.
+ */
+function runsByItself(row: BbThreadRow): boolean {
+  if (row.hasPendingInteraction) {
+    return false;
+  }
+  if (row.status !== THREAD_STATUS_IDLE && row.status !== THREAD_STATUS_FAILED) {
+    return true;
+  }
+  return row.queuedWork === QUEUED_WORK_WAITING;
+}
+
+export { type BbThreadRow, isSettled, readThreadTree, runsByItself };
