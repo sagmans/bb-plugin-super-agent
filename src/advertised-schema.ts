@@ -2,13 +2,14 @@
  * The parameter schema a tool shows to the model, kept apart from the schema
  * that validates the call.
  *
- * Some harnesses give the model a tool directly only when its description and
- * schema are small. They leave a larger tool for on-demand loading, and that
- * path can fail for a server the harness did not configure itself; the model
- * then cannot call the tool at all. Validation keywords make up most of a
- * schema's size and tell the model little, so the advertised schema leaves
- * them out. Every call still passes the registered zod schema, which keeps
- * each limit and answers a bad value with its own message.
+ * Some harnesses refuse a tool whose name, description and schema are large
+ * (see `ADVERTISED_TOOL_BUDGET_BYTES`); the model then cannot call it at all.
+ * Validation keywords make up most of a schema's size and tell the model
+ * little, so the advertised schema leaves them out. Where that is not enough,
+ * a tool may advertise its own smaller schema that shows every field as
+ * optional, and its instructions name the required ones. Every call still
+ * passes the registered zod schema, which keeps each limit and answers a bad
+ * value or a missing field with its own message.
  *
  * Every agent tool is registered through `registerAdvertisedTool`, so a new
  * tool cannot be registered without its compact schema. `tool-guard.ts` and
@@ -147,7 +148,7 @@ type AdvertisedTool<Schema extends z.ZodType> = PluginAgentToolRegistrationBase 
    * never ask for, and, where a tool cannot fit the size limit otherwise,
    * mark every field optional: then the instructions must name each field
    * that `parameters` requires, and the refusal of a call without one names
-   * the field.
+   * the field. The smoke derives these fields and checks both.
    */
   advertised?: z.ZodType;
   execute: (

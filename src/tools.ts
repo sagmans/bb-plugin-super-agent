@@ -131,13 +131,17 @@ const reportParameters = z.object({
     .optional(),
 });
 
+/**
+ * The report schema the model sees, with every field optional (see
+ * `AdvertisedTool.advertised`). The worker instructions name `state` and `summary`.
+ */
+const advertisedReportParameters = reportParameters.partial();
+
 function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgentToolSelection {
   return registerAdvertisedTool(bb, {
     name: TOOL_REPORT,
     description: "Report the ticket state once before each turn ends.",
-    // Shown with every field optional so the tool fits the advertised budget;
-    // the worker rules name `state` and `summary`, and validation still asks for them.
-    advertised: reportParameters.partial(),
+    advertised: advertisedReportParameters,
     presentation: {
       label: { pending: "Reporting to Super Agent", completed: "Reported to Super Agent" },
     },

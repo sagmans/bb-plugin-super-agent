@@ -19,6 +19,7 @@ import {
   TOOL_REPORT,
   WORKER_TOOLS,
 } from "../src/constants.ts";
+import { type HiddenField, hiddenFields, inputWithout } from "./smoke-hidden-fields.ts";
 import {
   disposeRaces,
   ORCHESTRATOR_ID,
@@ -53,6 +54,8 @@ const OVERLONG_TITLE = "x".repeat(MAX_TITLE_LENGTH + 1);
 /** A team key the registered schema refuses: keys are upper case. */
 const INVALID_TEAM_KEY = "not a key";
 const VALID_TEAM_KEY = "ASG";
+/** Only the tracking rules ask for `createIssue`, so its hidden `title` is named only with them. */
+const TRACKING_ON = { linearTracking: true };
 
 /**
  * The size Antigravity weighs when it decides whether to load a tool: the
@@ -154,54 +157,87 @@ async function validationStillRefusesBadInput(): Promise<void> {
   assert.equal(race.workerSpawns().length, 1);
 }
 
-/** A refusal that names the missing field, the model's only hint once the schema hides it. */
-const NAMES_REQUEST = /request/u;
-const NAMES_TITLE = /title/u;
-const NAMES_SUMMARY = /summary/u;
-const NAMES_STATE = /state/u;
+/** A tool that hides required fields, the thread and instructions of its role, and those fields. */
+interface HidingTool {
+  name: string;
+  threadId: string;
+  instructions: string;
+  hidden: HiddenField[];
+}
+
+/** Separates the field problems in the host's refusal of a call with invalid arguments. */
+const REFUSAL_ITEM_SEPARATOR = /: |; /u;
+
+/** Every tool, with its role's thread and instructions, that hides a required field. */
+async function hidingTools(race: Race): Promise<HidingTool[]> {
+  const registered = new Map(
+    race.harness.registrations.agentTools.map((tool) => [tool.name, tool.inputSchema]),
+  );
+  const roles = await Promise.all(
+    [ORCHESTRATOR_ID, workerId(1)].map(async (threadId) => {
+      const config = await race.harness.resolveAgentConfiguration(
+        makePluginAgentConfigurationContext({ thread: { id: threadId } }),
+      );
+      const instructions = config.instructions ?? "";
+      return config.tools.map((tool) => ({
+        name: tool.name,
+        threadId,
+        instructions,
+        hidden: hiddenFields(registered.get(tool.name), tool.inputSchema),
+      }));
+    }),
+  );
+  return roles.flat().filter((tool) => tool.hidden.length > 0);
+}
 
 /**
- * The tools that show every field as optional, because they fit the size
- * limit only that way. Kept by name: calling every tool with no input to
- * find them would run tools with side effects, such as archiving the chat.
+ * One instruction line names every part of the field's path, so a nested
+ * field counts only where its parent is named too.
  */
-const TOOLS_WITHOUT_REQUIRED: readonly string[] = [TOOL_DISPATCH, TOOL_REPORT];
+function namesField(instructions: string, field: HiddenField): boolean {
+  return instructions
+    .split("\n")
+    .some((line) => field.every((part) => line.includes(`\`${part}\``)));
+}
 
-/**
- * Two tools hide their `required` lists from the model. The registered
- * schema must still refuse a call that leaves a required field out, or a
- * dispatch with no request would start a worker with nothing to do.
- */
-async function requiredFieldsAreStillEnforced(): Promise<void> {
-  const race = await startRace({ maxWorkers: SPARE_SLOTS });
-  await race.dispatch("a");
-  const advertised = [
-    ...(await advertisedTools(race, ORCHESTRATOR_ID)),
-    ...(await advertisedTools(race, workerId(1))),
-  ];
-  for (const name of TOOLS_WITHOUT_REQUIRED) {
-    const tool = advertised.find((candidate) => candidate.name === name);
-    assert.ok(tool, `${name} is not offered`);
-    assert.ok(!keywordsOf(tool.inputSchema).includes("required"), `${name} still lists required`);
+/** The role's instructions name each hidden field, and a call without them is refused by name. */
+async function assertNamedAndRefused(
+  race: Race,
+  { name, threadId, instructions, hidden }: HidingTool,
+): Promise<void> {
+  const refusal = await race.harness.callAgentTool(name, inputWithout(hidden), { threadId }).then(
+    () => "",
+    (cause: unknown) => String(cause),
+  );
+  const items = refusal.split(REFUSAL_ITEM_SEPARATOR);
+  for (const field of hidden) {
+    const path = field.join(".");
+    assert.ok(namesField(instructions, field), `no instruction names ${name} ${path}`);
+    assert.ok(items.includes(path), `${name} without ${path}: ${refusal}`);
   }
+}
+
+/**
+ * Some tools fit the size limit only by showing every field as optional. For
+ * each field such a tool hides, the instructions of the role that holds the
+ * tool must name it, and the registered schema must refuse a call without it
+ * by name: otherwise a dispatch with no request would start a worker with
+ * nothing to do. Validation runs before the tool body, so these calls run
+ * no side effect.
+ */
+async function hiddenRequiredFieldsAreNamedAndEnforced(): Promise<void> {
+  const race = await startRace({ maxWorkers: SPARE_SLOTS, settings: TRACKING_ON });
+  await race.dispatch("a");
+  const hiding = await hidingTools(race);
+  // A tripwire, not the source of the list: an empty result would mean the
+  // comparison broke, and a new tool that hides fields gets a deliberate look.
+  assert.deepEqual(
+    hiding.map((tool) => tool.name).sort(byName),
+    [TOOL_DISPATCH, TOOL_REPORT].sort(byName),
+  );
   const spawned = race.workerSpawns().length;
-  await assert.rejects(
-    race.harness.callAgentTool(TOOL_DISPATCH, { title: "b" }, { threadId: ORCHESTRATOR_ID }),
-    NAMES_REQUEST,
-  );
-  await assert.rejects(
-    race.harness.callAgentTool(TOOL_DISPATCH, { request: "Do b." }, { threadId: ORCHESTRATOR_ID }),
-    NAMES_TITLE,
-  );
+  await Promise.all(hiding.map((tool) => assertNamedAndRefused(race, tool)));
   assert.equal(race.workerSpawns().length, spawned);
-  await assert.rejects(
-    race.harness.callAgentTool(TOOL_REPORT, { state: "ready" }, { threadId: workerId(1) }),
-    NAMES_SUMMARY,
-  );
-  await assert.rejects(
-    race.harness.callAgentTool(TOOL_REPORT, { summary: "Done." }, { threadId: workerId(1) }),
-    NAMES_STATE,
-  );
   // A complete report still lands, so the refusals above came from the missing fields.
   const accepted = await race.harness.callAgentTool(
     TOOL_REPORT,
@@ -212,10 +248,10 @@ async function requiredFieldsAreStillEnforced(): Promise<void> {
 }
 
 const STEPS: readonly Step[] = [
-  ["every tool fits the size a harness loads directly", everyToolFitsTheBudget],
+  ["every tool fits the advertised budget", everyToolFitsTheBudget],
   ["dispatch still offers every routing parameter", dispatchKeepsItsRoutingParameters],
   ["the registered schema still refuses bad input", validationStillRefusesBadInput],
-  ["a hidden required field is still enforced", requiredFieldsAreStillEnforced],
+  ["a hidden required field is named and enforced", hiddenRequiredFieldsAreNamedAndEnforced],
 ];
 
 function runAdvertised(): Promise<void> {
