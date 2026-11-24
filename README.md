@@ -364,9 +364,12 @@ leaving workflow status ownership strictly to workers:
 Super Agent holds no Linear API key and never connects to Linear directly; issue
 creation and thread bindings delegate to BB's own local `bb linear` CLI with
 strict argument validation, no shell invocation, and graceful fallback to `T-n`
-if Linear is unreachable. A worker with no Linear tool still completes the work
-and notes that in its summary. The project's own agent instructions about Linear
-win over the plugin's rules.
+if Linear is unreachable. The rules name no single Linear toolset: agents use
+BB's Linear tools, the official Linear MCP, or the `bb linear` CLI, whichever
+their harness loads. A Super Agent with no Linear search tool dispatches without
+an issue and the worker finds or creates it. A worker that cannot reach Linear
+at all still completes the work and notes that in its summary. The project's
+own agent instructions about Linear win over the plugin's rules.
 
 ## CLI
 
