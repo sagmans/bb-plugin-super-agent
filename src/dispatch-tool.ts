@@ -117,12 +117,14 @@ const dispatchParameters = z.object({
 
 /**
  * The dispatch schema the model sees. It leaves out the `createIssue` fields
- * that the routing rules never ask for and the team's defaults cover; naming
- * them would only spend the size a harness loads directly. A call that gives
- * them is still accepted.
+ * that the routing rules never ask for and the team's defaults cover, and it
+ * shows every field as optional: with its required lists the schema alone
+ * nearly fills the size a harness loads directly. The orchestrator
+ * instructions name `title` and `request`, and a call that gives the hidden
+ * fields or leaves a required one out still meets `dispatchParameters`.
  */
-const advertisedDispatchParameters = dispatchParameters.extend({
-  createIssue: createIssueSchema.omit({ priority: true, teamKey: true }).optional(),
+const advertisedDispatchParameters = dispatchParameters.partial().extend({
+  createIssue: createIssueSchema.omit({ priority: true, teamKey: true }).partial().optional(),
 });
 
 interface DispatchToolContext {
@@ -182,10 +184,10 @@ function registerDispatchTool(context: DispatchToolContext): PluginAgentToolSele
   const { bb, store, orchestrator, supervisor } = context;
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_DISPATCH,
-    // Kept to one line: the orchestrator instructions hold the rules for each
-    // field, and a long description pushes the tool over the size a harness
-    // loads directly (see `advertised-schema.ts`).
-    description: "Hand one task to a new worker thread and return at once.",
+    // Kept to three words: the orchestrator instructions hold the rules for
+    // each field, and the schema alone nearly fills the size a harness loads
+    // directly (see `advertisedDispatchParameters`).
+    description: "Start one worker.",
     advertised: advertisedDispatchParameters,
     presentation: { label: { pending: "Dispatching ticket", completed: "Dispatched ticket" } },
     parameters: dispatchParameters,

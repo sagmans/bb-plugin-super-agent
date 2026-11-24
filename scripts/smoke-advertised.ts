@@ -11,11 +11,12 @@ import assert from "node:assert/strict";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import {
   ADVERTISED_DROPPED_KEYWORDS,
-  ADVERTISED_TOOL_BUDGET_CHARS,
+  ADVERTISED_TOOL_BUDGET_BYTES,
   LINEAR_PRIORITY_MAX,
   MAX_TITLE_LENGTH,
   ORCHESTRATOR_TOOLS,
   TOOL_DISPATCH,
+  TOOL_REPORT,
   WORKER_TOOLS,
 } from "../src/constants.ts";
 import {
@@ -53,9 +54,18 @@ const OVERLONG_TITLE = "x".repeat(MAX_TITLE_LENGTH + 1);
 const INVALID_TEAM_KEY = "not a key";
 const VALID_TEAM_KEY = "ASG";
 
-/** The size a harness weighs when it decides how to load a tool. */
+/**
+ * The size Antigravity weighs when it decides whether to load a tool: the
+ * UTF-8 JSON of the name, description and parameters, as it stores each tool.
+ */
 function advertisedSize(tool: AdvertisedTool): number {
-  return tool.description.length + JSON.stringify(tool.inputSchema).length;
+  return Buffer.byteLength(
+    JSON.stringify({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    }),
+  );
 }
 
 /** Every keyword in a schema; a property name is data and does not count. */
@@ -96,8 +106,8 @@ async function everyToolFitsTheBudget(): Promise<void> {
   for (const tool of [...orchestrator, ...worker]) {
     const size = advertisedSize(tool);
     assert.ok(
-      size <= ADVERTISED_TOOL_BUDGET_CHARS,
-      `${tool.name} advertises ${size} characters; the limit is ${ADVERTISED_TOOL_BUDGET_CHARS}`,
+      size <= ADVERTISED_TOOL_BUDGET_BYTES,
+      `${tool.name} advertises ${size} bytes; the limit is ${ADVERTISED_TOOL_BUDGET_BYTES}`,
     );
     const keywords = new Set(keywordsOf(tool.inputSchema));
     for (const keyword of ADVERTISED_DROPPED_KEYWORDS) {
@@ -144,10 +154,68 @@ async function validationStillRefusesBadInput(): Promise<void> {
   assert.equal(race.workerSpawns().length, 1);
 }
 
+/** A refusal that names the missing field, the model's only hint once the schema hides it. */
+const NAMES_REQUEST = /request/u;
+const NAMES_TITLE = /title/u;
+const NAMES_SUMMARY = /summary/u;
+const NAMES_STATE = /state/u;
+
+/**
+ * The tools that show every field as optional, because they fit the size
+ * limit only that way. Kept by name: calling every tool with no input to
+ * find them would run tools with side effects, such as archiving the chat.
+ */
+const TOOLS_WITHOUT_REQUIRED: readonly string[] = [TOOL_DISPATCH, TOOL_REPORT];
+
+/**
+ * Two tools hide their `required` lists from the model. The registered
+ * schema must still refuse a call that leaves a required field out, or a
+ * dispatch with no request would start a worker with nothing to do.
+ */
+async function requiredFieldsAreStillEnforced(): Promise<void> {
+  const race = await startRace({ maxWorkers: SPARE_SLOTS });
+  await race.dispatch("a");
+  const advertised = [
+    ...(await advertisedTools(race, ORCHESTRATOR_ID)),
+    ...(await advertisedTools(race, workerId(1))),
+  ];
+  for (const name of TOOLS_WITHOUT_REQUIRED) {
+    const tool = advertised.find((candidate) => candidate.name === name);
+    assert.ok(tool, `${name} is not offered`);
+    assert.ok(!keywordsOf(tool.inputSchema).includes("required"), `${name} still lists required`);
+  }
+  const spawned = race.workerSpawns().length;
+  await assert.rejects(
+    race.harness.callAgentTool(TOOL_DISPATCH, { title: "b" }, { threadId: ORCHESTRATOR_ID }),
+    NAMES_REQUEST,
+  );
+  await assert.rejects(
+    race.harness.callAgentTool(TOOL_DISPATCH, { request: "Do b." }, { threadId: ORCHESTRATOR_ID }),
+    NAMES_TITLE,
+  );
+  assert.equal(race.workerSpawns().length, spawned);
+  await assert.rejects(
+    race.harness.callAgentTool(TOOL_REPORT, { state: "ready" }, { threadId: workerId(1) }),
+    NAMES_SUMMARY,
+  );
+  await assert.rejects(
+    race.harness.callAgentTool(TOOL_REPORT, { summary: "Done." }, { threadId: workerId(1) }),
+    NAMES_STATE,
+  );
+  // A complete report still lands, so the refusals above came from the missing fields.
+  const accepted = await race.harness.callAgentTool(
+    TOOL_REPORT,
+    { state: "ready", summary: "Done." },
+    { threadId: workerId(1) },
+  );
+  assert.equal(isToolError(accepted), false, textOf(accepted));
+}
+
 const STEPS: readonly Step[] = [
   ["every tool fits the size a harness loads directly", everyToolFitsTheBudget],
   ["dispatch still offers every routing parameter", dispatchKeepsItsRoutingParameters],
   ["the registered schema still refuses bad input", validationStillRefusesBadInput],
+  ["a hidden required field is still enforced", requiredFieldsAreStillEnforced],
 ];
 
 function runAdvertised(): Promise<void> {

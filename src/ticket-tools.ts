@@ -86,7 +86,7 @@ function registerMessageTool({
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_MESSAGE,
     description:
-      "Pass the user's follow-up or answer, in their own words, to the worker of an existing ticket (by T-n or Linear issue id). It wakes an idle worker, resumes a closed ticket, and restarts a ticket whose worker could not start.",
+      "Pass the user's words, unchanged, to a ticket's worker. Wakes, resumes or restarts it.",
     presentation: { label: { pending: "Messaging worker", completed: "Messaged worker" } },
     parameters: z.object({
       ticketId: ticketIdSchema,
@@ -106,8 +106,7 @@ function registerCloseTool({
 }: TicketToolContext): PluginAgentToolSelection {
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_CLOSE,
-    description:
-      "Close a ticket (by T-n or Linear issue id) that is finished or no longer wanted, and stop its worker. Closing a ready ticket accepts it: if a linked Linear issue is not finished, the ticket stays open and its worker is asked to finish the issue first.",
+    description: "Close a ticket that is finished or no longer wanted, and stop its worker.",
     presentation: { label: { pending: "Closing ticket", completed: "Closed ticket" } },
     parameters: z.object({
       ticketId: ticketIdSchema,
@@ -129,8 +128,7 @@ function registerRetryTool({
 }: TicketToolContext): PluginAgentToolSelection {
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_RETRY,
-    description:
-      "Try a failed or blocked ticket (by T-n or Linear issue id) again, when the user asks for it. It runs a failed turn again, tells an idle worker to continue, or starts a new worker when the old one could not start.",
+    description: "Try a failed or blocked ticket again, when the user asks.",
     presentation: { label: { pending: "Retrying ticket", completed: "Retried ticket" } },
     parameters: z.object({ ticketId: ticketIdSchema }),
     async run({ ticketId }) {

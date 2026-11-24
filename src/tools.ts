@@ -121,22 +121,23 @@ const reportParameters = z.object({
   summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
   question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
   delivery: z.string().trim().min(1).max(MAX_DELIVERY_LENGTH).optional(),
-  issue: issueIdSchema
-    .optional()
-    // Every worker sees this field, also with the tracking off, so it says when to fill it.
-    .describe("Primary issue id; only if your instructions ask."),
-  issues: issuesListSchema.optional().describe("Every Linear issue id of this ticket."),
+  // The worker rules say when to fill `issue`, `issues` and `threads`; a
+  // description here would push the tool past the advertised budget.
+  issue: issueIdSchema.optional(),
+  issues: issuesListSchema.optional(),
   threads: z
     .array(z.string().trim().regex(THREAD_ID_PATTERN))
     .max(MAX_RELATED_THREADS_PER_TICKET)
-    // The worker rules say when to fill it; a description here would push the tool past the advertised budget.
     .optional(),
 });
 
 function registerReportTool({ bb, store, supervisor }: ToolContext): PluginAgentToolSelection {
   return registerAdvertisedTool(bb, {
     name: TOOL_REPORT,
-    description: "Report this ticket's state to the Super Agent once before each turn ends.",
+    description: "Report the ticket state once before each turn ends.",
+    // Shown with every field optional so the tool fits the advertised budget;
+    // the worker rules name `state` and `summary`, and validation still asks for them.
+    advertised: reportParameters.partial(),
     presentation: {
       label: { pending: "Reporting to Super Agent", completed: "Reported to Super Agent" },
     },

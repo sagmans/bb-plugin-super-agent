@@ -142,9 +142,12 @@ function advertisedParameters(schema: z.ZodType): JsonObject {
 type AdvertisedTool<Schema extends z.ZodType> = PluginAgentToolRegistrationBase & {
   parameters: Schema;
   /**
-   * Shown to the model in place of `parameters`. It must accept only calls
-   * that `parameters` accepts; it exists to leave out fields a tool takes
-   * but the instructions never ask for.
+   * Shown to the model in place of `parameters`, which stays the only
+   * validator. It may leave out fields a tool takes but the instructions
+   * never ask for, and, where a tool cannot fit the size limit otherwise,
+   * mark every field optional: then the instructions must name each field
+   * that `parameters` requires, and the refusal of a call without one names
+   * the field.
    */
   advertised?: z.ZodType;
   execute: (

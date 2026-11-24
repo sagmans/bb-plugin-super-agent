@@ -317,13 +317,15 @@ export const ADVERTISED_DROPPED_KEYWORDS = [
   "maximum",
 ] as const;
 /**
- * Most characters a tool's description and advertised schema may hold
- * together. Antigravity 1.5.13 loaded stub tools of up to 655 characters
- * directly and deferred every one from 669 up (and two synthetic ones at 588
- * and 612), and a deferred tool cannot be called there. The limit sits below
- * the smallest deferred size, because the harness publishes no number.
+ * Most UTF-8 bytes a tool may take as Antigravity weighs it: the JSON of its
+ * name, description and advertised parameters. Antigravity refuses a larger
+ * tool on a server bb passes in, and the model cannot call it even through
+ * the on-demand loader. 1.5.13 still loaded 655 characters; 1.5.16 always
+ * loaded 470 bytes, refused some tools from 476 and every tool from 484. The
+ * harness publishes no number, so the limit keeps a margin below the lowest
+ * refusal.
  */
-export const ADVERTISED_TOOL_BUDGET_CHARS = 560;
+export const ADVERTISED_TOOL_BUDGET_BYTES = 450;
 
 /** Input bounds: keep agent-supplied text from flooding storage or prompts. */
 export const MAX_TITLE_LENGTH = 120;
