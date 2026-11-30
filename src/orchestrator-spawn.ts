@@ -15,7 +15,6 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRequestRefused, reasonOf } from "./bb-errors.ts";
 import {
   ORCHESTRATOR_MODE_SETTING_LABEL,
-  ORCHESTRATOR_PROVIDER_SETTING_LABEL,
   ROLE_ORCHESTRATOR,
   SESSION_VISIBILITY_HIDDEN,
   SPAWN_NONCE_BYTES,
@@ -124,15 +123,14 @@ class SpawnGate {
   }
 }
 
-/** Names the orchestrator profile settings when bb refuses a chat spawn that carried a profile. */
+/** Attaches the validated orchestrator profile settings when bb refuses a chat spawn. */
 function withOrchestratorProfileHint(cause: unknown, profile: WorkerProfile): unknown {
-  const named = describeProfile(profile);
   const refused = cause instanceof Error && isRequestRefused(cause.cause);
-  if (named === "" || !refused) {
+  if (!refused) {
     return cause;
   }
   return new SupervisorError(
-    `${reasonOf(cause)} The Super Agent settings name ${named}; bb refuses a value that it does not know in the same way.`,
+    `${reasonOf(cause)} The Super Agent settings name ${describeProfile(profile)}; bb refuses a value that it does not know in the same way.`,
     { cause },
   );
 }
@@ -152,11 +150,6 @@ interface HiddenSpawnArgs {
 
 /** Starts a hidden Super Agent thread with its configured permission ceiling and explicit profile. */
 async function spawnHiddenSession(args: HiddenSpawnArgs): Promise<string> {
-  if (args.profile.providerId === undefined || args.profile.providerId.trim() === "") {
-    throw new SupervisorError(
-      `The plugin setting "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" is empty. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" in Super Agent plugin settings before starting a Super Agent chat.`,
-    );
-  }
   try {
     const thread = await startWithin({
       ceiling: args.ceiling,

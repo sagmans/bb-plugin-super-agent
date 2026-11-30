@@ -68,8 +68,9 @@ in a queue. Permission ceilings (`auto` for workers, `accept-edits` for Super
 Agent threads by default) ensure no thread starts wider than configured. Both
 workers and Super Agent chats require an explicit allowed provider (`claude-code`
 by default) and block consumer-OAuth ACP providers (`agy`, `antigravity`,
-`acp-antigravity-*`) unless `allowRestrictedProviders` is explicitly enabled, so
-automated orchestration never silently inherits an interactive project default.
+`acp-agy-*`, `acp-antigravity-*`) unless `allowRestrictedProviders` is
+explicitly enabled, so automated orchestration never silently inherits an
+interactive project default.
 Optional Linear-first tracking attaches or creates Linear issues before
 launching workers, binds worker threads automatically, displays Linear IDs as
 primary keys across all surfaces, and leaves workflow status updates to the

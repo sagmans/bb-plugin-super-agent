@@ -20,12 +20,12 @@ import {
 import { SupervisorError } from "./supervisor-error.ts";
 
 /**
- * The fields carry the names of bb's thread start, so a profile goes into
- * a spawn as it is. `providerId` is always validated and explicit; optional
- * `model` and `reasoningLevel` fall back to that provider's own defaults.
+ * Validated profile passed directly into bb thread spawns. `providerId` is
+ * always required and allowed; optional `model` and `reasoningLevel` fall back
+ * to that named provider's own defaults.
  */
 interface WorkerProfile {
-  providerId?: string;
+  providerId: string;
   model?: string;
   reasoningLevel?: string;
 }
@@ -61,11 +61,16 @@ const ORCHESTRATOR_PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
 
 /**
  * Identifies consumer-OAuth ACP providers blocked by default for automated
- * orchestration using case-insensitive exact or prefix matching.
+ * orchestration using case-insensitive exact or delimiter-boundary prefix matching.
  */
 function isRestrictedAutomationProvider(providerId: string): boolean {
   const normalized = providerId.trim().toLowerCase();
-  return RESTRICTED_AUTOMATION_PROVIDER_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  return RESTRICTED_AUTOMATION_PROVIDER_PREFIXES.some(
+    (prefix) =>
+      normalized === prefix ||
+      normalized.startsWith(`${prefix}-`) ||
+      normalized.startsWith(`${prefix}_`),
+  );
 }
 
 /**
@@ -116,9 +121,12 @@ function profileValueOf(label: string, stored: unknown): string | undefined {
   return value;
 }
 
-/** Parses a stored profile against its role's setting labels, failing closed on unusable values. */
-function profileOf(stored: StoredProfile, fields: readonly ProfileFieldSpec[]): WorkerProfile {
-  const profile: WorkerProfile = {};
+/** Parses stored profile fields against their setting labels before provider enforcement. */
+function partialProfileOf(
+  stored: StoredProfile,
+  fields: readonly ProfileFieldSpec[],
+): Partial<WorkerProfile> {
+  const profile: Partial<WorkerProfile> = {};
   for (const [field, label] of fields) {
     const value = profileValueOf(label, stored[field]);
     if (value !== undefined) {
@@ -133,13 +141,13 @@ function workerProfileOf(
   stored: StoredProfile,
   options: Pick<ProfileValidationOptions, "allowRestricted"> = {},
 ): WorkerProfile {
-  const profile = profileOf(stored, WORKER_PROFILE_FIELDS);
+  const parsed = partialProfileOf(stored, WORKER_PROFILE_FIELDS);
   assertAllowedProvider(
-    profile.providerId,
+    parsed.providerId,
     WORKER_PROVIDER_SETTING_LABEL,
     options.allowRestricted === true,
   );
-  return profile;
+  return { ...parsed, providerId: parsed.providerId };
 }
 
 /**
@@ -151,19 +159,17 @@ function orchestratorProfileOf(
   stored: StoredProfile,
   options: ProfileValidationOptions = {},
 ): WorkerProfile {
-  const profile = profileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
-  if (profile.providerId === undefined) {
+  const parsed = partialProfileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
+  let sourceLabel: string = ORCHESTRATOR_PROVIDER_SETTING_LABEL;
+  if (parsed.providerId === undefined) {
     const fallback = profileValueOf(WORKER_PROVIDER_SETTING_LABEL, options.fallbackProviderId);
     if (fallback !== undefined) {
-      profile.providerId = fallback;
+      parsed.providerId = fallback;
+      sourceLabel = WORKER_PROVIDER_SETTING_LABEL;
     }
   }
-  assertAllowedProvider(
-    profile.providerId,
-    ORCHESTRATOR_PROVIDER_SETTING_LABEL,
-    options.allowRestricted === true,
-  );
-  return profile;
+  assertAllowedProvider(parsed.providerId, sourceLabel, options.allowRestricted === true);
+  return { ...parsed, providerId: parsed.providerId };
 }
 
 /** The set values of a profile in a sentence, such as `provider "a", model "b"`. */
@@ -186,7 +192,6 @@ function profileForLog(read: () => WorkerProfile): WorkerProfile | { unusable: s
 }
 
 export {
-  assertAllowedProvider,
   describeProfile,
   isRestrictedAutomationProvider,
   orchestratorProfileOf,

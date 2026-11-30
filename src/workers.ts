@@ -11,7 +11,6 @@ import {
   ROLE_WORKER,
   THREAD_STATUS_IDLE,
   WORKER_MODE_SETTING_LABEL,
-  WORKER_PROVIDER_SETTING_LABEL,
   WORKSPACE_RESTORE_TIMEOUT_MS,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
@@ -28,7 +27,7 @@ interface WorkerStart {
   environment: Placement;
   /** The most access the worker may start with. */
   ceiling: PermissionMode;
-  /** What the worker runs on; an empty profile leaves every choice to bb. */
+  /** Validated worker execution profile carrying an explicit allowed `providerId`. */
   profile: WorkerProfile;
 }
 
@@ -41,20 +40,15 @@ interface WorkerStart {
  * last used, which can be `full`, so the mode is always named, and never
  * wider than `ceiling`.
  *
- * The profile is named for a like reason: with none, the worker runs on
- * the provider and model that bb remembers, which the user did not choose
- * for this work (ticket T-18 ran on a free model and hit its rate limit).
+ * The profile always carries an explicit allowed provider, so workers never
+ * silently inherit a project's interactive default (ticket T-18 ran on a
+ * free model and hit its rate limit).
  */
 async function startWorker(
   bb: BbPluginApi,
   ticket: Ticket,
   { ceiling, profile, environment }: WorkerStart,
 ) {
-  if (profile.providerId === undefined || profile.providerId.trim() === "") {
-    throw new SupervisorError(
-      `The plugin setting "${WORKER_PROVIDER_SETTING_LABEL}" is empty. Set "${WORKER_PROVIDER_SETTING_LABEL}" in Super Agent plugin settings before starting a worker.`,
-    );
-  }
   try {
     return await startWithin({
       ceiling,
@@ -79,20 +73,18 @@ async function startWorker(
 }
 
 /**
- * A refused worker start, with the profile settings named when they are
- * set. bb gives one code for every refused request, so a provider, model
- * or effort that bb does not know reads like a refused permission mode:
- * the failure then names only the mode setting, which cannot end it.
- * Any other failure, and a start with no profile, stays as it is.
+ * Attaches the validated profile settings when bb refuses a worker start with
+ * `invalid_request`. bb gives one code for every refused request, so an unknown
+ * provider, model, or effort reads like a refused permission mode without this
+ * hint. Non-refusal failures pass through unchanged.
  */
 function withProfileHint(cause: unknown, profile: WorkerProfile): unknown {
-  const named = describeProfile(profile);
   const refused = cause instanceof Error && isRequestRefused(cause.cause);
-  if (named === "" || !refused) {
+  if (!refused) {
     return cause;
   }
   return new SupervisorError(
-    `${reasonOf(cause)} The worker settings name ${named}; bb refuses a value that it does not know in the same way.`,
+    `${reasonOf(cause)} The worker settings name ${describeProfile(profile)}; bb refuses a value that it does not know in the same way.`,
     { cause },
   );
 }

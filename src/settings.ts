@@ -44,9 +44,9 @@ import { orchestratorProfileOf, workerProfileOf } from "./worker-profile.ts";
  * What a new worker runs on; the three values form one profile, see
  * `worker-profile.ts`. They are text, not a list of options: bb's
  * providers, their models and their efforts differ on each install and
- * change with each provider release. An emptied value still means bb's
- * default, so the shipped profile can be turned off. Kept out of
- * `defineSettings`, so that function stays one readable list.
+ * change with each provider release. `workerProvider` must always name an
+ * explicit allowed provider; clearing model or effort uses that provider's
+ * defaults. Kept out of `defineSettings`, so that function stays readable.
  */
 const WORKER_PROFILE_SETTINGS = {
   workerProvider: {
@@ -99,7 +99,7 @@ const ORCHESTRATOR_PROFILE_SETTINGS = {
     type: "boolean",
     label: ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
     description:
-      "Off by default: blocks automated Super Agent and worker threads from dispatching to consumer-OAuth ACP providers (such as `agy`, `antigravity`, or `acp-antigravity-*`). Enable only if you accept that risk or authenticate via API/Enterprise keys.",
+      "Off by default: blocks automated Super Agent and worker threads from dispatching to consumer-OAuth ACP providers (such as `agy`, `antigravity`, `acp-agy-*`, or `acp-antigravity-*`). Enable only if you accept that risk or authenticate via API/Enterprise keys.",
     default: false,
   },
 } as const;

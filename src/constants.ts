@@ -66,6 +66,7 @@ export const DEFAULT_ORCHESTRATOR_PROVIDER = DEFAULT_WORKER_PROVIDER;
 export const RESTRICTED_AUTOMATION_PROVIDER_PREFIXES = [
   "agy",
   "antigravity",
+  "acp-agy",
   "acp-antigravity",
 ] as const;
 /**

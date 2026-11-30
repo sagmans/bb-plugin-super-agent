@@ -78,6 +78,6 @@ bb plugin config super-agent set linearTracking true
 - Worker and Super Agent providers (`workerProvider` and `orchestratorProvider`,
   defaulting to `claude-code`), models, reasoning effort, and permission modes
   can be configured in bb Settings under **Super Agent → Agent profiles**.
-  Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-antigravity-*`) are
-  blocked by default unless `allowRestrictedProviders` is explicitly set to
-  `true`.
+  Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-agy-*`,
+  `acp-antigravity-*`) are blocked by default unless `allowRestrictedProviders`
+  is explicitly set to `true`.

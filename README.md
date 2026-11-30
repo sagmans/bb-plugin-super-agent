@@ -298,10 +298,10 @@ silently inherits a personal project's interactive default (such as `agy`).
 
 - If an older install stored an empty `orchestratorProvider`, the plugin falls
   back to `workerProvider` before failing closed with a setting error.
-- Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-antigravity-*`) are
-  blocked by default for both workers and Super Agent chats. Set
-  `allowRestrictedProviders` to `true` only if you explicitly accept that risk
-  or authenticate through API/Enterprise credentials.
+- Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-agy-*`,
+  `acp-antigravity-*`) are blocked by default for both workers and Super Agent
+  chats. Set `allowRestrictedProviders` to `true` only if you explicitly accept
+  that risk or authenticate through API/Enterprise credentials.
 - Clearing `workerModel`, `workerReasoningEffort`, `orchestratorModel`, or
   `orchestratorReasoningEffort` leaves model/effort selection to the named
   provider.
