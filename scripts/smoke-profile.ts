@@ -1,22 +1,19 @@
 /**
- * The worker profile: the provider, model and reasoning effort that the
- * settings name for new workers. Before the settings existed, a worker ran
- * on whatever bb remembered, which on the owner's install was a free model
- * that hit its rate limit (ticket T-18). A new install now starts workers
- * on a shipped profile, and emptied settings hand the choice back to bb.
- * These steps hold the rules that make the settings safe to rely on: the
- * values reach bb as they were stored, a value that cannot be used stops
- * the worker, and a refusal tells the user which settings to look at.
+ * Worker and orchestrator profile guardrails: every spawned thread names an
+ * explicit allowed provider so automated orchestration never silently inherits
+ * a project's consumer-OAuth default (`agy`) or dispatches to restricted
+ * providers unless explicitly opted in.
  */
 
 import assert from "node:assert/strict";
-import { workerProfileOf } from "../src/worker-profile.ts";
+import { orchestratorProfileOf, workerProfileOf } from "../src/worker-profile.ts";
 import { disposeRaces, ONE_SLOT, type Race, SPARE_SLOTS, startRace } from "./smoke-race-host.ts";
 import { openTickets } from "./smoke-race-queries.ts";
 import { FIRST_TICKET_ID, runSteps, type SpawnProfile, type Step } from "./smoke-support.ts";
 
 /** A profile as a user stores it; the ids are made up, because bb decides which exist. */
 const PROVIDER = "provider-a";
+const INITIAL_PROVIDER = "provider-initial";
 const MODEL = "model-a-1";
 const EFFORT = "medium";
 /** The profile as bb's thread start names its fields. */
@@ -26,7 +23,7 @@ const PROFILE_SETTINGS = {
   workerModel: MODEL,
   workerReasoningEffort: EFFORT,
 };
-/** The profile settings as a user empties them, to hand the choice back to bb. */
+/** Settings where provider/model/effort are cleared; provider must fail closed. */
 const EMPTIED_SETTINGS = { workerProvider: "", workerModel: "", workerReasoningEffort: "" };
 /**
  * The profile a new install starts workers on, written out so a change of
@@ -37,8 +34,10 @@ const SHIPPED_PROFILE = {
   model: "claude-opus-5-5",
   reasoningLevel: "medium",
 };
-/** The fields a spawn must not carry when the settings name no profile. */
+/** The fields a spawn carries when checking profile forwarding. */
 const PROFILE_FIELDS = ["providerId", "model", "reasoningLevel"] as const;
+/** Consumer-OAuth ACP providers blocked by default for automated orchestration. */
+const RESTRICTED_PROVIDERS = ["agy", "antigravity", "acp-antigravity-acp"] as const;
 /** A model id of a provider that groups its models, to prove such an id passes unchanged. */
 const GROUPED_MODEL = '["group-a","model-b"]';
 /** A zero-width space: invisible in bb's settings, and able to split a word in a log line. */
@@ -55,6 +54,7 @@ const NUMBER_VALUE = 7;
 /** The setting names as the user reads them in bb; a failure must show them. */
 const MODEL_LABEL = "Worker model";
 const PROVIDER_LABEL = "Worker provider";
+const ORCHESTRATOR_PROVIDER_LABEL = "Super Agent provider";
 /** How a refusal says that the profile settings may be its cause. */
 const PROFILE_HINT = "The worker settings name";
 /** The code bb gives a request it refused before it made anything. */
@@ -88,16 +88,86 @@ async function workerStartsOnTheShippedProfile(): Promise<void> {
     SHIPPED_PROFILE,
     "a new install does not start workers on the shipped profile",
   );
+  assert.equal(
+    race.orchestratorSpawns()[0]?.providerId,
+    SHIPPED_PROFILE.providerId,
+    "a new install does not start the orchestrator on the default provider",
+  );
 }
 
-async function emptiedProfileLeavesTheChoiceToBb(): Promise<void> {
-  const race = await startRace({ maxWorkers: ONE_SLOT, settings: EMPTIED_SETTINGS });
+async function emptiedWorkerProviderFailsClosed(): Promise<void> {
+  const race = await startRace({
+    maxWorkers: ONE_SLOT,
+    settings: { ...EMPTIED_SETTINGS, orchestratorProvider: PROVIDER },
+  });
   await race.dispatch("a");
-  assert.deepEqual(
-    onlyWorkerProfile(race),
-    {},
-    "a worker named a provider, model or effort that no setting asked for",
+  assert.equal(race.workerSpawns().length, 0, "an empty worker provider fell back to bb's default");
+  const ticket = (await openTickets(race.harness))[FIRST_TICKET_ID];
+  assert.equal(ticket?.stage, "failed");
+  assert.ok(ticket.summary?.includes(PROVIDER_LABEL), "failure does not name Worker provider");
+}
+
+async function orchestratorFallsBackToWorkerAndFailsClosedWhenBothEmpty(): Promise<void> {
+  const race = await startRace({
+    maxWorkers: ONE_SLOT,
+    settings: { ...PROFILE_SETTINGS, orchestratorProvider: "" },
+  });
+  assert.equal(
+    race.orchestratorSpawns()[0]?.providerId,
+    PROVIDER,
+    "empty orchestratorProvider did not fall back to workerProvider",
   );
+  await assert.rejects(
+    () =>
+      startRace({
+        maxWorkers: ONE_SLOT,
+        settings: { ...EMPTIED_SETTINGS, orchestratorProvider: "" },
+      }),
+    (cause: unknown) =>
+      cause instanceof Error && cause.message.includes(ORCHESTRATOR_PROVIDER_LABEL),
+    "empty orchestratorProvider and workerProvider did not fail closed",
+  );
+}
+
+async function verifyRestrictedProvider(restricted: string): Promise<void> {
+  const blockedWorker = await startRace({
+    maxWorkers: ONE_SLOT,
+    settings: { workerProvider: restricted, workerModel: "", workerReasoningEffort: "" },
+  });
+  await blockedWorker.dispatch("a");
+  assert.equal(blockedWorker.workerSpawns().length, 0, `restricted ${restricted} spawned worker`);
+  const ticket = (await openTickets(blockedWorker.harness))[FIRST_TICKET_ID];
+  assert.equal(ticket?.stage, "failed");
+  assert.ok(ticket.summary?.includes(PROVIDER_LABEL));
+
+  await assert.rejects(
+    () =>
+      startRace({
+        maxWorkers: ONE_SLOT,
+        settings: { orchestratorProvider: restricted },
+      }),
+    (cause: unknown) =>
+      cause instanceof Error && cause.message.includes(ORCHESTRATOR_PROVIDER_LABEL),
+    `restricted ${restricted} spawned orchestrator while allowRestrictedProviders was false`,
+  );
+
+  const optedIn = await startRace({
+    maxWorkers: ONE_SLOT,
+    settings: {
+      allowRestrictedProviders: true,
+      orchestratorProvider: restricted,
+      workerProvider: restricted,
+      workerModel: "",
+      workerReasoningEffort: "",
+    },
+  });
+  await optedIn.dispatch("a");
+  assert.equal(optedIn.orchestratorSpawns()[0]?.providerId, restricted);
+  assert.deepEqual(onlyWorkerProfile(optedIn), { providerId: restricted });
+}
+
+async function restrictedProvidersFailClosedByDefaultAndOptIn(): Promise<void> {
+  await Promise.all(RESTRICTED_PROVIDERS.map(verifyRestrictedProvider));
 }
 
 async function workerStartsOnTheProfileTheSettingsName(): Promise<void> {
@@ -120,13 +190,16 @@ async function partialProfileLeavesTheRestToBb(): Promise<void> {
 }
 
 async function profileChangeAppliesToTheNextWorker(): Promise<void> {
-  const race = await startRace({ maxWorkers: SPARE_SLOTS, settings: EMPTIED_SETTINGS });
+  const race = await startRace({
+    maxWorkers: SPARE_SLOTS,
+    settings: { ...EMPTIED_SETTINGS, workerProvider: INITIAL_PROVIDER },
+  });
   await race.dispatch("a");
   await race.harness.setSettings(PROFILE_SETTINGS);
   await race.dispatch("b");
   assert.deepEqual(
     race.workerSpawns().map(profileOf),
-    [{}, PROFILE],
+    [{ providerId: INITIAL_PROVIDER }, PROFILE],
     "a profile change did not reach the next worker without a plugin reload",
   );
 }
@@ -160,10 +233,15 @@ function everyUnusableValueIsRefused(): Promise<void> {
       `a provider value of ${typeof unusable} was accepted, or its failure does not name the setting`,
     );
   }
-  assert.deepEqual(
-    workerProfileOf({ providerId: undefined, model: null, reasoningLevel: "  " }),
-    {},
-    "a setting that holds nothing was not read as not set",
+  assert.throws(
+    () => workerProfileOf({ providerId: undefined, model: null, reasoningLevel: "  " }),
+    (cause: unknown) => (cause as Error).message.includes(PROVIDER_LABEL),
+    "an empty worker provider was accepted instead of failing closed",
+  );
+  assert.throws(
+    () => orchestratorProfileOf({ providerId: "", model: "", reasoningLevel: "" }),
+    (cause: unknown) => (cause as Error).message.includes(ORCHESTRATOR_PROVIDER_LABEL),
+    "an empty orchestrator provider with no fallback was accepted instead of failing closed",
   );
   return Promise.resolve();
 }
@@ -187,22 +265,6 @@ async function refusalNamesTheProfileSettings(): Promise<void> {
   );
 }
 
-async function refusalWithNoProfileStaysAsItWas(): Promise<void> {
-  const race = await startRace({
-    maxWorkers: ONE_SLOT,
-    settings: EMPTIED_SETTINGS,
-    spawnWorker: refusal,
-  });
-  await race.dispatch("a");
-  const ticket = (await openTickets(race.harness))[FIRST_TICKET_ID];
-  assert.equal(ticket?.stage, "failed");
-  assert.equal(
-    ticket.summary?.includes(PROFILE_HINT),
-    false,
-    "a refusal points the user at settings that are empty",
-  );
-}
-
 async function outageDoesNotNameTheProfile(): Promise<void> {
   const race = await startRace({
     maxWorkers: ONE_SLOT,
@@ -221,15 +283,22 @@ async function outageDoesNotNameTheProfile(): Promise<void> {
 }
 
 const STEPS: readonly Step[] = [
-  ["a worker starts on the shipped profile", workerStartsOnTheShippedProfile],
-  ["an emptied profile leaves the choice to bb", emptiedProfileLeavesTheChoiceToBb],
+  ["a worker and orchestrator start on the shipped defaults", workerStartsOnTheShippedProfile],
+  ["an emptied worker provider fails closed", emptiedWorkerProviderFailsClosed],
+  [
+    "an empty orchestrator provider falls back to workerProvider and fails closed when both are empty",
+    orchestratorFallsBackToWorkerAndFailsClosedWhenBothEmpty,
+  ],
+  [
+    "restricted consumer-OAuth providers fail closed by default and work only when opted in",
+    restrictedProvidersFailClosedByDefaultAndOptIn,
+  ],
   ["a worker starts on the profile the settings name", workerStartsOnTheProfileTheSettingsName],
   ["a part of a profile leaves the rest to bb", partialProfileLeavesTheRestToBb],
   ["a profile change applies to the next worker", profileChangeAppliesToTheNextWorker],
   ["a profile value that cannot be used stops the worker", unusableValueStopsTheWorker],
   ["every profile value that cannot be used is refused", everyUnusableValueIsRefused],
   ["a refusal names the profile settings", refusalNamesTheProfileSettings],
-  ["a refusal with an emptied profile stays as it was", refusalWithNoProfileStaysAsItWas],
   ["a failure that is no refusal does not name the profile", outageDoesNotNameTheProfile],
 ];
 

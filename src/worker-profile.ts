@@ -1,17 +1,16 @@
 /**
- * What a worker thread runs on: its provider, its model, and how hard the
- * model thinks. The three values are one unit on purpose. A model belongs
- * to a provider and an effort to a model, so a choice of one without the
- * others has no meaning, and a later routing step can pick a whole
- * profile for a ticket. Today the settings hold one profile for every
- * worker.
+ * Validates worker and orchestrator execution profiles fail-closed so neither
+ * automated role silently inherits a project's interactive default provider or
+ * dispatches onto consumer-OAuth ACP providers unless explicitly opted in.
  */
 
 import { reasonOf } from "./bb-errors.ts";
 import {
+  ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
   ORCHESTRATOR_EFFORT_SETTING_LABEL,
   ORCHESTRATOR_MODEL_SETTING_LABEL,
   ORCHESTRATOR_PROVIDER_SETTING_LABEL,
+  RESTRICTED_AUTOMATION_PROVIDER_PREFIXES,
   WORKER_EFFORT_SETTING_LABEL,
   WORKER_MODEL_SETTING_LABEL,
   WORKER_PROFILE_VALUE_MAX_LENGTH,
@@ -22,8 +21,8 @@ import { SupervisorError } from "./supervisor-error.ts";
 
 /**
  * The fields carry the names of bb's thread start, so a profile goes into
- * a spawn as it is. A field that is absent leaves that choice to bb: the
- * plugin then behaves as it did before the settings existed.
+ * a spawn as it is. `providerId` is always validated and explicit; optional
+ * `model` and `reasoningLevel` fall back to that provider's own defaults.
  */
 interface WorkerProfile {
   providerId?: string;
@@ -33,6 +32,12 @@ interface WorkerProfile {
 
 /** The profile values as bb stores them: input from outside the plugin, of any type. */
 type StoredProfile = Record<keyof WorkerProfile, unknown>;
+
+/** Optional policy flags controlling legacy fallback and restricted provider opt-in. */
+interface ProfileValidationOptions {
+  allowRestricted?: boolean;
+  fallbackProviderId?: unknown;
+}
 
 type ProfileFieldSpec = readonly [keyof WorkerProfile, string, string];
 
@@ -55,11 +60,40 @@ const ORCHESTRATOR_PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
 ];
 
 /**
+ * Identifies consumer-OAuth ACP providers blocked by default for automated
+ * orchestration using case-insensitive exact or prefix matching.
+ */
+function isRestrictedAutomationProvider(providerId: string): boolean {
+  const normalized = providerId.trim().toLowerCase();
+  return RESTRICTED_AUTOMATION_PROVIDER_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Fails closed when an automated role omits an explicit provider or names a
+ * consumer-OAuth ACP provider without explicit opt-in.
+ */
+function assertAllowedProvider(
+  providerId: string | undefined,
+  roleLabel: string,
+  allowRestricted: boolean,
+): asserts providerId is string {
+  if (providerId === undefined || providerId.trim() === "") {
+    throw new SupervisorError(
+      `The plugin setting "${roleLabel}" is empty. Set "${roleLabel}" in Super Agent plugin settings so automated threads never inherit a project's interactive default provider.`,
+    );
+  }
+  if (!allowRestricted && isRestrictedAutomationProvider(providerId)) {
+    throw new SupervisorError(
+      `The plugin setting "${roleLabel}" names restricted consumer-OAuth ACP provider "${providerId}". Choose another provider, or explicitly enable "${ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL}" in Super Agent plugin settings.`,
+    );
+  }
+}
+
+/**
  * The value one stored profile setting names, or `undefined` for "not
- * set". A value that cannot be used throws: a silent fall back to bb's
- * default would run workers on a model the user did not choose, with a
- * different cost, and nobody would see why. The text does not repeat the
- * value, because the value is what cannot be trusted.
+ * set". A value that cannot be used throws: a silent fall back would run
+ * threads on a model the user did not choose, and nobody would see why.
+ * The text does not repeat the value, because the value cannot be trusted.
  */
 function profileValueOf(label: string, stored: unknown): string | undefined {
   // Settings saved before these keys existed hold no value for them.
@@ -76,7 +110,7 @@ function profileValueOf(label: string, stored: unknown): string | undefined {
     !WORKER_PROFILE_VALUE_PATTERN.test(value)
   ) {
     throw new SupervisorError(
-      `The plugin setting "${label}" holds a value that cannot be used: it must be text of at most ${WORKER_PROFILE_VALUE_MAX_LENGTH} characters with no hidden character. Correct it, or empty it to use bb's default.`,
+      `The plugin setting "${label}" holds a value that cannot be used: it must be text of at most ${WORKER_PROFILE_VALUE_MAX_LENGTH} characters with no hidden character. Correct it in Super Agent plugin settings.`,
     );
   }
   return value;
@@ -94,14 +128,42 @@ function profileOf(stored: StoredProfile, fields: readonly ProfileFieldSpec[]): 
   return profile;
 }
 
-/** The worker profile the stored settings name; throws for a value that cannot be used. */
-function workerProfileOf(stored: StoredProfile): WorkerProfile {
-  return profileOf(stored, WORKER_PROFILE_FIELDS);
+/** The worker profile the stored settings name; fails closed when missing or restricted. */
+function workerProfileOf(
+  stored: StoredProfile,
+  options: Pick<ProfileValidationOptions, "allowRestricted"> = {},
+): WorkerProfile {
+  const profile = profileOf(stored, WORKER_PROFILE_FIELDS);
+  assertAllowedProvider(
+    profile.providerId,
+    WORKER_PROVIDER_SETTING_LABEL,
+    options.allowRestricted === true,
+  );
+  return profile;
 }
 
-/** The orchestrator profile the stored settings name; throws for a value that cannot be used. */
-function orchestratorProfileOf(stored: StoredProfile): WorkerProfile {
-  return profileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
+/**
+ * The orchestrator profile the stored settings name. Legacy installs with an
+ * empty `orchestratorProvider` fall back to `workerProvider` before failing
+ * closed so hidden router sessions never inherit `proj_personal`'s default.
+ */
+function orchestratorProfileOf(
+  stored: StoredProfile,
+  options: ProfileValidationOptions = {},
+): WorkerProfile {
+  const profile = profileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
+  if (profile.providerId === undefined) {
+    const fallback = profileValueOf(WORKER_PROVIDER_SETTING_LABEL, options.fallbackProviderId);
+    if (fallback !== undefined) {
+      profile.providerId = fallback;
+    }
+  }
+  assertAllowedProvider(
+    profile.providerId,
+    ORCHESTRATOR_PROVIDER_SETTING_LABEL,
+    options.allowRestricted === true,
+  );
+  return profile;
 }
 
 /** The set values of a profile in a sentence, such as `provider "a", model "b"`. */
@@ -124,7 +186,9 @@ function profileForLog(read: () => WorkerProfile): WorkerProfile | { unusable: s
 }
 
 export {
+  assertAllowedProvider,
   describeProfile,
+  isRestrictedAutomationProvider,
   orchestratorProfileOf,
   profileForLog,
   type WorkerProfile,

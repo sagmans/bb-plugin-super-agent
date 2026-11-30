@@ -74,6 +74,11 @@ async function ticketList(race: Race): Promise<string> {
 
 async function workerGetsTheUsersWords(): Promise<void> {
   const race = await startRace({ maxWorkers: SPARE_SLOTS });
+  assert.equal(
+    typeof race.orchestratorSpawns()[0]?.providerId,
+    "string",
+    "the orchestrator started without an explicit providerId",
+  );
   const dispatched = await race.dispatchRequest({
     title: "Dark mode",
     request: USER_REQUEST,
@@ -81,6 +86,11 @@ async function workerGetsTheUsersWords(): Promise<void> {
   });
   assert.equal(isToolError(dispatched), false, textOf(dispatched));
   const prompt = race.workerSpawns()[0]?.prompt ?? "";
+  assert.equal(
+    typeof race.workerSpawns()[0]?.providerId,
+    "string",
+    "the worker started without an explicit providerId",
+  );
   assert.ok(prompt.includes(USER_REQUEST), "the worker did not get the user's words unchanged");
   assert.ok(
     prompt.indexOf(ROUTING_NOTE) > prompt.indexOf(USER_REQUEST),

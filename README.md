@@ -252,23 +252,24 @@ in a worker can change your own checkout.
 
 ## Settings
 
-| Setting                           | Default                  | Purpose                                                                           |
-| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
-| `maxConcurrentWorkers`            | `8`                      | Workers that run at the same time (1–32). Extra tickets wait in a queue.          |
-| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                   |
-| `workerProvider`                  | `claude-code`            | bb provider of a new worker. Empty: bb's default. See Worker profile.             |
-| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: bb's default.                                       |
-| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: bb's default.                            |
-| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                         |
-| `orchestratorProvider`            | empty                    | Optional bb provider for a new Super Agent chat. Empty: bb's default.             |
-| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.         |
-| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: bb's default.        |
-| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                  |
-| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.     |
-| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                    |
-| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                 |
-| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.          |
-| `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking. |
+| Setting                           | Default                  | Purpose                                                                                      |
+| --------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------- |
+| `maxConcurrentWorkers`            | `8`                      | Workers that run at the same time (1–32). Extra tickets wait in a queue.                     |
+| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                              |
+| `workerProvider`                  | `claude-code`            | Explicit bb provider of a new worker (required; never inherits bb's project default).        |
+| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: the provider's default model.                                  |
+| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: the provider's default.                             |
+| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                                    |
+| `orchestratorProvider`            | `claude-code`            | Explicit bb provider for a new Super Agent chat. Empty legacy installs fall back to workers. |
+| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.                    |
+| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: the provider's default.         |
+| `allowRestrictedProviders`        | `false`                  | Opt-in toggle allowing automated dispatch onto consumer-OAuth ACP providers (`agy`, etc.).   |
+| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                             |
+| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.                |
+| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                               |
+| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                            |
+| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.                     |
+| `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking.            |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5
@@ -287,15 +288,23 @@ reason and the name of the setting.
 A mode setting applies to threads that the plugin starts from then on. A
 thread that exists keeps its mode; change it in the thread.
 
-### Worker profile
+### Worker and orchestrator profiles
 
-Three settings name what a new worker runs on: the provider, the model,
-and the reasoning effort. Together they are the worker profile. The
-table above gives the profile of a new install. If your bb does not have
-that provider or that model, set a profile that it has.
+Three settings name what a new worker or Super Agent chat runs on: the provider,
+the model, and the reasoning effort. Together they form an execution profile.
+Both `workerProvider` and `orchestratorProvider` default to `claude-code` and
+must resolve to an explicit allowed provider so automated orchestration never
+silently inherits a personal project's interactive default (such as `agy`).
 
-If you empty a setting, bb makes that choice: it uses what it remembers
-for the project.
+- If an older install stored an empty `orchestratorProvider`, the plugin falls
+  back to `workerProvider` before failing closed with a setting error.
+- Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-antigravity-*`) are
+  blocked by default for both workers and Super Agent chats. Set
+  `allowRestrictedProviders` to `true` only if you explicitly accept that risk
+  or authenticate through API/Enterprise credentials.
+- Clearing `workerModel`, `workerReasoningEffort`, `orchestratorModel`, or
+  `orchestratorReasoningEffort` leaves model/effort selection to the named
+  provider.
 
 ```sh
 bb provider list

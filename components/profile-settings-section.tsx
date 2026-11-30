@@ -18,6 +18,7 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
+  DEFAULT_ORCHESTRATOR_PROVIDER,
   DEFAULT_WORKER_EFFORT,
   DEFAULT_WORKER_MODEL,
   DEFAULT_WORKER_PERMISSION_MODE,
@@ -25,6 +26,7 @@ import {
   PERMISSION_MODES,
 } from "../src/constants.ts";
 import type { PermissionMode } from "../src/permission-modes.ts";
+import { isRestrictedAutomationProvider } from "../src/worker-profile.ts";
 
 interface ProfileKeySpec {
   provider: string;
@@ -160,8 +162,13 @@ function RoleProfileCard({
     [keys.mode, onSave],
   );
   const handleReset = useCallback(
-    () => onSave({ [keys.provider]: "", [keys.model]: "", [keys.effort]: "" }),
-    [keys, onSave],
+    () =>
+      onSave({
+        [keys.provider]: defaults.provider,
+        [keys.model]: defaults.model,
+        [keys.effort]: defaults.effort,
+      }),
+    [keys, defaults, onSave],
   );
   const handlePickCustom = useCallback(() => {
     onSave({
@@ -180,7 +187,7 @@ function RoleProfileCard({
         </div>
         {customSet ? (
           <Button size="sm" variant="ghost" disabled={saving} onClick={handleReset}>
-            <span>Use bb default</span>
+            <span>Reset to default</span>
           </Button>
         ) : null}
       </div>
@@ -216,7 +223,7 @@ const WORKER_DEFAULTS: RoleDefaults = {
 };
 
 const ORCHESTRATOR_DEFAULTS: RoleDefaults = {
-  provider: "",
+  provider: DEFAULT_ORCHESTRATOR_PROVIDER,
   model: "",
   effort: "",
   mode: DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
@@ -265,14 +272,20 @@ function ProfileSettingsSection() {
   const { values, isLoading } = useSettings();
   const { providers } = experimental_useProviders();
   const { saving, status, save } = useSaveSettings();
+  const currentValues = values ?? {};
+  const allowRestricted = currentValues.allowRestrictedProviders === true;
+  const allowedProviders = allowRestricted
+    ? providers
+    : providers.filter((provider) => !isRestrictedAutomationProvider(provider.id));
   const fallbackProviderId =
-    providers.find((provider) => provider.available)?.id ?? providers[0]?.id ?? "";
+    allowedProviders.find((provider) => provider.available)?.id ??
+    allowedProviders[0]?.id ??
+    DEFAULT_ORCHESTRATOR_PROVIDER;
 
   if (isLoading) {
     return <p className="text-xs text-muted-foreground">Loading profiles…</p>;
   }
 
-  const currentValues = values ?? {};
   return (
     <div className="flex flex-col gap-3">
       <SaveStatusBanner status={status} />

@@ -15,6 +15,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRequestRefused, reasonOf } from "./bb-errors.ts";
 import {
   ORCHESTRATOR_MODE_SETTING_LABEL,
+  ORCHESTRATOR_PROVIDER_SETTING_LABEL,
   ROLE_ORCHESTRATOR,
   SESSION_VISIBILITY_HIDDEN,
   SPAWN_NONCE_BYTES,
@@ -149,8 +150,13 @@ interface HiddenSpawnArgs {
   profile: WorkerProfile;
 }
 
-/** Starts a hidden Super Agent thread with its configured permission ceiling and profile. */
+/** Starts a hidden Super Agent thread with its configured permission ceiling and explicit profile. */
 async function spawnHiddenSession(args: HiddenSpawnArgs): Promise<string> {
+  if (args.profile.providerId === undefined || args.profile.providerId.trim() === "") {
+    throw new SupervisorError(
+      `The plugin setting "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" is empty. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" in Super Agent plugin settings before starting a Super Agent chat.`,
+    );
+  }
   try {
     const thread = await startWithin({
       ceiling: args.ceiling,

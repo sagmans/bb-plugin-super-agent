@@ -7,12 +7,14 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
   CONTEXT_POLICIES,
   DEFAULT_CONTEXT_POLICY,
   DEFAULT_CONTEXT_RESET_PERCENT,
   DEFAULT_MAX_WORKERS,
   DEFAULT_NOTICE_MODE,
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
+  DEFAULT_ORCHESTRATOR_PROVIDER,
   DEFAULT_PROJECT_ROOT_DIRNAME,
   DEFAULT_WORKER_EFFORT,
   DEFAULT_WORKER_MODEL,
@@ -51,48 +53,54 @@ const WORKER_PROFILE_SETTINGS = {
     type: "string",
     label: WORKER_PROVIDER_SETTING_LABEL,
     description:
-      "bb provider id that new worker threads run on, as `bb provider list` shows it. Empty means bb's default for the project.",
+      "Explicit bb provider id that new worker threads run on, as `bb provider list` shows it. Required so automated workers never silently inherit a project's interactive default.",
     default: DEFAULT_WORKER_PROVIDER,
   },
   workerModel: {
     type: "string",
     label: WORKER_MODEL_SETTING_LABEL,
-    description: `Model id that new worker threads run on, as \`bb provider models\` shows it for the provider. Set "${WORKER_PROVIDER_SETTING_LABEL}" too: a model belongs to one provider. Empty means bb's default.`,
+    description: `Model id that new worker threads run on, as \`bb provider models\` shows it for the provider. Set "${WORKER_PROVIDER_SETTING_LABEL}" too: a model belongs to one provider. Empty uses the provider's default model.`,
     default: DEFAULT_WORKER_MODEL,
   },
   workerReasoningEffort: {
     type: "string",
     label: WORKER_EFFORT_SETTING_LABEL,
     description:
-      "Reasoning effort of new worker threads, such as low, medium or high; the model decides which values exist. Empty means bb's default.",
+      "Reasoning effort of new worker threads, such as low, medium or high; the model decides which values exist. Empty uses the provider's default.",
     default: DEFAULT_WORKER_EFFORT,
   },
 } as const;
 
 /**
- * Optional provider/model/effort for the Super Agent chat itself. Kept empty
- * by default so existing installs stay unchanged; picking a fast model keeps
- * routing responsive across many projects.
+ * Provider/model/effort for the Super Agent chat itself. Defaults to an
+ * explicit allowed provider so hidden router chats never inherit a personal
+ * project's consumer-OAuth provider.
  */
 const ORCHESTRATOR_PROFILE_SETTINGS = {
   orchestratorProvider: {
     type: "string",
     label: ORCHESTRATOR_PROVIDER_SETTING_LABEL,
-    description:
-      "bb provider id for a new Super Agent chat. Empty means bb's default. Pick a fast model in the Agent profiles section below.",
-    default: "",
+    description: `Explicit bb provider id for a new Super Agent chat. If cleared on an older install, falls back to "${WORKER_PROVIDER_SETTING_LABEL}" instead of bb's project default.`,
+    default: DEFAULT_ORCHESTRATOR_PROVIDER,
   },
   orchestratorModel: {
     type: "string",
     label: ORCHESTRATOR_MODEL_SETTING_LABEL,
-    description: `Model id for a new Super Agent chat. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" too. Empty means bb's default.`,
+    description: `Model id for a new Super Agent chat. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" too. Empty uses the provider's default model.`,
     default: "",
   },
   orchestratorReasoningEffort: {
     type: "string",
     label: ORCHESTRATOR_EFFORT_SETTING_LABEL,
-    description: "Reasoning effort for a new Super Agent chat. Empty means bb's default.",
+    description: "Reasoning effort for a new Super Agent chat. Empty uses the provider's default.",
     default: "",
+  },
+  allowRestrictedProviders: {
+    type: "boolean",
+    label: ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
+    description:
+      "Off by default: blocks automated Super Agent and worker threads from dispatching to consumer-OAuth ACP providers (such as `agy`, `antigravity`, or `acp-antigravity-*`). Enable only if you accept that risk or authenticate via API/Enterprise keys.",
+    default: false,
   },
 } as const;
 
@@ -229,24 +237,35 @@ function contextResetPercentOf(configured: unknown): number {
  * safe value for whatever is stored.
  */
 function settingReaders(stored: () => StoredSettings) {
+  const allowRestrictedProviders = () => stored().allowRestrictedProviders === true;
   return {
     maxWorkers: () => workerLimit(stored().maxConcurrentWorkers),
+    allowRestrictedProviders,
     workerPermissionMode: () => workerModeOf(stored().workerPermissionMode),
     /** Throws for a stored value that cannot be used; see `workerProfileOf`. */
     workerProfile: () =>
-      workerProfileOf({
-        providerId: stored().workerProvider,
-        model: stored().workerModel,
-        reasoningLevel: stored().workerReasoningEffort,
-      }),
+      workerProfileOf(
+        {
+          providerId: stored().workerProvider,
+          model: stored().workerModel,
+          reasoningLevel: stored().workerReasoningEffort,
+        },
+        { allowRestricted: allowRestrictedProviders() },
+      ),
     orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
     /** Throws for a stored value that cannot be used; see `orchestratorProfileOf`. */
     orchestratorProfile: () =>
-      orchestratorProfileOf({
-        providerId: stored().orchestratorProvider,
-        model: stored().orchestratorModel,
-        reasoningLevel: stored().orchestratorReasoningEffort,
-      }),
+      orchestratorProfileOf(
+        {
+          providerId: stored().orchestratorProvider,
+          model: stored().orchestratorModel,
+          reasoningLevel: stored().orchestratorReasoningEffort,
+        },
+        {
+          fallbackProviderId: stored().workerProvider,
+          allowRestricted: allowRestrictedProviders(),
+        },
+      ),
     noticeMode: () => noticeModeOf(stored().orchestratorNoticeMode),
     contextPolicy: () => contextPolicyOf(stored().orchestratorContextPolicy),
     contextResetPercent: () => contextResetPercentOf(stored().orchestratorContextResetPercent),

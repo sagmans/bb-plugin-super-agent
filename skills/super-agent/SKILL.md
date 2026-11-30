@@ -75,6 +75,9 @@ bb plugin config super-agent set linearTracking true
   matched Linear project or No Project), uses Linear IDs as primary keys, and
   binds or finishes BB thread work automatically while workers own all Linear
   workflow status transitions.
-- Worker and Super Agent providers, models, reasoning effort, and permission
-  modes can be configured in bb Settings under **Super Agent → Agent
-  profiles**.
+- Worker and Super Agent providers (`workerProvider` and `orchestratorProvider`,
+  defaulting to `claude-code`), models, reasoning effort, and permission modes
+  can be configured in bb Settings under **Super Agent → Agent profiles**.
+  Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-antigravity-*`) are
+  blocked by default unless `allowRestrictedProviders` is explicitly set to
+  `true`.

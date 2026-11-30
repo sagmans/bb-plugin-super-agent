@@ -11,6 +11,7 @@ import {
   ROLE_WORKER,
   THREAD_STATUS_IDLE,
   WORKER_MODE_SETTING_LABEL,
+  WORKER_PROVIDER_SETTING_LABEL,
   WORKSPACE_RESTORE_TIMEOUT_MS,
 } from "./constants.ts";
 import { withFields } from "./log.ts";
@@ -49,6 +50,11 @@ async function startWorker(
   ticket: Ticket,
   { ceiling, profile, environment }: WorkerStart,
 ) {
+  if (profile.providerId === undefined || profile.providerId.trim() === "") {
+    throw new SupervisorError(
+      `The plugin setting "${WORKER_PROVIDER_SETTING_LABEL}" is empty. Set "${WORKER_PROVIDER_SETTING_LABEL}" in Super Agent plugin settings before starting a worker.`,
+    );
+  }
   try {
     return await startWithin({
       ceiling,

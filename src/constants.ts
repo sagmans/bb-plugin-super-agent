@@ -54,6 +54,26 @@ export const DEFAULT_WORKER_PROVIDER = "claude-code";
 export const DEFAULT_WORKER_MODEL = "claude-opus-5-5";
 export const DEFAULT_WORKER_EFFORT = "medium";
 /**
+ * Default provider for Super Agent orchestrator chats. Kept explicit so hidden
+ * router sessions never silently inherit a personal project's consumer-OAuth
+ * default provider.
+ */
+export const DEFAULT_ORCHESTRATOR_PROVIDER = DEFAULT_WORKER_PROVIDER;
+/**
+ * Consumer-OAuth ACP provider prefixes blocked by default for automated
+ * orchestration to avoid automated multi-agent traffic on consumer accounts.
+ */
+export const RESTRICTED_AUTOMATION_PROVIDER_PREFIXES = [
+  "agy",
+  "antigravity",
+  "acp-antigravity",
+] as const;
+/**
+ * Opt-in toggle label shown in settings and refusal messages when a user
+ * explicitly overrides the consumer-OAuth ACP provider block.
+ */
+export const ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL = "Allow consumer-OAuth ACP providers";
+/**
  * The worker profile settings as the user sees them in bb. A failure
  * names the setting by its label, for the same reason as the mode ones.
  */
@@ -61,8 +81,8 @@ export const WORKER_PROVIDER_SETTING_LABEL = "Worker provider";
 export const WORKER_MODEL_SETTING_LABEL = "Worker model";
 export const WORKER_EFFORT_SETTING_LABEL = "Worker reasoning effort";
 /**
- * Optional orchestrator profile settings. Empty leaves the choice to bb;
- * setting a fast, low-cost model keeps routing cheap across 10-50 projects.
+ * Orchestrator profile settings. An empty legacy provider falls back to the
+ * configured worker provider rather than bb's personal project default.
  */
 export const ORCHESTRATOR_PROVIDER_SETTING_LABEL = "Super Agent provider";
 export const ORCHESTRATOR_MODEL_SETTING_LABEL = "Super Agent model";
