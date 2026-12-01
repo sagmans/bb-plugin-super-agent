@@ -71,10 +71,14 @@ function ProfileSettingsSection() {
   const { providers } = experimental_useProviders();
   const { saving, status, save, reportError } = useSaveSettings();
   const currentValues = values ?? {};
-  const fallbackProviderId =
+  const availableFallbackProvider =
     providers.find((provider) => provider.available)?.id ??
     providers[0]?.id ??
     DEFAULT_ORCHESTRATOR_PROVIDER;
+  const configuredWorkerProvider =
+    typeof currentValues.workerProvider === "string" && currentValues.workerProvider.trim() !== ""
+      ? currentValues.workerProvider.trim()
+      : availableFallbackProvider;
 
   if (isLoading) {
     return <p className="text-xs text-muted-foreground">Loading profiles…</p>;
@@ -89,7 +93,7 @@ function ProfileSettingsSection() {
         keys={WORKER_KEYS}
         values={currentValues}
         defaults={WORKER_DEFAULTS}
-        fallbackProviderId={fallbackProviderId}
+        fallbackProviderId={availableFallbackProvider}
         saving={saving}
         onSave={save}
         onBlocked={reportError}
@@ -100,7 +104,7 @@ function ProfileSettingsSection() {
         keys={ORCHESTRATOR_KEYS}
         values={currentValues}
         defaults={ORCHESTRATOR_DEFAULTS}
-        fallbackProviderId={fallbackProviderId}
+        fallbackProviderId={configuredWorkerProvider}
         saving={saving}
         onSave={save}
         onBlocked={reportError}

@@ -27,7 +27,7 @@ interface WorkerStart {
   environment: Placement;
   /** The most access the worker may start with. */
   ceiling: PermissionMode;
-  /** Validated worker execution profile carrying an explicit allowed `providerId`. */
+  /** Validated worker execution profile carrying an explicit `providerId`. */
   profile: WorkerProfile;
 }
 
@@ -40,7 +40,7 @@ interface WorkerStart {
  * last used, which can be `full`, so the mode is always named, and never
  * wider than `ceiling`.
  *
- * The profile always carries an explicit allowed provider, so workers never
+ * The profile always carries an explicit provider, so workers never
  * silently inherit a project's interactive default (ticket T-18 ran on a
  * free model and hit its rate limit).
  */

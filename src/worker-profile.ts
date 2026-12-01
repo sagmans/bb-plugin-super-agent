@@ -7,6 +7,7 @@
 import { reasonOf } from "./bb-errors.ts";
 import {
   ANTIGRAVITY_ACP_PROVIDER_PREFIXES,
+  DEFAULT_ANTIGRAVITY_GEMINI_MODEL,
   GEMINI_MODEL_ID_PREFIX,
   ORCHESTRATOR_EFFORT_SETTING_LABEL,
   ORCHESTRATOR_MODEL_SETTING_LABEL,
@@ -148,16 +149,29 @@ function partialProfileOf(
   return profile;
 }
 
+/** Pins an explicit Gemini model when an Antigravity ACP profile omits one so third-party CLI defaults cannot run. */
+function finalizeAllowedProfile(
+  parsed: Partial<WorkerProfile>,
+  providerId: string | undefined,
+  providerLabel: string,
+  modelLabel: string,
+): WorkerProfile {
+  assertAllowedProfile(providerId, parsed.model, providerLabel, modelLabel);
+  if (parsed.model === undefined && isAntigravityAcpProvider(providerId)) {
+    return { ...parsed, providerId, model: DEFAULT_ANTIGRAVITY_GEMINI_MODEL };
+  }
+  return { ...parsed, providerId };
+}
+
 /** The worker profile the stored settings name; fails closed when missing or invalid. */
 function workerProfileOf(stored: StoredProfile): WorkerProfile {
   const parsed = partialProfileOf(stored, WORKER_PROFILE_FIELDS);
-  assertAllowedProfile(
+  return finalizeAllowedProfile(
+    parsed,
     parsed.providerId,
-    parsed.model,
     WORKER_PROVIDER_SETTING_LABEL,
     WORKER_MODEL_SETTING_LABEL,
   );
-  return { ...parsed, providerId: parsed.providerId };
 }
 
 /**
@@ -170,21 +184,14 @@ function orchestratorProfileOf(
   options: ProfileValidationOptions = {},
 ): WorkerProfile {
   const parsed = partialProfileOf(stored, ORCHESTRATOR_PROFILE_FIELDS);
-  let sourceLabel: string = ORCHESTRATOR_PROVIDER_SETTING_LABEL;
-  if (parsed.providerId === undefined) {
-    const fallback = profileValueOf(WORKER_PROVIDER_SETTING_LABEL, options.fallbackProviderId);
-    if (fallback !== undefined) {
-      parsed.providerId = fallback;
-      sourceLabel = WORKER_PROVIDER_SETTING_LABEL;
-    }
-  }
-  assertAllowedProfile(
-    parsed.providerId,
-    parsed.model,
-    sourceLabel,
+  const providerId =
+    parsed.providerId ?? profileValueOf(WORKER_PROVIDER_SETTING_LABEL, options.fallbackProviderId);
+  return finalizeAllowedProfile(
+    parsed,
+    providerId,
+    ORCHESTRATOR_PROVIDER_SETTING_LABEL,
     ORCHESTRATOR_MODEL_SETTING_LABEL,
   );
-  return { ...parsed, providerId: parsed.providerId };
 }
 
 /** The set values of a profile in a sentence, such as `provider "a", model "b"`. */
@@ -208,7 +215,6 @@ function profileForLog(read: () => WorkerProfile): WorkerProfile | { unusable: s
 
 export {
   describeProfile,
-  isAntigravityAcpProvider,
   isThirdPartyAntigravityModel,
   orchestratorProfileOf,
   profileForLog,

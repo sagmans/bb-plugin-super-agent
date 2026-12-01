@@ -44,8 +44,8 @@ import { orchestratorProfileOf, workerProfileOf } from "./worker-profile.ts";
  * `worker-profile.ts`. They are text, not a list of options: bb's
  * providers, their models and their efforts differ on each install and
  * change with each provider release. `workerProvider` must always name an
- * explicit allowed provider; clearing model or effort uses that provider's
- * defaults. Kept out of `defineSettings`, so that function stays readable.
+ * explicit provider; clearing model or effort uses that provider's defaults
+ * (Antigravity ACP providers pin `gemini-4-neon` when model is cleared).
  */
 const WORKER_PROFILE_SETTINGS = {
   workerProvider: {

@@ -94,25 +94,29 @@ function RoleProfileCard(props: RoleProfileCardProps) {
   const resolved = resolveRoleProfile(props);
   const showPicker = pickingCustom || (resolved.providerId !== "" && resolved.model !== "");
 
+  const saveAndClosePicker = useCallback(
+    (patch: Record<string, string>) => {
+      props.onSave(patch).then((saved) => {
+        if (saved) {
+          setPickingCustom(false);
+        }
+      });
+    },
+    [props.onSave],
+  );
   const handleProfileChange = useCallback(
     (next: ExperimentalProviderModelPickerValue) => {
       if (isThirdPartyAntigravityModel(next.providerId, next.model)) {
         props.onBlocked(thirdPartyAntigravityModelMessage(next.providerId, next.model));
         return;
       }
-      props
-        .onSave({
-          [props.keys.provider]: next.providerId,
-          [props.keys.model]: next.model,
-          [props.keys.effort]: next.reasoningLevel,
-        })
-        .then((saved) => {
-          if (saved) {
-            setPickingCustom(false);
-          }
-        });
+      saveAndClosePicker({
+        [props.keys.provider]: next.providerId,
+        [props.keys.model]: next.model,
+        [props.keys.effort]: next.reasoningLevel,
+      });
     },
-    [props.keys, props.onBlocked, props.onSave],
+    [props.keys, props.onBlocked, saveAndClosePicker],
   );
   const handleModeChange = useCallback(
     (mode: PermissionMode) => {
@@ -121,18 +125,12 @@ function RoleProfileCard(props: RoleProfileCardProps) {
     [props.keys.mode, props.onSave],
   );
   const handleReset = useCallback(() => {
-    props
-      .onSave({
-        [props.keys.provider]: props.defaults.provider,
-        [props.keys.model]: props.defaults.model,
-        [props.keys.effort]: props.defaults.effort,
-      })
-      .then((saved) => {
-        if (saved) {
-          setPickingCustom(false);
-        }
-      });
-  }, [props.keys, props.defaults, props.onSave]);
+    saveAndClosePicker({
+      [props.keys.provider]: props.defaults.provider,
+      [props.keys.model]: props.defaults.model,
+      [props.keys.effort]: props.defaults.effort,
+    });
+  }, [props.keys, props.defaults, saveAndClosePicker]);
   const handleOpenPicker = useCallback(() => setPickingCustom(true), []);
 
   return (
@@ -150,7 +148,7 @@ function RoleProfileCard(props: RoleProfileCardProps) {
       </div>
       {resolved.savedThirdPartyAgyModel ? (
         <p role="alert" className="text-xs text-destructive">
-          {thirdPartyAntigravityModelMessage(resolved.providerId, resolved.model)}
+          {thirdPartyAntigravityModelMessage(resolved.activeProvider, resolved.model)}
         </p>
       ) : null}
       <RoleProfilePickers

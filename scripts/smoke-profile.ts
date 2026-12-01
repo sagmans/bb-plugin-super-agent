@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import {
-  isAntigravityAcpProvider,
   isThirdPartyAntigravityModel,
   orchestratorProfileOf,
   workerProfileOf,
@@ -141,7 +140,7 @@ async function verifyAntigravityProviderRules(rawProvider: string): Promise<void
   });
   await allowed.dispatch("a");
   assert.equal(allowed.orchestratorSpawns()[0]?.providerId, provider);
-  assert.deepEqual(onlyWorkerProfile(allowed), { providerId: provider });
+  assert.deepEqual(onlyWorkerProfile(allowed), { providerId: provider, model: GEMINI_NEON_MODEL });
 
   const blockedWorker = await startRace({
     maxWorkers: ONE_SLOT,
@@ -170,7 +169,6 @@ async function verifyAntigravityProviderRules(rawProvider: string): Promise<void
 }
 
 async function antigravityAllowsGeminiAndBlocksThirdPartyModels(): Promise<void> {
-  assert.equal(isAntigravityAcpProvider(NON_ANTIGRAVITY_SIBLING), false);
   assert.equal(isThirdPartyAntigravityModel(NON_ANTIGRAVITY_SIBLING, SHIPPED_PROFILE.model), false);
   assert.equal(isThirdPartyAntigravityModel("agy", GEMINI_NEON_MODEL), false);
   assert.equal(isThirdPartyAntigravityModel("agy", SHIPPED_PROFILE.model), true);

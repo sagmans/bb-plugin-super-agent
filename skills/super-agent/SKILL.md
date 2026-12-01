@@ -79,5 +79,5 @@ bb plugin config super-agent set linearTracking true
   defaulting to `claude-code`), models, reasoning effort, and permission modes
   can be configured in bb Settings under **Super Agent → Agent profiles**.
   Antigravity ACP providers (`agy`, `antigravity`, `acp-agy-*`,
-  `acp-antigravity-*`) accept Gemini models (`gemini-4-neon`, etc.) or empty
-  model (provider default) and fail closed on non-Gemini third-party models.
+  `acp-antigravity-*`) accept Gemini models (`gemini-4-neon`, etc.; omitting
+  model pins `gemini-4-neon`) and fail closed on non-Gemini third-party models.

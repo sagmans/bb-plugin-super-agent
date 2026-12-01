@@ -299,10 +299,10 @@ inherits an unrelated project's default.
   back to `workerProvider` before failing closed with a setting error.
 - Antigravity ACP providers (`agy`, `antigravity`, `acp-agy-*`,
   `acp-antigravity-*`) are supported for both workers and Super Agent chats
-  using first-party Gemini models (such as `gemini-4-neon`, or an empty model
-  for the provider default). Explicit non-Gemini models (`claude-*`, `gpt-*`)
-  on an Antigravity ACP provider fail closed in both backend validation and the
-  Settings UI.
+  using first-party Gemini models (such as `gemini-4-neon`; omitting the model
+  pins `gemini-4-neon` so third-party CLI defaults never run). Explicit
+  non-Gemini models (`claude-*`, `gpt-*`) on an Antigravity ACP provider fail
+  closed in both backend validation and the Settings UI.
 - Clearing `workerModel`, `workerReasoningEffort`, `orchestratorModel`, or
   `orchestratorReasoningEffort` leaves model/effort selection to the named
   provider.

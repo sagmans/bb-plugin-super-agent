@@ -102,8 +102,7 @@ function resolveRoleProfile(args: {
     model === args.defaults.model &&
     reasoningLevel === args.defaults.effort;
   const activeProvider = providerId === "" ? args.fallbackProviderId : providerId;
-  const savedThirdPartyAgyModel =
-    providerId !== "" && isThirdPartyAntigravityModel(providerId, model);
+  const savedThirdPartyAgyModel = isThirdPartyAntigravityModel(activeProvider, model);
   return {
     providerId,
     model,

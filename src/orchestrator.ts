@@ -50,7 +50,7 @@ interface OrchestratorSettings {
   noticeMode: () => NoticeMode;
   /** Maximum permission mode a new Super Agent thread may start with; read per spawn. */
   permissionCeiling: () => PermissionMode;
-  /** Validated execution profile carrying an explicit allowed provider for new Super Agent threads. */
+  /** Validated execution profile carrying an explicit provider for new Super Agent threads. */
   profile: () => WorkerProfile;
   /** Automatic idle context maintenance settings. */
   contextPolicy: () => ContextPolicy;

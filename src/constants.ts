@@ -70,6 +70,8 @@ export const ANTIGRAVITY_ACP_PROVIDER_PREFIXES = [
 ] as const;
 /** Prefix identifying first-party Gemini models allowed on Antigravity ACP providers. */
 export const GEMINI_MODEL_ID_PREFIX = "gemini-" as const;
+/** Explicit Gemini default pinned when an Antigravity ACP profile omits a model. */
+export const DEFAULT_ANTIGRAVITY_GEMINI_MODEL = "gemini-4-neon" as const;
 /**
  * The worker profile settings as the user sees them in bb. A failure
  * names the setting by its label, for the same reason as the mode ones.
