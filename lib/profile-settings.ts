@@ -4,7 +4,6 @@
  */
 
 import {
-  ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
   DEFAULT_ORCHESTRATOR_PROVIDER,
   DEFAULT_WORKER_EFFORT,
@@ -14,7 +13,7 @@ import {
   PERMISSION_MODES,
 } from "../src/constants.ts";
 import type { PermissionMode } from "../src/permission-modes.ts";
-import { isRestrictedAutomationProvider } from "../src/worker-profile.ts";
+import { isThirdPartyAntigravityModel } from "../src/worker-profile.ts";
 
 interface ProfileKeySpec {
   provider: string;
@@ -37,7 +36,7 @@ interface ResolvedRoleProfile {
   permissionMode: PermissionMode;
   activeProvider: string;
   isDefault: boolean;
-  savedRestricted: boolean;
+  savedThirdPartyAgyModel: boolean;
 }
 
 const WORKER_KEYS: ProfileKeySpec = {
@@ -82,18 +81,17 @@ function modeSetting(
   return PERMISSION_MODES.find((mode) => mode === value) ?? fallback;
 }
 
-/** Formats the blocked-provider guidance naming the opt-in setting explicitly. */
-function restrictedSelectionMessage(providerId: string): string {
-  return `Provider "${providerId}" is a consumer-OAuth ACP provider blocked for automated orchestration. Pick another provider or enable "${ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL}" first.`;
+/** Formats the blocked non-Gemini model notice for Antigravity ACP selections. */
+function thirdPartyAntigravityModelMessage(providerId: string, model: string): string {
+  return `Non-Gemini model "${model}" is not allowed on Antigravity ACP provider "${providerId}" in bb. Choose a Gemini model (such as gemini-4-neon) or switch providers.`;
 }
 
-/** Computes one role card's resolved profile values, default status, and restriction alert state. */
+/** Computes one role card's resolved profile values, default status, and Gemini-only alert state. */
 function resolveRoleProfile(args: {
   keys: ProfileKeySpec;
   values: Record<string, unknown>;
   defaults: RoleDefaults;
   fallbackProviderId: string;
-  allowRestricted: boolean;
 }): ResolvedRoleProfile {
   const providerId = stringSetting(args.values, args.keys.provider, args.defaults.provider);
   const model = stringSetting(args.values, args.keys.model, args.defaults.model);
@@ -104,8 +102,8 @@ function resolveRoleProfile(args: {
     model === args.defaults.model &&
     reasoningLevel === args.defaults.effort;
   const activeProvider = providerId === "" ? args.fallbackProviderId : providerId;
-  const savedRestricted =
-    !args.allowRestricted && providerId !== "" && isRestrictedAutomationProvider(providerId);
+  const savedThirdPartyAgyModel =
+    providerId !== "" && isThirdPartyAntigravityModel(providerId, model);
   return {
     providerId,
     model,
@@ -113,7 +111,7 @@ function resolveRoleProfile(args: {
     permissionMode,
     activeProvider,
     isDefault,
-    savedRestricted,
+    savedThirdPartyAgyModel,
   };
 }
 
@@ -124,7 +122,7 @@ export {
   type ResolvedRoleProfile,
   type RoleDefaults,
   resolveRoleProfile,
-  restrictedSelectionMessage,
+  thirdPartyAntigravityModelMessage,
   WORKER_DEFAULTS,
   WORKER_KEYS,
 };

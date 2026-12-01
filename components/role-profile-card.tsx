@@ -1,7 +1,7 @@
 /**
  * Reusable provider/model/permission profile card for the Super Agent settings
- * page, enforcing restricted consumer-OAuth ACP guardrails before saving and
- * never persisting guessed cross-provider models when opening the picker.
+ * page, enforcing Gemini-only models on Antigravity ACP providers before saving
+ * and keeping the custom picker open until persistence settles.
  */
 
 import {
@@ -14,12 +14,13 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import {
   type ProfileKeySpec,
+  type ResolvedRoleProfile,
   type RoleDefaults,
   resolveRoleProfile,
-  restrictedSelectionMessage,
+  thirdPartyAntigravityModelMessage,
 } from "../lib/profile-settings.ts";
 import type { PermissionMode } from "../src/permission-modes.ts";
-import { isRestrictedAutomationProvider } from "../src/worker-profile.ts";
+import { isThirdPartyAntigravityModel } from "../src/worker-profile.ts";
 
 interface RoleProfileCardProps {
   title: string;
@@ -28,45 +29,40 @@ interface RoleProfileCardProps {
   values: Record<string, unknown>;
   defaults: RoleDefaults;
   fallbackProviderId: string;
-  allowRestricted: boolean;
   saving: boolean;
-  onSave: (patch: Record<string, string>) => void;
+  onSave: (patch: Record<string, string>) => Promise<boolean>;
   onBlocked: (message: string) => void;
 }
 
 /** Renders the host provider/model picker or explicit provider-default button plus mode picker. */
 function RoleProfilePickers({
   showPicker,
-  providerId,
-  model,
-  reasoningLevel,
-  activeProvider,
-  permissionMode,
+  resolved,
   saving,
   onProfileChange,
   onModeChange,
   onOpenPicker,
 }: {
   showPicker: boolean;
-  providerId: string;
-  model: string;
-  reasoningLevel: string;
-  activeProvider: string;
-  permissionMode: PermissionMode;
+  resolved: ResolvedRoleProfile;
   saving: boolean;
   onProfileChange: (next: ExperimentalProviderModelPickerValue) => void;
   onModeChange: (mode: PermissionMode) => void;
   onOpenPicker: () => void;
 }) {
   const emptyModelLabel =
-    providerId === ""
+    resolved.providerId === ""
       ? "No provider set — pick provider & model"
-      : `Using ${providerId} default model — pick custom model`;
+      : `Using ${resolved.providerId} default model — pick custom model`;
   return (
     <div className="flex flex-wrap items-center gap-2">
       {showPicker ? (
         <ProviderModelPicker
-          value={{ providerId: activeProvider, model, reasoningLevel }}
+          value={{
+            providerId: resolved.activeProvider,
+            model: resolved.model,
+            reasoningLevel: resolved.reasoningLevel,
+          }}
           disabled={saving}
           onChange={onProfileChange}
         />
@@ -74,16 +70,16 @@ function RoleProfilePickers({
         <Button
           size="sm"
           variant="outline"
-          disabled={saving || activeProvider === ""}
+          disabled={saving || resolved.activeProvider === ""}
           onClick={onOpenPicker}
         >
           <span>{emptyModelLabel}</span>
         </Button>
       )}
-      {activeProvider === "" ? null : (
+      {resolved.activeProvider === "" ? null : (
         <PermissionModePicker
-          providerId={activeProvider}
-          value={permissionMode}
+          providerId={resolved.activeProvider}
+          value={resolved.permissionMode}
           disabled={saving}
           onChange={onModeChange}
         />
@@ -92,7 +88,7 @@ function RoleProfilePickers({
   );
 }
 
-/** One role block (Workers or Super Agent router) with guarded pickers and accurate default reset. */
+/** One role block (Workers or Super Agent router) with Gemini-only Antigravity guard and default reset. */
 function RoleProfileCard(props: RoleProfileCardProps) {
   const [pickingCustom, setPickingCustom] = useState(false);
   const resolved = resolveRoleProfile(props);
@@ -100,30 +96,42 @@ function RoleProfileCard(props: RoleProfileCardProps) {
 
   const handleProfileChange = useCallback(
     (next: ExperimentalProviderModelPickerValue) => {
-      if (!props.allowRestricted && isRestrictedAutomationProvider(next.providerId)) {
-        props.onBlocked(restrictedSelectionMessage(next.providerId));
+      if (isThirdPartyAntigravityModel(next.providerId, next.model)) {
+        props.onBlocked(thirdPartyAntigravityModelMessage(next.providerId, next.model));
         return;
       }
-      setPickingCustom(false);
-      props.onSave({
-        [props.keys.provider]: next.providerId,
-        [props.keys.model]: next.model,
-        [props.keys.effort]: next.reasoningLevel,
-      });
+      props
+        .onSave({
+          [props.keys.provider]: next.providerId,
+          [props.keys.model]: next.model,
+          [props.keys.effort]: next.reasoningLevel,
+        })
+        .then((saved) => {
+          if (saved) {
+            setPickingCustom(false);
+          }
+        });
     },
-    [props.allowRestricted, props.keys, props.onBlocked, props.onSave],
+    [props.keys, props.onBlocked, props.onSave],
   );
   const handleModeChange = useCallback(
-    (mode: PermissionMode) => props.onSave({ [props.keys.mode]: mode }),
+    (mode: PermissionMode) => {
+      props.onSave({ [props.keys.mode]: mode });
+    },
     [props.keys.mode, props.onSave],
   );
   const handleReset = useCallback(() => {
-    setPickingCustom(false);
-    props.onSave({
-      [props.keys.provider]: props.defaults.provider,
-      [props.keys.model]: props.defaults.model,
-      [props.keys.effort]: props.defaults.effort,
-    });
+    props
+      .onSave({
+        [props.keys.provider]: props.defaults.provider,
+        [props.keys.model]: props.defaults.model,
+        [props.keys.effort]: props.defaults.effort,
+      })
+      .then((saved) => {
+        if (saved) {
+          setPickingCustom(false);
+        }
+      });
   }, [props.keys, props.defaults, props.onSave]);
   const handleOpenPicker = useCallback(() => setPickingCustom(true), []);
 
@@ -140,18 +148,14 @@ function RoleProfileCard(props: RoleProfileCardProps) {
           </Button>
         )}
       </div>
-      {resolved.savedRestricted ? (
+      {resolved.savedThirdPartyAgyModel ? (
         <p role="alert" className="text-xs text-destructive">
-          {restrictedSelectionMessage(resolved.providerId)}
+          {thirdPartyAntigravityModelMessage(resolved.providerId, resolved.model)}
         </p>
       ) : null}
       <RoleProfilePickers
         showPicker={showPicker}
-        providerId={resolved.providerId}
-        model={resolved.model}
-        reasoningLevel={resolved.reasoningLevel}
-        activeProvider={resolved.activeProvider}
-        permissionMode={resolved.permissionMode}
+        resolved={resolved}
         saving={props.saving}
         onProfileChange={handleProfileChange}
         onModeChange={handleModeChange}

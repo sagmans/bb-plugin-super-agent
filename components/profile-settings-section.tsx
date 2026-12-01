@@ -1,6 +1,6 @@
 /**
  * Native BB settings section composing worker and Super Agent profile cards
- * backed by `sdk.plugins.updateSettings` and restricted-provider guardrails.
+ * backed by `sdk.plugins.updateSettings` and Gemini-only Antigravity guards.
  */
 
 import {
@@ -18,7 +18,6 @@ import {
   WORKER_KEYS,
 } from "../lib/profile-settings.ts";
 import { DEFAULT_ORCHESTRATOR_PROVIDER } from "../src/constants.ts";
-import { isRestrictedAutomationProvider } from "../src/worker-profile.ts";
 import { RoleProfileCard } from "./role-profile-card.tsx";
 
 function SaveStatusBanner({ status }: { status: { kind: "ok" | "error"; text: string } | null }) {
@@ -41,16 +40,20 @@ function useSaveSettings() {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const save = useCallback(
-    (patch: Record<string, string>) => {
+    (patch: Record<string, string>): Promise<boolean> => {
       setSaving(true);
       setStatus(null);
-      sdk.plugins
+      return sdk.plugins
         .updateSettings({ pluginId, values: patch })
         .then(
-          () => setStatus({ kind: "ok", text: "Saved. New threads will use this profile." }),
+          () => {
+            setStatus({ kind: "ok", text: "Saved. New threads will use this profile." });
+            return true;
+          },
           (cause: unknown) => {
             const message = cause instanceof Error ? cause.message : String(cause);
             setStatus({ kind: "error", text: `Could not save settings: ${message}` });
+            return false;
           },
         )
         .finally(() => setSaving(false));
@@ -68,13 +71,9 @@ function ProfileSettingsSection() {
   const { providers } = experimental_useProviders();
   const { saving, status, save, reportError } = useSaveSettings();
   const currentValues = values ?? {};
-  const allowRestricted = currentValues.allowRestrictedProviders === true;
-  const allowedProviders = allowRestricted
-    ? providers
-    : providers.filter((provider) => !isRestrictedAutomationProvider(provider.id));
   const fallbackProviderId =
-    allowedProviders.find((provider) => provider.available)?.id ??
-    allowedProviders[0]?.id ??
+    providers.find((provider) => provider.available)?.id ??
+    providers[0]?.id ??
     DEFAULT_ORCHESTRATOR_PROVIDER;
 
   if (isLoading) {
@@ -91,7 +90,6 @@ function ProfileSettingsSection() {
         values={currentValues}
         defaults={WORKER_DEFAULTS}
         fallbackProviderId={fallbackProviderId}
-        allowRestricted={allowRestricted}
         saving={saving}
         onSave={save}
         onBlocked={reportError}
@@ -103,7 +101,6 @@ function ProfileSettingsSection() {
         values={currentValues}
         defaults={ORCHESTRATOR_DEFAULTS}
         fallbackProviderId={fallbackProviderId}
-        allowRestricted={allowRestricted}
         saving={saving}
         onSave={save}
         onBlocked={reportError}

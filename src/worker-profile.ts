@@ -1,16 +1,16 @@
 /**
  * Validates worker and orchestrator execution profiles fail-closed so neither
- * automated role silently inherits a project's interactive default provider or
- * dispatches onto consumer-OAuth ACP providers unless explicitly opted in.
+ * role silently inherits a project's default provider and Antigravity ACP
+ * providers never dispatch restricted third-party models (`claude-*`, `gpt-*`).
  */
 
 import { reasonOf } from "./bb-errors.ts";
 import {
-  ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
+  ANTIGRAVITY_ACP_PROVIDER_PREFIXES,
+  GEMINI_MODEL_ID_PREFIX,
   ORCHESTRATOR_EFFORT_SETTING_LABEL,
   ORCHESTRATOR_MODEL_SETTING_LABEL,
   ORCHESTRATOR_PROVIDER_SETTING_LABEL,
-  RESTRICTED_AUTOMATION_PROVIDER_PREFIXES,
   WORKER_EFFORT_SETTING_LABEL,
   WORKER_MODEL_SETTING_LABEL,
   WORKER_PROFILE_VALUE_MAX_LENGTH,
@@ -21,8 +21,8 @@ import { SupervisorError } from "./supervisor-error.ts";
 
 /**
  * Validated profile passed directly into bb thread spawns. `providerId` is
- * always required and allowed; optional `model` and `reasoningLevel` fall back
- * to that named provider's own defaults.
+ * always required; optional `model` and `reasoningLevel` fall back to that
+ * named provider's own defaults.
  */
 interface WorkerProfile {
   providerId: string;
@@ -33,9 +33,8 @@ interface WorkerProfile {
 /** The profile values as bb stores them: input from outside the plugin, of any type. */
 type StoredProfile = Record<keyof WorkerProfile, unknown>;
 
-/** Optional policy flags controlling legacy fallback and restricted provider opt-in. */
+/** Optional legacy fallback provider used when an older install stored empty `orchestratorProvider`. */
 interface ProfileValidationOptions {
-  allowRestricted?: boolean;
   fallbackProviderId?: unknown;
 }
 
@@ -60,12 +59,12 @@ const ORCHESTRATOR_PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
 ];
 
 /**
- * Identifies consumer-OAuth ACP providers blocked by default for automated
- * orchestration using case-insensitive exact or delimiter-boundary prefix matching.
+ * Identifies Antigravity ACP provider ids using case-insensitive exact or
+ * delimiter-boundary prefix matching so sibling names like `agyro` stay unaffected.
  */
-function isRestrictedAutomationProvider(providerId: string): boolean {
+function isAntigravityAcpProvider(providerId: string): boolean {
   const normalized = providerId.trim().toLowerCase();
-  return RESTRICTED_AUTOMATION_PROVIDER_PREFIXES.some(
+  return ANTIGRAVITY_ACP_PROVIDER_PREFIXES.some(
     (prefix) =>
       normalized === prefix ||
       normalized.startsWith(`${prefix}-`) ||
@@ -74,22 +73,35 @@ function isRestrictedAutomationProvider(providerId: string): boolean {
 }
 
 /**
- * Fails closed when an automated role omits an explicit provider or names a
- * consumer-OAuth ACP provider without explicit opt-in.
+ * Returns true when an Antigravity ACP provider explicitly names a non-Gemini
+ * model (`claude-*`, `gpt-*`, etc.), which Google ACP docs restrict to allowlisted IDEs.
  */
-function assertAllowedProvider(
+function isThirdPartyAntigravityModel(providerId: string, model: string | undefined): boolean {
+  if (model === undefined || !isAntigravityAcpProvider(providerId)) {
+    return false;
+  }
+  const normalizedModel = model.trim().toLowerCase();
+  return normalizedModel !== "" && !normalizedModel.startsWith(GEMINI_MODEL_ID_PREFIX);
+}
+
+/**
+ * Fails closed when a role omits an explicit provider or pairs an Antigravity
+ * ACP provider with a non-Gemini third-party model.
+ */
+function assertAllowedProfile(
   providerId: string | undefined,
-  roleLabel: string,
-  allowRestricted: boolean,
+  model: string | undefined,
+  providerLabel: string,
+  modelLabel: string,
 ): asserts providerId is string {
   if (providerId === undefined || providerId.trim() === "") {
     throw new SupervisorError(
-      `The plugin setting "${roleLabel}" is empty. Set "${roleLabel}" in Super Agent plugin settings so automated threads never inherit a project's interactive default provider.`,
+      `The plugin setting "${providerLabel}" is empty. Set "${providerLabel}" in Super Agent plugin settings so automated threads never inherit a project's default provider.`,
     );
   }
-  if (!allowRestricted && isRestrictedAutomationProvider(providerId)) {
+  if (isThirdPartyAntigravityModel(providerId, model)) {
     throw new SupervisorError(
-      `The plugin setting "${roleLabel}" names restricted consumer-OAuth ACP provider "${providerId}". Choose another provider, or explicitly enable "${ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL}" in Super Agent plugin settings.`,
+      `The plugin setting "${modelLabel}" names non-Gemini model "${model}" on Antigravity ACP provider "${providerId}". Only Gemini models (such as gemini-4-neon) are allowed on Antigravity in bb; choose a Gemini model or clear "${modelLabel}".`,
     );
   }
 }
@@ -121,7 +133,7 @@ function profileValueOf(label: string, stored: unknown): string | undefined {
   return value;
 }
 
-/** Parses stored profile fields against their setting labels before provider enforcement. */
+/** Parses stored profile fields against their setting labels before policy enforcement. */
 function partialProfileOf(
   stored: StoredProfile,
   fields: readonly ProfileFieldSpec[],
@@ -136,16 +148,14 @@ function partialProfileOf(
   return profile;
 }
 
-/** The worker profile the stored settings name; fails closed when missing or restricted. */
-function workerProfileOf(
-  stored: StoredProfile,
-  options: Pick<ProfileValidationOptions, "allowRestricted"> = {},
-): WorkerProfile {
+/** The worker profile the stored settings name; fails closed when missing or invalid. */
+function workerProfileOf(stored: StoredProfile): WorkerProfile {
   const parsed = partialProfileOf(stored, WORKER_PROFILE_FIELDS);
-  assertAllowedProvider(
+  assertAllowedProfile(
     parsed.providerId,
+    parsed.model,
     WORKER_PROVIDER_SETTING_LABEL,
-    options.allowRestricted === true,
+    WORKER_MODEL_SETTING_LABEL,
   );
   return { ...parsed, providerId: parsed.providerId };
 }
@@ -153,7 +163,7 @@ function workerProfileOf(
 /**
  * The orchestrator profile the stored settings name. Legacy installs with an
  * empty `orchestratorProvider` fall back to `workerProvider` before failing
- * closed so hidden router sessions never inherit `proj_personal`'s default.
+ * closed so hidden router sessions never inherit a personal project's default.
  */
 function orchestratorProfileOf(
   stored: StoredProfile,
@@ -168,7 +178,12 @@ function orchestratorProfileOf(
       sourceLabel = WORKER_PROVIDER_SETTING_LABEL;
     }
   }
-  assertAllowedProvider(parsed.providerId, sourceLabel, options.allowRestricted === true);
+  assertAllowedProfile(
+    parsed.providerId,
+    parsed.model,
+    sourceLabel,
+    ORCHESTRATOR_MODEL_SETTING_LABEL,
+  );
   return { ...parsed, providerId: parsed.providerId };
 }
 
@@ -193,7 +208,8 @@ function profileForLog(read: () => WorkerProfile): WorkerProfile | { unusable: s
 
 export {
   describeProfile,
-  isRestrictedAutomationProvider,
+  isAntigravityAcpProvider,
+  isThirdPartyAntigravityModel,
   orchestratorProfileOf,
   profileForLog,
   type WorkerProfile,

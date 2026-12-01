@@ -1,13 +1,13 @@
 /**
  * Worker and orchestrator profile guardrails: every spawned thread names an
- * explicit allowed provider so automated orchestration never silently inherits
- * a project's consumer-OAuth default (`agy`) or dispatches to restricted
- * providers unless explicitly opted in.
+ * explicit provider (never inheriting a project's default) and Antigravity ACP
+ * providers accept Gemini models while rejecting restricted third-party models.
  */
 
 import assert from "node:assert/strict";
 import {
-  isRestrictedAutomationProvider,
+  isAntigravityAcpProvider,
+  isThirdPartyAntigravityModel,
   orchestratorProfileOf,
   workerProfileOf,
 } from "../src/worker-profile.ts";
@@ -32,7 +32,7 @@ const SHIPPED_PROFILE = {
   reasoningLevel: "medium",
 };
 const PROFILE_FIELDS = ["providerId", "model", "reasoningLevel"] as const;
-const RESTRICTED_PROVIDERS = [
+const ANTIGRAVITY_PROVIDERS = [
   "agy",
   "antigravity",
   "acp-agy",
@@ -40,7 +40,11 @@ const RESTRICTED_PROVIDERS = [
   "acp-antigravity-acp",
   " AGY ",
 ] as const;
-const NON_RESTRICTED_SIBLING = "agyro";
+const NON_ANTIGRAVITY_SIBLING = "agyro";
+const GEMINI_NEON_MODEL = "gemini-4-neon";
+const XHIGH_EFFORT = "xhigh";
+const THIRD_PARTY_GPT_MODEL = "gpt-oss-120b-medium";
+const ORCHESTRATOR_MODEL_LABEL = "Super Agent model";
 const GROUPED_MODEL = '["group-a","model-b"]';
 const HIDDEN_CHARACTER = "\u200b";
 const MODEL_WITH_HIDDEN_CHARACTER = `model${HIDDEN_CHARACTER}a`;
@@ -111,55 +115,66 @@ async function orchestratorFallsBackToWorkerAndFailsClosedWhenBothEmpty(): Promi
     (cause: unknown) =>
       cause instanceof Error && cause.message.includes(ORCHESTRATOR_PROVIDER_LABEL),
   );
-  // Legacy empty orchestrator falling back to a restricted worker blames Worker provider accurately.
+  // Legacy empty orchestrator falling back to an Antigravity worker still rejects a non-Gemini router model.
   assert.throws(
     () =>
       orchestratorProfileOf(
-        { providerId: "", model: "", reasoningLevel: "" },
-        { fallbackProviderId: "agy", allowRestricted: false },
+        { providerId: "", model: SHIPPED_PROFILE.model, reasoningLevel: "" },
+        { fallbackProviderId: "agy" },
       ),
-    (cause: unknown) => cause instanceof Error && cause.message.includes(PROVIDER_LABEL),
+    (cause: unknown) => cause instanceof Error && cause.message.includes(ORCHESTRATOR_MODEL_LABEL),
   );
 }
 
-async function verifyRestrictedProvider(rawRestricted: string): Promise<void> {
-  const restricted = rawRestricted.trim();
+async function verifyAntigravityProviderRules(rawProvider: string): Promise<void> {
+  const provider = rawProvider.trim();
+  const allowed = await startRace({
+    maxWorkers: ONE_SLOT,
+    settings: {
+      orchestratorProvider: rawProvider,
+      orchestratorModel: GEMINI_NEON_MODEL,
+      orchestratorReasoningEffort: XHIGH_EFFORT,
+      workerProvider: rawProvider,
+      workerModel: "",
+      workerReasoningEffort: "",
+    },
+  });
+  await allowed.dispatch("a");
+  assert.equal(allowed.orchestratorSpawns()[0]?.providerId, provider);
+  assert.deepEqual(onlyWorkerProfile(allowed), { providerId: provider });
+
   const blockedWorker = await startRace({
     maxWorkers: ONE_SLOT,
-    settings: { workerProvider: rawRestricted, workerModel: "", workerReasoningEffort: "" },
+    settings: {
+      orchestratorProvider: PROVIDER,
+      workerProvider: rawProvider,
+      workerModel: SHIPPED_PROFILE.model,
+      workerReasoningEffort: "",
+    },
   });
   await blockedWorker.dispatch("a");
   assert.equal(blockedWorker.workerSpawns().length, 0);
-  await assertFirstTicketFailed(blockedWorker, PROVIDER_LABEL);
+  await assertFirstTicketFailed(blockedWorker, MODEL_LABEL);
 
   await assert.rejects(
     () =>
       startRace({
         maxWorkers: ONE_SLOT,
-        settings: { orchestratorProvider: rawRestricted },
+        settings: {
+          orchestratorProvider: rawProvider,
+          orchestratorModel: THIRD_PARTY_GPT_MODEL,
+        },
       }),
-    (cause: unknown) =>
-      cause instanceof Error && cause.message.includes(ORCHESTRATOR_PROVIDER_LABEL),
+    (cause: unknown) => cause instanceof Error && cause.message.includes(ORCHESTRATOR_MODEL_LABEL),
   );
-
-  const optedIn = await startRace({
-    maxWorkers: ONE_SLOT,
-    settings: {
-      allowRestrictedProviders: true,
-      orchestratorProvider: rawRestricted,
-      workerProvider: rawRestricted,
-      workerModel: "",
-      workerReasoningEffort: "",
-    },
-  });
-  await optedIn.dispatch("a");
-  assert.equal(optedIn.orchestratorSpawns()[0]?.providerId, restricted);
-  assert.deepEqual(onlyWorkerProfile(optedIn), { providerId: restricted });
 }
 
-async function restrictedProvidersFailClosedByDefaultAndOptIn(): Promise<void> {
-  assert.equal(isRestrictedAutomationProvider(NON_RESTRICTED_SIBLING), false);
-  await Promise.all(RESTRICTED_PROVIDERS.map(verifyRestrictedProvider));
+async function antigravityAllowsGeminiAndBlocksThirdPartyModels(): Promise<void> {
+  assert.equal(isAntigravityAcpProvider(NON_ANTIGRAVITY_SIBLING), false);
+  assert.equal(isThirdPartyAntigravityModel(NON_ANTIGRAVITY_SIBLING, SHIPPED_PROFILE.model), false);
+  assert.equal(isThirdPartyAntigravityModel("agy", GEMINI_NEON_MODEL), false);
+  assert.equal(isThirdPartyAntigravityModel("agy", SHIPPED_PROFILE.model), true);
+  await Promise.all(ANTIGRAVITY_PROVIDERS.map(verifyAntigravityProviderRules));
 }
 
 async function workerStartsOnTheProfileTheSettingsName(): Promise<void> {
@@ -256,8 +271,8 @@ const STEPS: readonly Step[] = [
     orchestratorFallsBackToWorkerAndFailsClosedWhenBothEmpty,
   ],
   [
-    "restricted consumer-OAuth providers fail closed by default and work only when opted in",
-    restrictedProvidersFailClosedByDefaultAndOptIn,
+    "Antigravity ACP providers accept Gemini models and fail closed on third-party models",
+    antigravityAllowsGeminiAndBlocksThirdPartyModels,
   ],
   ["a worker starts on the profile the settings name", workerStartsOnTheProfileTheSettingsName],
   [

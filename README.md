@@ -263,7 +263,6 @@ in a worker can change your own checkout.
 | `orchestratorProvider`            | `claude-code`            | Explicit bb provider for a new Super Agent chat. Empty legacy installs fall back to workers. |
 | `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.                    |
 | `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: the provider's default.         |
-| `allowRestrictedProviders`        | `false`                  | Opt-in toggle allowing automated dispatch onto consumer-OAuth ACP providers (`agy`, etc.).   |
 | `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                             |
 | `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.                |
 | `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                               |
@@ -293,15 +292,17 @@ thread that exists keeps its mode; change it in the thread.
 Three settings name what a new worker or Super Agent chat runs on: the provider,
 the model, and the reasoning effort. Together they form an execution profile.
 Both `workerProvider` and `orchestratorProvider` default to `claude-code` and
-must resolve to an explicit allowed provider so automated orchestration never
-silently inherits a personal project's interactive default (such as `agy`).
+must resolve to an explicit provider so automated orchestration never silently
+inherits an unrelated project's default.
 
 - If an older install stored an empty `orchestratorProvider`, the plugin falls
   back to `workerProvider` before failing closed with a setting error.
-- Consumer-OAuth ACP providers (`agy`, `antigravity`, `acp-agy-*`,
-  `acp-antigravity-*`) are blocked by default for both workers and Super Agent
-  chats. Set `allowRestrictedProviders` to `true` only if you explicitly accept
-  that risk or authenticate through API/Enterprise credentials.
+- Antigravity ACP providers (`agy`, `antigravity`, `acp-agy-*`,
+  `acp-antigravity-*`) are supported for both workers and Super Agent chats
+  using first-party Gemini models (such as `gemini-4-neon`, or an empty model
+  for the provider default). Explicit non-Gemini models (`claude-*`, `gpt-*`)
+  on an Antigravity ACP provider fail closed in both backend validation and the
+  Settings UI.
 - Clearing `workerModel`, `workerReasoningEffort`, `orchestratorModel`, or
   `orchestratorReasoningEffort` leaves model/effort selection to the named
   provider.

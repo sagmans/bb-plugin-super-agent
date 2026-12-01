@@ -55,25 +55,21 @@ export const DEFAULT_WORKER_MODEL = "claude-opus-5-5";
 export const DEFAULT_WORKER_EFFORT = "medium";
 /**
  * Default provider for Super Agent orchestrator chats. Kept explicit so hidden
- * router sessions never silently inherit a personal project's consumer-OAuth
- * default provider.
+ * router sessions never silently inherit an unrelated project's default.
  */
 export const DEFAULT_ORCHESTRATOR_PROVIDER = DEFAULT_WORKER_PROVIDER;
 /**
- * Consumer-OAuth ACP provider prefixes blocked by default for automated
- * orchestration to avoid automated multi-agent traffic on consumer accounts.
+ * Antigravity ACP provider prefixes whose model catalog in general ACP clients
+ * is restricted to first-party Gemini models by Google ACP documentation.
  */
-export const RESTRICTED_AUTOMATION_PROVIDER_PREFIXES = [
+export const ANTIGRAVITY_ACP_PROVIDER_PREFIXES = [
   "agy",
   "antigravity",
   "acp-agy",
   "acp-antigravity",
 ] as const;
-/**
- * Opt-in toggle label shown in settings and refusal messages when a user
- * explicitly overrides the consumer-OAuth ACP provider block.
- */
-export const ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL = "Allow consumer-OAuth ACP providers";
+/** Prefix identifying first-party Gemini models allowed on Antigravity ACP providers. */
+export const GEMINI_MODEL_ID_PREFIX = "gemini-" as const;
 /**
  * The worker profile settings as the user sees them in bb. A failure
  * names the setting by its label, for the same reason as the mode ones.

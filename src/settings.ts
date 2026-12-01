@@ -7,7 +7,6 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
-  ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
   CONTEXT_POLICIES,
   DEFAULT_CONTEXT_POLICY,
   DEFAULT_CONTEXT_RESET_PERCENT,
@@ -73,8 +72,8 @@ const WORKER_PROFILE_SETTINGS = {
 
 /**
  * Provider/model/effort for the Super Agent chat itself. Defaults to an
- * explicit allowed provider so hidden router chats never inherit a personal
- * project's consumer-OAuth provider.
+ * explicit provider so hidden router chats never silently inherit an unrelated
+ * project's default. Antigravity ACP providers accept Gemini models only.
  */
 const ORCHESTRATOR_PROFILE_SETTINGS = {
   orchestratorProvider: {
@@ -86,7 +85,7 @@ const ORCHESTRATOR_PROFILE_SETTINGS = {
   orchestratorModel: {
     type: "string",
     label: ORCHESTRATOR_MODEL_SETTING_LABEL,
-    description: `Model id for a new Super Agent chat. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" too. Empty uses the provider's default model.`,
+    description: `Model id for a new Super Agent chat. Set "${ORCHESTRATOR_PROVIDER_SETTING_LABEL}" too. Empty uses the provider's default model (Antigravity ACP requires Gemini models).`,
     default: "",
   },
   orchestratorReasoningEffort: {
@@ -94,13 +93,6 @@ const ORCHESTRATOR_PROFILE_SETTINGS = {
     label: ORCHESTRATOR_EFFORT_SETTING_LABEL,
     description: "Reasoning effort for a new Super Agent chat. Empty uses the provider's default.",
     default: "",
-  },
-  allowRestrictedProviders: {
-    type: "boolean",
-    label: ALLOW_RESTRICTED_PROVIDERS_SETTING_LABEL,
-    description:
-      "Off by default: blocks automated Super Agent and worker threads from dispatching to consumer-OAuth ACP providers (such as `agy`, `antigravity`, `acp-agy-*`, or `acp-antigravity-*`). Enable only if you accept that risk or authenticate via API/Enterprise keys.",
-    default: false,
   },
 } as const;
 
@@ -237,21 +229,16 @@ function contextResetPercentOf(configured: unknown): number {
  * safe value for whatever is stored.
  */
 function settingReaders(stored: () => StoredSettings) {
-  const allowRestrictedProviders = () => stored().allowRestrictedProviders === true;
   return {
     maxWorkers: () => workerLimit(stored().maxConcurrentWorkers),
-    allowRestrictedProviders,
     workerPermissionMode: () => workerModeOf(stored().workerPermissionMode),
     /** Throws for a stored value that cannot be used; see `workerProfileOf`. */
     workerProfile: () =>
-      workerProfileOf(
-        {
-          providerId: stored().workerProvider,
-          model: stored().workerModel,
-          reasoningLevel: stored().workerReasoningEffort,
-        },
-        { allowRestricted: allowRestrictedProviders() },
-      ),
+      workerProfileOf({
+        providerId: stored().workerProvider,
+        model: stored().workerModel,
+        reasoningLevel: stored().workerReasoningEffort,
+      }),
     orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
     /** Throws for a stored value that cannot be used; see `orchestratorProfileOf`. */
     orchestratorProfile: () =>
@@ -261,10 +248,7 @@ function settingReaders(stored: () => StoredSettings) {
           model: stored().orchestratorModel,
           reasoningLevel: stored().orchestratorReasoningEffort,
         },
-        {
-          fallbackProviderId: stored().workerProvider,
-          allowRestricted: allowRestrictedProviders(),
-        },
+        { fallbackProviderId: stored().workerProvider },
       ),
     noticeMode: () => noticeModeOf(stored().orchestratorNoticeMode),
     contextPolicy: () => contextPolicyOf(stored().orchestratorContextPolicy),

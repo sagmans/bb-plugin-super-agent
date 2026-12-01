@@ -145,7 +145,6 @@ function watchSettings(
         workerProfile: profileForLog(readers.workerProfile),
         orchestratorPermissionMode: readers.orchestratorPermissionMode(),
         orchestratorProfile: profileForLog(readers.orchestratorProfile),
-        allowRestrictedProviders: readers.allowRestrictedProviders(),
         noticeMode: readers.noticeMode(),
         contextPolicy: readers.contextPolicy(),
         contextResetPercent: readers.contextResetPercent(),
