@@ -24,8 +24,8 @@ Each Super Agent thread acts as a stateless router that dispatches tickets in
 your own words to isolated worker threads (giving Git projects their own
 shallow ticket clones). Workers report `ready`, `question`, `blocked`,
 `failed`, or `dropped` at turn end; notices route back to the originating
-session (`batched` by default, or `inbox-only`), and closing a ticket archives
-its worker and finished child threads.
+session (`batched` by default, `immediate`, or `inbox-only`), and closing a
+ticket archives its worker and finished child threads.
 
 Concurrency limits (`8` by default), permission ceilings, explicit provider
 profiles, and optional Linear tracking (`linearTracking`, off by default) are

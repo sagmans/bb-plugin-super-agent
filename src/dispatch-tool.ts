@@ -96,7 +96,7 @@ const createIssueSchema = z.object({
   teamKey: z
     .string()
     .trim()
-    .regex(LINEAR_TEAM_KEY_PATTERN, "Use a Linear team key such as ASG.")
+    .regex(LINEAR_TEAM_KEY_PATTERN, "Use a Linear team key such as ENG.")
     .optional(),
 });
 

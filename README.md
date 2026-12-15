@@ -634,7 +634,7 @@ fake host:
 - a folder that is not the ticket's clone is refused and kept;
 - a clone that the worker's host cannot see fails the start.
 
-Requires bb with `@get-bb/plugin-sdk` 0.6.132.
+Requires bb `0.49` or later (`@get-bb/plugin-sdk` `0.6.132` or later).
 
 ## License
 
