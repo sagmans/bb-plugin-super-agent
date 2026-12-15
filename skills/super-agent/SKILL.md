@@ -25,15 +25,15 @@ bb super-agent unarchive <threadId>                # restore archived session
 ## Inspect and Triage Tickets
 
 Every ticket command accepts either an internal ticket id (`T-12`) or a linked
-Linear issue identifier (`ASG-123`):
+Linear issue identifier (`ENG-123`):
 
 ```sh
 bb super-agent status                              # sessions, workers, notice mode, tickets
 bb super-agent status --json                       # full inbox and session snapshot as JSON
-bb super-agent show ASG-123                        # full ticket details and related threads
+bb super-agent show ENG-123                        # full ticket details and related threads
 bb super-agent show T-12 --json
-bb super-agent close ASG-123                       # accept ready work or stop an open ticket
-bb super-agent retry ASG-123                       # retry a failed or blocked ticket
+bb super-agent close ENG-123                       # accept ready work or stop an open ticket
+bb super-agent retry ENG-123                       # retry a failed or blocked ticket
 ```
 
 Closing a ticket archives its worker with all its child threads (reviews,

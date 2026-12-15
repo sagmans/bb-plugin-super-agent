@@ -9,6 +9,14 @@ The idea comes from
 [dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
 (MIT). This plugin is a new implementation on the bb plugin SDK.
 
+## Install
+
+Install a versioned release directly from GitHub with bb:
+
+```sh
+bb plugin install git:https://github.com/sagmans/bb-plugin-super-agent.git@^0.1.0
+```
+
 ## Flow
 
 1. Press `Mod+Alt+N`, run **New Super Agent thread** from the command
@@ -157,13 +165,13 @@ shared inbox state feed:
   active threads and in-flight workers. **Hide this section** keeps it closed
   across loads on this device; **Open this section at start** undoes that.
 - **Thread list row badges.** Each worker thread row shows its primary key
-  (linked Linear issue id such as `ASG-123` or `ASG-123 +1`, falling back to
+  (linked Linear issue id such as `ENG-123` or `ENG-123 +1`, falling back to
   `T-n` when unlinked) and stage inline alongside the thread title.
 - **Thread context card row.** Inside a worker thread, the context card links
   back to both the **Triage Inbox** and the ticket's originating **Super
   Agent thread**, and shows linked Linear issue(s) and delivery details.
 - **Thread header buttons.** A worker thread of an open ticket shows **Accept
-  ASG-123** (or **Accept T-n**) when ready, or **Stop** when active or waiting.
+  ENG-123** (or **Accept T-n**) when ready, or **Stop** when active or waiting.
   A ticket that failed or is blocked also shows **Try again**. When a button
   fails, the reason is reported in the UI.
 - **Native settings pickers.** Under **Settings → Super Agent → Agent
@@ -357,11 +365,11 @@ leaving workflow status ownership strictly to workers:
 - **Multi-issue identity.** A ticket can track multiple Linear issues (for
   example when a worker creates follow-on sub-issues and reports them in
   `issues`). Linked tickets display their primary Linear identifier everywhere
-  (`ASG-123` or `ASG-123 +1`) across worker thread titles, notices, the Triage
+  (`ENG-123` or `ENG-123 +1`) across worker thread titles, notices, the Triage
   Inbox, the sidebar footer, thread surfaces, and the CLI, keeping the internal
   `T-n` secondary. Unlinked tickets fall back cleanly to `T-n`.
 - **Linear-ID addressing.** Orchestrator ticket tools and `bb super-agent
-  show|close|retry` accept either a Linear identifier (`ASG-123`) or internal
+  show|close|retry` accept either a Linear identifier (`ENG-123`) or internal
   `T-n`. If multiple open tickets share one Linear identifier, lookup fails
   closed and asks for the `T-n` id.
 - **Automatic BB thread binding, worker-owned statuses.** Super Agent binds
@@ -389,10 +397,10 @@ bb super-agent status --json                       # full inbox and session snap
 bb super-agent new "Fix flaky auth test"           # start a hidden Super Agent thread directly
 bb super-agent archive <threadId>                  # archive a Super Agent thread manually
 bb super-agent unarchive <threadId>                # restore an archived Super Agent thread
-bb super-agent show ASG-123                        # full ticket details by Linear id or T-n
+bb super-agent show ENG-123                        # full ticket details by Linear id or T-n
 bb super-agent show T-12 --json
-bb super-agent close ASG-123                       # accept ready work or stop an open ticket
-bb super-agent retry ASG-123                       # retry a failed or blocked ticket
+bb super-agent close ENG-123                       # accept ready work or stop an open ticket
+bb super-agent retry ENG-123                       # retry a failed or blocked ticket
 bb super-agent reset-context                       # compact the active router thread
 bb super-agent reset-context --thread <id> --clear # clear a specific Super Agent thread
 ```
@@ -627,3 +635,7 @@ fake host:
 - a clone that the worker's host cannot see fails the start.
 
 Requires bb with `@get-bb/plugin-sdk` 0.6.132.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

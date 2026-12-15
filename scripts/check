@@ -20,5 +20,5 @@ run_step 'smoke scenario' "$local_timeout" npm run smoke
 run_step 'dependency audit' "$network_timeout" npm run audit
 run_step 'shell lint and format' "$local_timeout" bash scripts/lint-sh
 run_step 'static analysis' "$local_timeout" semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src components lib scripts
-run_step 'markdown' "$local_timeout" markdownlint-cli2 --config .githooks/lib/markdownlint.jsonc README.md PLUGIN_OVERVIEW.md skills/super-agent/SKILL.md
+run_step 'markdown' "$local_timeout" markdownlint-cli2 README.md PLUGIN_OVERVIEW.md skills/super-agent/SKILL.md
 printf 'All project checks passed.\n'

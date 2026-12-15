@@ -2,6 +2,24 @@
   "name": "bb-plugin-super-agent",
   "version": "0.1.0",
   "private": true,
+  "description": "bb plugin providing hidden orchestrator chats that delegate tasks to worker threads and surface results in one triage inbox.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sagmans/bb-plugin-super-agent.git"
+  },
+  "homepage": "https://github.com/sagmans/bb-plugin-super-agent#readme",
+  "bugs": {
+    "url": "https://github.com/sagmans/bb-plugin-super-agent/issues"
+  },
+  "keywords": [
+    "bb",
+    "bb-plugin",
+    "orchestrator",
+    "delegation",
+    "workers",
+    "inbox"
+  ],
   "type": "module",
   "engines": {
     "bb": ">=0.49",
@@ -19,6 +37,12 @@
       "skills"
     ]
   },
+  "bbMarketplace": {
+    "category": "tasks-and-workflows",
+    "secondaryCategories": [
+      "agents-and-providers"
+    ]
+  },
   "scripts": {
     "lint": "biome check --error-on-warnings .",
     "typecheck": "tsc --noEmit",
@@ -29,9 +53,6 @@
   },
   "dependencies": {
     "@radix-ui/react-slot": "1.5.0",
-    "class-variance-authority": "0.7.1",
-    "clsx": "2.1.1",
-    "tailwind-merge": "3.7.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -39,6 +60,9 @@
     "@get-bb/plugin-sdk": "0.6.132",
     "@types/node": "22.20.5",
     "@types/react": "19.3.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.0",
     "typescript": "5.9.3"
   }
 }
