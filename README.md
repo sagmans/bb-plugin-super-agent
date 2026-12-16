@@ -221,8 +221,8 @@ in a worker can change your own checkout.
 
 - **Place.** A ticket on a project with a git remote works in
   `<folder of the main clone>/.clones/<repo>/<ticket id>/`. For a main
-  clone at `~/source/me/app`, ticket `T-12` works in
-  `~/source/me/.clones/app/T-12/`. A git identity or a signing key that
+  clone at `~/repos/sample-app`, ticket `T-12` works in
+  `~/repos/.clones/sample-app/T-12/`. A git identity or a signing key that
   you configured for the folder of the main clone also applies there.
 - **Content.** The clone comes from the `origin` remote of the main clone,
   on its default branch, with one commit of history (`--depth 1`), so a
