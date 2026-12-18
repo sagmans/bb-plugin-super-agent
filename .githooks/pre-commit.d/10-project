@@ -12,13 +12,18 @@ biome="$root/node_modules/.bin/biome"
   exit 1
 }
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/super-agent-staged.XXXXXX")
+# Only this run's own mktemp copy is removed.
+# shellcheck disable=SC2329  # Invoked via EXIT trap.
 cleanup() {
-  # Only this run's own mktemp copy is removed.
-  if [[ -d "$scratch" && "${scratch##*/}" == super-agent-staged.* ]]; then
-    rm -r -- "$scratch"
+  if [[ -d "${scratch:-}" && "${scratch##*/}" == super-agent-staged.* ]]; then
+    rm -rf -- "$scratch"
   fi
 }
 trap cleanup EXIT
+trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+trap 'exit "$SIGNAL_STATUS_INT"' INT
+trap 'exit "$SIGNAL_STATUS_TERM"' TERM
+scratch=$(cd -P -- "$scratch" && pwd -P)
 # A staged symlink could point a scanner outside the copy; refuse it.
 staged_git ls-files --stage >"$scratch/index-modes"
 if grep -q '^120000 ' "$scratch/index-modes"; then
@@ -29,6 +34,8 @@ staged_git checkout-index --all --prefix="$scratch/tree/"
 # The import and dependency rules resolve packages, so the copy borrows the
 # clone's installed packages. This link is ours, not staged content, so the
 # symlink refusal above does not apply to it; Biome never lints node_modules.
-ln -s "$root/node_modules" "$scratch/tree/node_modules"
+if [[ ! -e "$scratch/tree/node_modules" && ! -L "$scratch/tree/node_modules" ]]; then
+  ln -s "$root/node_modules" "$scratch/tree/node_modules"
+fi
 cd "$scratch/tree"
 run_step 'staged format and lint' "$check_timeout" "$biome" check --vcs-enabled=false --error-on-warnings .
