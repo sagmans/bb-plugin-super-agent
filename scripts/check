@@ -4,10 +4,11 @@
 set -euo pipefail
 readonly local_timeout=180
 readonly network_timeout=300
+tools_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 # shellcheck source=.githooks/lib/helpers.sh
-. "$root/.githooks/lib/helpers.sh"
+. "$tools_root/.githooks/lib/helpers.sh"
 # Only disposable at_sha worktrees lack dependencies; a clone's own
 # node_modules is never replaced.
 if [[ ! -d node_modules ]]; then
@@ -18,7 +19,7 @@ run_step 'typecheck' "$local_timeout" npm run typecheck
 run_step 'build' "$local_timeout" npm run build
 run_step 'smoke scenario' "$local_timeout" npm run smoke
 run_step 'dependency audit' "$network_timeout" npm run audit
-run_step 'shell lint and format' "$local_timeout" bash scripts/lint-sh
-run_step 'static analysis' "$local_timeout" env SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 semgrep scan --config .githooks/lib/semgrep --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src components lib scripts
+run_step 'shell lint and format' "$local_timeout" bash "$tools_root/scripts/lint-sh"
+run_step 'static analysis' "$local_timeout" env SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 semgrep scan --config "$tools_root/.githooks/lib/semgrep" --error --metrics off --disable-version-check --no-git-ignore server.ts app.tsx src components lib scripts
 run_step 'markdown' "$local_timeout" markdownlint-cli2 README.md PLUGIN_OVERVIEW.md skills/super-agent/SKILL.md
 printf 'All project checks passed.\n'
