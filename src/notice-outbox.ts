@@ -10,13 +10,18 @@
  */
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { type RetryPolicy, withRetry } from "./backoff.ts";
-import { isThreadGone } from "./bb-errors.ts";
-import type { NOTICE_MODES } from "./constants.ts";
+import type { RetryPolicy } from "./backoff.ts";
 import { withFields } from "./log.ts";
+import {
+  clearQueueTimer,
+  createSessionQueue,
+  deliverNoticeBatch,
+  type SessionQueue,
+} from "./notice-delivery.ts";
+import type { NOTICE_MODES } from "./settings-constants.ts";
 import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
-import { batchedNoticeText, type PendingNotice } from "./turn-notice.ts";
+import type { PendingNotice } from "./turn-notice.ts";
 
 /** Delivery policy chosen in plugin settings. */
 type NoticeMode = (typeof NOTICE_MODES)[number];
@@ -30,35 +35,8 @@ interface NoticeOutboxOptions {
   isSessionDeliverable: (threadId: string) => boolean;
 }
 
-/** Per-session delivery state so concurrent Super Agent threads coalesce independently. */
-interface SessionQueue {
-  /** Latest unsent update per ticket id; newer updates replace stale ones. */
-  pending: Map<string, PendingNotice>;
-  timer: ReturnType<typeof setTimeout> | null;
-  sending: boolean;
-  active: boolean;
-  lastSentAt: number;
-}
-
-function createSessionQueue(): SessionQueue {
-  return {
-    pending: new Map(),
-    timer: null,
-    sending: false,
-    active: false,
-    lastSentAt: 0,
-  };
-}
-
 /** Lifecycle state of the outbox so Biome and callers see open vs disposed transitions explicitly. */
 type OutboxLifecycle = "open" | "disposed";
-
-function clearQueueTimer(queue: SessionQueue): void {
-  if (queue.timer !== null) {
-    clearTimeout(queue.timer);
-    queue.timer = null;
-  }
-}
 
 class NoticeOutbox {
   private readonly bb: BbPluginApi;
@@ -293,62 +271,22 @@ class NoticeOutbox {
     );
   }
 
-  private async deliverBatch(
+  private deliverBatch(
     threadId: string,
     queued: readonly PendingNotice[],
     epoch: number,
   ): Promise<void> {
-    // Read at delivery, not at the close: a ticket dispatched or resumed
-    // meanwhile keeps the thread needed, and it must not be asked to leave.
-    const sessionIdle = this.store.openTicketsOwnedBy(threadId).length === 0;
-    const batch = queued.filter((entry) => sessionIdle || !entry.onlyWhenIdle);
-    if (batch.length === 0 || !this.canDeliverAttempt(threadId, epoch)) {
-      return;
-    }
-    const text = batchedNoticeText(batch, this.store.noticeKey, sessionIdle);
-    const fields = {
-      ticketId: batch[0]?.ticket.id,
-      ticketCount: batch.length,
-      orchestrator: threadId,
-      stage: batch[0]?.ticket.stage,
-    };
-    let attempts = 1;
-    try {
-      await withRetry(
-        this.retry,
-        {
-          // A deleted Super Agent thread has no use for a notice addressed to it.
-          isPermanent: isThreadGone,
-          onRetry: ({ attempt, delayMs, cause }) => {
-            attempts = attempt + 1;
-            this.bb.log.warn(
-              withFields("notice delivery failed; trying again", {
-                ...fields,
-                attempt,
-                delayMs,
-                cause: String(cause),
-              }),
-            );
-          },
-        },
-        async () => {
-          // Re-check epoch and session state so archive/dispose or post-unarchive retries never leak.
-          if (!this.canDeliverAttempt(threadId, epoch)) {
-            return;
-          }
-          await this.bb.sdk.threads.send({
-            threadId,
-            mode: "queue-if-active",
-            input: [{ type: "text", text, mentions: [] }],
-          });
-        },
-      );
-    } catch (cause) {
-      // Ticket state is already persisted and visible in the Triage Inbox and ticket tools.
-      this.bb.log.error(
-        withFields("notice delivery failed", { ...fields, attempts, cause: String(cause) }),
-      );
-    }
+    return deliverNoticeBatch(
+      {
+        bb: this.bb,
+        store: this.store,
+        retry: this.retry,
+        canDeliverAttempt: (id, expectedEpoch) => this.canDeliverAttempt(id, expectedEpoch),
+      },
+      threadId,
+      queued,
+      epoch,
+    );
   }
 }
 

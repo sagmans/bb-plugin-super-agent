@@ -9,14 +9,13 @@ import { z } from "zod";
 import {
   CARD_SUMMARY_EXCERPT_LENGTH,
   ISSUE_ID_PATTERN,
-  LINEAR_STATE_NAME_MAX_LENGTH,
-  LINEAR_STATE_TYPE_MAX_LENGTH,
   MAX_ISSUES_PER_TICKET,
   MAX_RELATED_THREADS_PER_TICKET,
   NOTICE_EXCERPT_LENGTH,
   NOTICE_KEY_BYTES,
   THREAD_ID_PATTERN,
 } from "./constants.ts";
+import { LINEAR_STATE_NAME_MAX_LENGTH, LINEAR_STATE_TYPE_MAX_LENGTH } from "./linear-constants.ts";
 import { sessionSchema } from "./session-model.ts";
 import { migrateState } from "./state-migration.ts";
 

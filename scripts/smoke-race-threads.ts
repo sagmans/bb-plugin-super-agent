@@ -122,9 +122,11 @@ async function archiveThread(threadId: string, context: LookupContext): Promise<
 function fakeTree(options: FakeThreadsOptions) {
   const tree = options.descendants ?? new Map<string, readonly string[]>();
   return {
+    // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this threads method experimental_listDescendants.
     experimental_listDescendants: ({ threadIds }: { threadIds: readonly string[] }) => ({
       threads: threadIds.map((threadId) => ({ threadId, descendantIds: tree.get(threadId) ?? [] })),
     }),
+    // biome-ignore lint/style/useNamingConvention: BB plugin SDK names this threads method experimental_listCascade.
     experimental_listCascade: ({ threadIds }: { threadIds: readonly string[] }) => ({
       threads: threadIds.map((threadId) => ({
         threadId,
@@ -166,40 +168,49 @@ function fakeEnvironments(options: FakeThreadsOptions, folders: WorkerFolders) {
   };
 }
 
-function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
+function makeThreadSpawner(
+  options: FakeThreadsOptions,
+  config: ThreadHostConfig,
+  routerIds: Set<string>,
+  folders: WorkerFolders,
+) {
   const spawnWorker = options.spawnWorker ?? startedWorker;
   let workers = 0;
   let orchestrators = 0;
+  return async (args: SpawnArgs) => {
+    checkSpawnEnvironment(args.environment);
+    if (!isWorkerSpawn(args)) {
+      orchestrators += 1;
+      if (orchestrators === 1) {
+        return { id: config.orchestratorId, status: config.idleStatus };
+      }
+      if (options.respawnOrchestrator !== undefined) {
+        const spawned = await options.respawnOrchestrator(args);
+        routerIds.add(spawned.id);
+        return spawned;
+      }
+      const id =
+        orchestrators === 2
+          ? config.replacementOrchestratorId
+          : `${config.orchestratorId}_${orchestrators}`;
+      routerIds.add(id);
+      return { id, status: config.idleStatus };
+    }
+    workers += 1;
+    const spawned = await spawnWorker(args, config.workerId(workers));
+    folders.set(environmentIdOf(spawned.id), args.environment?.workspace?.path ?? null);
+    return spawned;
+  };
+}
+
+function fakeThreads(options: FakeThreadsOptions, config: ThreadHostConfig) {
   const routerIds = new Set(config.orchestratorIds);
   const destroyed = new Set<string>();
   const lookup: LookupContext = { options, config, routerIds, destroyed };
   const folders: WorkerFolders = new Map();
   const environments = fakeEnvironments(options, folders);
   const threads = {
-    spawn: async (args: SpawnArgs) => {
-      checkSpawnEnvironment(args.environment);
-      if (!isWorkerSpawn(args)) {
-        orchestrators += 1;
-        if (orchestrators === 1) {
-          return { id: config.orchestratorId, status: config.idleStatus };
-        }
-        if (options.respawnOrchestrator !== undefined) {
-          const spawned = await options.respawnOrchestrator(args);
-          routerIds.add(spawned.id);
-          return spawned;
-        }
-        const id =
-          orchestrators === 2
-            ? config.replacementOrchestratorId
-            : `${config.orchestratorId}_${orchestrators}`;
-        routerIds.add(id);
-        return { id, status: config.idleStatus };
-      }
-      workers += 1;
-      const spawned = await spawnWorker(args, config.workerId(workers));
-      folders.set(environmentIdOf(spawned.id), args.environment?.workspace?.path ?? null);
-      return spawned;
-    },
+    spawn: makeThreadSpawner(options, config, routerIds, folders),
     get: ({ threadId }: { threadId: string }) => resolveLookup(threadId, lookup),
     output: () => ({ output: config.workerFinalWords }),
     events: { list: () => options.workerEvents?.() ?? [] },

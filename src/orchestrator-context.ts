@@ -9,12 +9,12 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isThreadGone, reasonOf } from "./bb-errors.ts";
+import { withFields } from "./log.ts";
 import {
   CONTEXT_LOOKUP_TIMEOUT_MS,
   CONTEXT_MAINTENANCE_COOLDOWN_MS,
   type CONTEXT_POLICIES,
-} from "./constants.ts";
-import { withFields } from "./log.ts";
+} from "./settings-constants.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 
 /** Automatic context hygiene policy selected in plugin settings. */

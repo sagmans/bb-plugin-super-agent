@@ -17,7 +17,7 @@ import {
   WORKER_PROFILE_VALUE_MAX_LENGTH,
   WORKER_PROFILE_VALUE_PATTERN,
   WORKER_PROVIDER_SETTING_LABEL,
-} from "./constants.ts";
+} from "./settings-constants.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 
 /**

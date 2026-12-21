@@ -67,77 +67,80 @@ function toSessionAttachment(
   };
 }
 
-function useAttachmentUploads(): AttachmentUploads {
-  const sdk = useSdk();
+function resolvePersonalProjectId(
+  sdk: BrowserSdk,
+  projectIdRef: { current: Promise<string> | null },
+): Promise<string> {
+  projectIdRef.current ??= personalProjectId(sdk).catch((cause: unknown) => {
+    projectIdRef.current = null;
+    throw cause;
+  });
+  return projectIdRef.current;
+}
+
+async function uploadAttachmentFile(
+  sdk: BrowserSdk,
+  projectIdRef: { current: Promise<string> | null },
+  id: string,
+  file: File,
+): Promise<AttachmentUpload> {
+  try {
+    const projectId = await resolvePersonalProjectId(sdk, projectIdRef);
+    const uploaded = await sdk.projects.attachments.upload({
+      projectId,
+      clientFile: file,
+      ...(file.type === "" ? {} : { mimeType: file.type }),
+    });
+    return { id, name: file.name, status: "ready", attachment: toSessionAttachment(uploaded) };
+  } catch (cause) {
+    return { id, name: file.name, status: "failed", error: messageOf(cause) };
+  }
+}
+
+function partitionFilesForLimit(
+  files: readonly File[],
+  existingCount: number,
+  nextIdRef: { current: number },
+): { added: Array<{ id: string; file: File }>; limitError: string | null } {
+  const room = MAX_SESSION_ATTACHMENTS - existingCount;
+  const accepted = files.slice(0, Math.max(room, 0));
+  const limitError =
+    accepted.length < files.length
+      ? `Attach at most ${MAX_SESSION_ATTACHMENTS} files to one message.`
+      : null;
+  const added = accepted.map((file) => {
+    nextIdRef.current += 1;
+    return { id: `upload-${nextIdRef.current}`, file };
+  });
+  return { added, limitError };
+}
+
+function enqueueAcceptedFiles(
+  files: readonly File[],
+  existingCount: number,
+  nextIdRef: { current: number },
+  setLimitError: (msg: string | null) => void,
+) {
+  const { added, limitError } = partitionFilesForLimit(files, existingCount, nextIdRef);
+  setLimitError(limitError);
+  return added;
+}
+
+function useUploadCollection() {
   const [uploads, setUploads] = useState<readonly AttachmentUpload[]>([]);
   const [limitError, setLimitError] = useState<string | null>(null);
-  const projectIdRef = useRef<Promise<string> | null>(null);
-  const nextIdRef = useRef(0);
-  // The list itself, readable synchronously: two quick adds must both see the
-  // other's files before React re-renders, or both would pass the limit check.
   const uploadsRef = useRef<readonly AttachmentUpload[]>([]);
 
   const commit = useCallback((next: readonly AttachmentUpload[]) => {
     uploadsRef.current = next;
     setUploads(next);
   }, []);
-
-  /** Settles one upload; a no-op when the user removed it while it was uploading. */
   const settle = useCallback(
     (settled: AttachmentUpload) => {
       commit(uploadsRef.current.map((item) => (item.id === settled.id ? settled : item)));
     },
     [commit],
   );
-
-  const startUpload = useCallback(
-    async (id: string, file: File) => {
-      try {
-        projectIdRef.current ??= personalProjectId(sdk).catch((cause: unknown) => {
-          projectIdRef.current = null;
-          throw cause;
-        });
-        const projectId = await projectIdRef.current;
-        const uploaded = await sdk.projects.attachments.upload({
-          projectId,
-          clientFile: file,
-          ...(file.type === "" ? {} : { mimeType: file.type }),
-        });
-        settle({ id, name: file.name, status: "ready", attachment: toSessionAttachment(uploaded) });
-      } catch (cause) {
-        settle({ id, name: file.name, status: "failed", error: messageOf(cause) });
-      }
-    },
-    [sdk, settle],
-  );
-
-  const addFiles = useCallback(
-    (files: readonly File[]) => {
-      const room = MAX_SESSION_ATTACHMENTS - uploadsRef.current.length;
-      const accepted = files.slice(0, Math.max(room, 0));
-      setLimitError(
-        accepted.length < files.length
-          ? `Attach at most ${MAX_SESSION_ATTACHMENTS} files to one message.`
-          : null,
-      );
-      if (accepted.length === 0) {
-        return;
-      }
-      const added = accepted.map((file) => {
-        nextIdRef.current += 1;
-        return { id: `upload-${nextIdRef.current}`, file };
-      });
-      commit([
-        ...uploadsRef.current,
-        ...added.map(({ id, file }) => ({ id, name: file.name, status: "uploading" as const })),
-      ]);
-      for (const { id, file } of added) {
-        startUpload(id, file);
-      }
-    },
-    [commit, startUpload],
-  );
-
   const remove = useCallback(
     (id: string) => {
       setLimitError(null);
@@ -145,20 +148,55 @@ function useAttachmentUploads(): AttachmentUploads {
     },
     [commit],
   );
-
   const clear = useCallback(() => {
     setLimitError(null);
     commit([]);
   }, [commit]);
 
-  const ready = useMemo(
-    () => uploads.flatMap((item) => (item.status === "ready" ? [item.attachment] : [])),
-    [uploads],
-  );
-  const uploading = uploads.some((item) => item.status === "uploading");
-  const failed = uploads.some((item) => item.status === "failed");
+  return { uploads, limitError, setLimitError, uploadsRef, commit, settle, remove, clear };
+}
 
-  return { uploads, ready, uploading, failed, limitError, addFiles, remove, clear };
+function useAttachmentUploads(): AttachmentUploads {
+  const sdk = useSdk();
+  const projectIdRef = useRef<Promise<string> | null>(null);
+  const nextIdRef = useRef(0);
+  const state = useUploadCollection();
+
+  const addFiles = useCallback(
+    (files: readonly File[]) => {
+      const added = enqueueAcceptedFiles(
+        files,
+        state.uploadsRef.current.length,
+        nextIdRef,
+        state.setLimitError,
+      );
+      if (added.length === 0) {
+        return;
+      }
+      state.commit([
+        ...state.uploadsRef.current,
+        ...added.map(({ id, file }) => ({ id, name: file.name, status: "uploading" as const })),
+      ]);
+      for (const { id, file } of added) {
+        uploadAttachmentFile(sdk, projectIdRef, id, file).then(state.settle);
+      }
+    },
+    [sdk, state],
+  );
+  const ready = useMemo(
+    () => state.uploads.flatMap((item) => (item.status === "ready" ? [item.attachment] : [])),
+    [state.uploads],
+  );
+  return {
+    uploads: state.uploads,
+    ready,
+    uploading: state.uploads.some((item) => item.status === "uploading"),
+    failed: state.uploads.some((item) => item.status === "failed"),
+    limitError: state.limitError,
+    addFiles,
+    remove: state.remove,
+    clear: state.clear,
+  };
 }
 
 export type { AttachmentUpload };

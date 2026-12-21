@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { NOTICE_SEND_ATTEMPTS } from "../src/constants.ts";
+import { NOTICE_SEND_ATTEMPTS } from "../src/timing-constants.ts";
 import { disposeRaces, ONE_SLOT, startRace, threadGoneError } from "./smoke-race-host.ts";
 import { openStages, orchestratorMessages } from "./smoke-race-queries.ts";
 import { FIRST_TICKET_ID, runSteps, SECOND_TICKET_ID, type Step } from "./smoke-support.ts";

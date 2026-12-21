@@ -17,7 +17,7 @@ import {
   WORKER_DEFAULTS,
   WORKER_KEYS,
 } from "../lib/profile-settings.ts";
-import { DEFAULT_ORCHESTRATOR_PROVIDER } from "../src/constants.ts";
+import { DEFAULT_ORCHESTRATOR_PROVIDER } from "../src/settings-constants.ts";
 import { RoleProfileCard } from "./role-profile-card.tsx";
 
 function SaveStatusBanner({ status }: { status: { kind: "ok" | "error"; text: string } | null }) {

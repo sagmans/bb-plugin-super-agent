@@ -10,47 +10,39 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { ArchivedWorkers } from "./archived-workers.ts";
-import { isThreadGone, reasonOf } from "./bb-errors.ts";
-import {
-  acceptFinishMessage,
-  NOTE_ACCEPT_HELD,
-  NOTE_ACCEPTED,
-  NOTE_CLOSED_ON_REQUEST,
-  NOTE_LAUNCH_FAILED,
-  NOTE_TURN_FAILED,
-  NOTE_WORKER_DELETED,
-  THREAD_STATUS_FAILED,
-  THREAD_STATUS_IDLE,
-  TURN_FAILED_SUMMARY,
-  WORKER_ARCHIVED_REASON,
-  WORKER_DELETED_SUMMARY,
-} from "./constants.ts";
-import { failureCauseOf } from "./failure-cause.ts";
+import { WORKER_ARCHIVED_REASON } from "./constants.ts";
 import type { LinearBridge } from "./linear-bridge.ts";
 import { type CreateIssueDraft, LinearSync } from "./linear-sync.ts";
-import { withFields } from "./log.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import type { PermissionMode } from "./permission-modes.ts";
 import type { ResolvedProject } from "./projects.ts";
 import { RelatedThreads } from "./related-threads.ts";
-import { type CloseResult, unfinishedForWorker } from "./ticket-format.ts";
+import {
+  closeTicketWithLinear,
+  handleThreadDeleted,
+  handleWorkerFailed,
+  handleWorkerIdle,
+  promptIdleOwner,
+  recordWorkerReportInStore,
+} from "./supervisor-events.ts";
+import {
+  type FinalWords,
+  launchQueuedWorker,
+  reconcileAllWorkers,
+  reconcileWorkerThread,
+  releaseAndDrainWorkers,
+  type SupervisorWorkerDeps,
+} from "./supervisor-workers.ts";
+import type { CloseResult } from "./ticket-format.ts";
 import type { Ticket } from "./ticket-model.ts";
 import { requireTicket } from "./ticket-refs.ts";
-import { endsUnreported, isOpen, isSettling, type Report } from "./ticket-transitions.ts";
+import { isOpen, isSettling, type Report } from "./ticket-transitions.ts";
 import { TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
-import { endsQuietly, settledNote } from "./turn-notice.ts";
 import { WaitingWorkers, type WaitTimings } from "./waiting-workers.ts";
 import type { WorkerClones } from "./worker-clones.ts";
 import { WorkerControl } from "./worker-control.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
-import { releaseWorker, startWorker, workerFinalWords } from "./workers.ts";
-
-/**
- * A worker's last words for a turn with no report: the text of bb's turn
- * end, or a read of the thread for a turn end found by a reconcile.
- */
-type FinalWords = string | null | (() => Promise<string | null>);
 
 /** What the plugin entry decides for the supervisor. */
 interface SupervisorSettings {
@@ -104,7 +96,7 @@ class Supervisor {
         const closed = this.store.ticket(ticketId);
         await this.linear.unlinkClosed(closed);
         await this.releaseAndDrain(ticketId);
-        this.promptIdleOwner(closed, WORKER_ARCHIVED_REASON);
+        promptIdleOwner(bb, orchestrator, closed, WORKER_ARCHIVED_REASON);
       },
     });
   }
@@ -151,27 +143,8 @@ class Supervisor {
   }
 
   /** Stores a worker report and incrementally binds any newly reported Linear issues. */
-  async recordWorkerReport(threadId: string, report: Report): Promise<Ticket | undefined> {
-    const previous = this.store.openTicketByWorker(threadId);
-    if (previous === undefined) {
-      return;
-    }
-    const recorded = await this.store.recordReport(previous.id, {
-      ...report,
-      issues: this.linear.enabled() ? report.issues : [],
-    });
-    if (recorded === undefined) {
-      return;
-    }
-    const untracked = report.threads.filter((id) => !recorded.relatedThreads.includes(id));
-    if (untracked.length > 0) {
-      // Over the cap, or the worker's own thread: such a thread is never archived by the close.
-      this.bb.log.warn(
-        withFields("related threads not tracked", { ticketId: recorded.id, threadId, untracked }),
-      );
-    }
-    await this.linear.syncReported(threadId, previous.issues, recorded.issues);
-    return recorded;
+  recordWorkerReport(threadId: string, report: Report): Promise<Ticket | undefined> {
+    return recordWorkerReportInStore(this.workerDeps(), threadId, report);
   }
 
   /** Starts queued tickets while worker slots are free; safe to run from many callers at once. */
@@ -213,23 +186,11 @@ class Supervisor {
    * The close of a thread's last open ticket also asks that thread to
    * check whether it is finished (see `promptIdleOwner`).
    */
-  async close(ticketRef: string, { force = false } = {}): Promise<CloseResult> {
+  close(ticketRef: string, { force = false } = {}): Promise<CloseResult> {
     const target = requireTicket(this.store, ticketRef);
-    if (target.stage === "ready" && !force) {
-      const unfinished = await this.linear.unfinishedIssues(target);
-      if (unfinished.length > 0) {
-        return this.acceptUnfinished(target, acceptFinishMessage(unfinishedForWorker(unfinished)));
-      }
-    }
-    const closed = await this.store.close(target.id);
-    if (closed !== undefined) {
-      await this.linear.unlinkClosed(closed);
-    }
-    await this.releaseAndDrain(target.id);
-    this.promptIdleOwner(closed, NOTE_CLOSED_ON_REQUEST);
-    // Read again: when another close came first, `closed` is undefined and
-    // `target` still shows the ticket open, which the caller would report.
-    return { kind: "closed", ticket: this.store.ticket(target.id) ?? closed ?? target };
+    return closeTicketWithLinear(this.workerDeps(), target, force, (id, operation) =>
+      this.thenDrain(id, operation),
+    );
   }
 
   /**
@@ -248,40 +209,8 @@ class Supervisor {
    * `WaitingWorkers`). A report is the worker's own word that it is done
    * with this turn, so it settles whatever still runs.
    */
-  async onWorkerIdle(threadId: string, finalWords: FinalWords): Promise<void> {
-    const seen = this.store.openTicketByWorker(threadId);
-    if (this.control.isWaking(threadId) || seen === undefined) {
-      return;
-    }
-    const mayWait = endsUnreported(seen);
-    const settled = await this.waiting.settleTurnEnd(
-      { workerThreadId: threadId, ticketId: seen.id, mayWait },
-      async () => {
-        const words = typeof finalWords === "function" ? await finalWords() : finalWords;
-        // After a read of bb, only the ticket as this turn end saw it settles.
-        return mayWait
-          ? this.store.settleTurnSeen(seen, words)
-          : this.store.settleTurn(threadId, words);
-      },
-    );
-    if (settled === undefined) {
-      return;
-    }
-    if (settled.ticket.acceptPending && settled.ticket.stage === "ready") {
-      await Promise.all([this.drainQueue(), this.finishAccepted(settled.ticket)]);
-      return;
-    }
-    const notify = endsQuietly(settled.ticket)
-      ? Promise.resolve()
-      : this.orchestrator.notify(settled.ticket, settledNote(settled.ticket, settled.reported));
-    const unlink = isOpen(settled.ticket)
-      ? Promise.resolve()
-      : this.linear.unlinkClosed(settled.ticket);
-    await Promise.all([
-      this.drainQueue(),
-      unlink,
-      notify.then(() => this.releaseClosed(settled.ticket.id)),
-    ]);
+  onWorkerIdle(threadId: string, finalWords: FinalWords): Promise<void> {
+    return handleWorkerIdle(this.workerDeps(), threadId, finalWords);
   }
 
   /** A thread started a turn: a worker that waited for its threads has gone on. */
@@ -290,30 +219,13 @@ class Supervisor {
   }
 
   /** Marks a worker turn failed first in event order, then enriches it with the cause from bb. */
-  async onWorkerFailed(threadId: string, error: string | null): Promise<void> {
-    const failedNow = await this.store.failByWorker(threadId, error ?? TURN_FAILED_SUMMARY);
-    if (failedNow === undefined) {
-      return;
-    }
-    const cause = await failureCauseOf(this.bb, threadId);
-    const named = cause === undefined ? undefined : await this.store.nameFailure(failedNow, cause);
-    await Promise.all([
-      this.drainQueue(),
-      this.orchestrator.notify(named ?? failedNow, NOTE_TURN_FAILED),
-    ]);
+  onWorkerFailed(threadId: string, error: string | null): Promise<void> {
+    return handleWorkerFailed(this.workerDeps(), threadId, error);
   }
 
   /** Handles deleted orchestrator or worker threads so a later follow-up starts a replacement. */
-  async onThreadDeleted(threadId: string): Promise<void> {
-    await this.orchestrator.onDeleted(threadId);
-    const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
-    if (lost === undefined) {
-      return;
-    }
-    await Promise.all([
-      this.drainQueue(),
-      lost.result ? this.orchestrator.notify(lost.ticket, NOTE_WORKER_DELETED) : Promise.resolve(),
-    ]);
+  onThreadDeleted(threadId: string): Promise<void> {
+    return handleThreadDeleted(this.workerDeps(), threadId);
   }
 
   /** bb archived a thread; see `ArchivedWorkers.check`. */
@@ -322,19 +234,8 @@ class Supervisor {
   }
 
   /** Reconciles open tickets against bb after a reload or restart and drains the queue. */
-  async reconcile(): Promise<void> {
-    await this.store.requeueUnstarted();
-    const linked = this.store.ticketsWithWorkers().flatMap((ticket) => ticket.workerThreadId ?? []);
-    await Promise.all([
-      ...linked.map((threadId) => this.reconcileWorker(threadId)),
-      // A restart between an accepted turn's end and its Linear check
-      // would leave the ticket waiting with no reason and no notice.
-      ...this.store.unsettledAccepts().map((ticket) => this.finishAccepted(ticket)),
-    ]);
-    await this.drainQueue();
-    // A related thread may have finished while the plugin was not loaded.
-    // Last, so queued tickets never wait for its bb calls.
-    await this.related.recheck();
+  reconcile(): Promise<void> {
+    return reconcileAllWorkers(this.workerDeps());
   }
 
   private async thenDrain(ticketId: string, operation: () => Promise<Ticket>): Promise<Ticket> {
@@ -348,79 +249,25 @@ class Supervisor {
     return this.store.ticket(ticketId) ?? ticket;
   }
 
-  /**
-   * The worker of an accepted ticket came back `ready`. The ticket closes
-   * when its Linear issues are finished now; otherwise it stays open with
-   * the reason in view, and the user decides again. Either way the user
-   * hears of it. A ticket that changed during the Linear check is left
-   * to whatever changed it.
-   */
-  private async finishAccepted(ticket: Ticket): Promise<void> {
-    const unfinished = await this.linear.unfinishedIssues(ticket);
-    if (unfinished.length > 0) {
-      const held = await this.store.holdAccept(ticket, unfinished);
-      if (held !== undefined) {
-        await this.orchestrator.notify(held, NOTE_ACCEPT_HELD);
-      }
-      return;
-    }
-    const closed = await this.store.closeAccepted(ticket);
-    if (closed === undefined) {
-      return;
-    }
-    await Promise.all([
-      this.linear.unlinkClosed(closed),
-      this.orchestrator.notify(closed, NOTE_ACCEPTED).then(() => this.releaseAndDrain(closed.id)),
-    ]);
+  private workerDeps(): SupervisorWorkerDeps {
+    return {
+      bb: this.bb,
+      store: this.store,
+      orchestrator: this.orchestrator,
+      linear: this.linear,
+      control: this.control,
+      related: this.related,
+      waiting: this.waiting,
+      workerPermissionCeiling: () => this.settings.workerPermissionCeiling(),
+      workerProfile: () => this.settings.workerProfile(),
+      drainQueue: () => this.drainQueue(),
+      onThreadDeleted: (threadId) => this.onThreadDeleted(threadId),
+      onWorkerArchived: (threadId) => this.onWorkerArchived(threadId),
+      onWorkerIdle: (threadId, finalWords) => this.onWorkerIdle(threadId, finalWords),
+      onWorkerFailed: (threadId, error) => this.onWorkerFailed(threadId, error),
+    };
   }
 
-  /**
-   * Sends an accepted ticket back to its worker. The ticket may have
-   * closed during the Linear check (its worker's own turn closed it), and
-   * the claim is then refused; the user's wish holds, so that is reported
-   * as closed, not as an error.
-   */
-  private async acceptUnfinished(target: Ticket, text: string): Promise<CloseResult> {
-    try {
-      const ticket = await this.thenDrain(target.id, () => this.control.accept(target.id, text));
-      return { kind: "accepting", ticket };
-    } catch (cause) {
-      const now = this.store.ticket(target.id);
-      if (now !== undefined && !isOpen(now)) {
-        return { kind: "closed", ticket: now };
-      }
-      throw cause;
-    }
-  }
-
-  /**
-   * The user's own close sends no notice: they know what they did. But
-   * when it was the last open ticket of its Super Agent thread, that
-   * thread is asked to check whether it is finished and to archive
-   * itself. Whether anything else is pending is a judgment, so the
-   * thread makes it. The outbox owns the rule: it sends this notice only
-   * when the thread has no open ticket at delivery, and adds the same
-   * request to a close that sends its own notice (a self-closed or
-   * accepted ticket). `closed` is undefined when another close won.
-   */
-  private promptIdleOwner(closed: Ticket | undefined, note: string): void {
-    if (closed === undefined) {
-      return;
-    }
-    // Not awaited: the user's click must not wait for a notice, which is
-    // tried again for seconds when bb is slow. The outbox logs a failure.
-    this.orchestrator.notifyIfIdle(closed, note).catch((cause: unknown) => {
-      this.bb.log.error(
-        withFields("idle request failed", { ticketId: closed.id, cause: String(cause) }),
-      );
-    });
-  }
-
-  /**
-   * A waiting worker's look (see `WaitingWorkers`): its wait ends once its
-   * ticket no longer waits on a turn of it, as after a close, a failure,
-   * or the loss of the worker; otherwise the reconcile settles or holds.
-   */
   private async lookAtWaitingWorker(threadId: string): Promise<void> {
     const ticket = this.store.openTicketByWorker(threadId);
     if (ticket === undefined || !isSettling(ticket)) {
@@ -430,86 +277,16 @@ class Supervisor {
     await this.reconcileWorker(threadId);
   }
 
-  private async releaseAndDrain(ticketId: string): Promise<void> {
-    await Promise.all([this.releaseClosed(ticketId), this.drainQueue()]);
+  private releaseAndDrain(ticketId: string): Promise<void> {
+    return releaseAndDrainWorkers(this.workerDeps(), ticketId);
   }
 
-  /**
-   * Releases a closed ticket's worker, then, outside the ticket's lock,
-   * starts a look at the threads its worker named. The look is not
-   * awaited: it makes bb calls for every waiting thread and never rejects.
-   */
-  private async releaseClosed(ticketId: string): Promise<void> {
-    await this.control.releaseIfClosed(ticketId);
-    // It never rejects; the catch only keeps the promise from floating.
-    this.related.recheck().catch(() => undefined);
+  private reconcileWorker(threadId: string): Promise<void> {
+    return reconcileWorkerThread(this.workerDeps(), threadId);
   }
 
-  private async reconcileWorker(threadId: string): Promise<void> {
-    try {
-      const thread = await this.bb.sdk.threads.get({ threadId });
-      const ticket = this.store.openTicketByWorker(threadId);
-      const working = ticket !== undefined && isSettling(ticket);
-      if (thread.deletedAt !== null) {
-        await this.onThreadDeleted(threadId);
-      } else if (thread.archivedAt !== null) {
-        await this.onWorkerArchived(threadId);
-      } else if (working && thread.status === THREAD_STATUS_IDLE) {
-        // Read only when the turn settles: a waiting worker is looked at often.
-        await this.onWorkerIdle(threadId, () => workerFinalWords(this.bb, threadId));
-      } else if (working && thread.status === THREAD_STATUS_FAILED) {
-        await this.onWorkerFailed(threadId, null);
-      }
-    } catch (cause) {
-      if (isThreadGone(cause)) {
-        await this.onThreadDeleted(threadId);
-        return;
-      }
-      this.bb.log.warn(withFields("worker reconcile failed", { threadId, cause: String(cause) }));
-    }
-  }
-
-  private async launch(ticket: Ticket): Promise<void> {
-    const ceiling = this.settings.workerPermissionCeiling();
-    try {
-      const profile = this.settings.workerProfile();
-      const environment = await this.control.prepareWorkspace(ticket);
-      const thread = await startWorker(this.bb, ticket, { ceiling, profile, environment });
-      const attached = await this.store.attachWorker(ticket, thread.id);
-      this.bb.log.info(
-        withFields(attached === undefined ? "worker discarded" : "worker launched", {
-          ticketId: ticket.id,
-          threadId: thread.id,
-          projectId: ticket.projectId,
-          ...profile,
-        }),
-      );
-      if (attached === undefined) {
-        await releaseWorker(this.bb, thread.id, ticket.id);
-        // The ticket may have closed during the start; its new clone then goes too.
-        await this.control.releaseIfClosed(ticket.id);
-      } else {
-        await this.linear.bindLaunched(thread.id, attached.issues);
-        await this.reconcileWorker(thread.id);
-      }
-    } catch (cause) {
-      this.bb.log.error(
-        withFields("worker launch failed", {
-          ticketId: ticket.id,
-          projectId: ticket.projectId,
-          ownClone: ticket.ownClone,
-          ceiling,
-          cause: String(cause),
-        }),
-      );
-      const failed = await this.store.failLaunch(ticket, reasonOf(cause));
-      if (failed === undefined) {
-        // The ticket closed during the start; what the start made of its clone goes too.
-        await this.control.releaseIfClosed(ticket.id);
-      } else {
-        await this.orchestrator.notify(failed, NOTE_LAUNCH_FAILED);
-      }
-    }
+  private launch(ticket: Ticket): Promise<void> {
+    return launchQueuedWorker(this.workerDeps(), ticket);
   }
 }
 

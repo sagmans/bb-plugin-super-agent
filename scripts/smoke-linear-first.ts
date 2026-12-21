@@ -5,15 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
-import {
-  CLI_COMMAND_CLOSE,
-  CLI_COMMAND_SHOW,
-  CLI_JSON_FLAG,
-  ROLE_ORCHESTRATOR,
-  TOOL_CLOSE,
-  TOOL_DETAIL,
-  TOOL_MESSAGE,
-} from "../src/constants.ts";
+import { CLI_COMMAND_CLOSE, CLI_COMMAND_SHOW, CLI_JSON_FLAG } from "../src/cli-constants.ts";
+import { ROLE_ORCHESTRATOR, TOOL_CLOSE, TOOL_DETAIL, TOOL_MESSAGE } from "../src/constants.ts";
 import { parseCreatedIssueId } from "../src/linear-bridge.ts";
 import {
   disposeRaces,

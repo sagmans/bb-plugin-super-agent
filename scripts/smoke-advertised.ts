@@ -12,13 +12,13 @@ import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing"
 import {
   ADVERTISED_DROPPED_KEYWORDS,
   ADVERTISED_TOOL_BUDGET_BYTES,
-  LINEAR_PRIORITY_MAX,
   MAX_TITLE_LENGTH,
   ORCHESTRATOR_TOOLS,
   TOOL_DISPATCH,
   TOOL_REPORT,
   WORKER_TOOLS,
 } from "../src/constants.ts";
+import { LINEAR_PRIORITY_MAX } from "../src/linear-constants.ts";
 import { type HiddenField, hiddenFields, inputWithout } from "./smoke-hidden-fields.ts";
 import {
   disposeRaces,

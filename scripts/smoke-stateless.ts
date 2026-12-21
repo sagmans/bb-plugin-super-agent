@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import {
-  CARD_SUMMARY_EXCERPT_LENGTH,
   CLI_COMMAND_RESET_CONTEXT,
   CLI_COMMAND_SHOW,
   CLI_JSON_FLAG,
+} from "../src/cli-constants.ts";
+import {
+  CARD_SUMMARY_EXCERPT_LENGTH,
   NOTICE_TAG_LABEL,
   TOOL_DETAIL,
   TOOL_PROJECTS,

@@ -5,7 +5,7 @@
  * pass, so those end at once.
  */
 
-import { BACKOFF_FACTOR, BACKOFF_JITTER_SHARE } from "./constants.ts";
+import { BACKOFF_FACTOR, BACKOFF_JITTER_SHARE } from "./timing-constants.ts";
 
 /** How often a call is tried, and how long the first wait is. */
 interface RetryPolicy {

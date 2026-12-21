@@ -16,7 +16,7 @@ import {
   GIT_NO_PROMPT_ENV,
   GIT_REPOSITORY_ENV_KEYS,
   URL_CREDENTIALS_PATTERN,
-} from "./constants.ts";
+} from "./git-constants.ts";
 import { WorkerCloneError } from "./worker-clone-error.ts";
 
 /**

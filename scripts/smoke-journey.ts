@@ -23,9 +23,8 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
+import { CLI_COMMAND_STATUS, CLI_JSON_FLAG } from "../src/cli-constants.ts";
 import {
-  CLI_COMMAND_STATUS,
-  CLI_JSON_FLAG,
   CONNECTED_HOST_STATUS,
   NOTICE_TAG_LABEL,
   ORCHESTRATOR_TOOLS,

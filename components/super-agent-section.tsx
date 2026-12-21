@@ -21,6 +21,7 @@ import {
   rememberSectionHidden,
 } from "@/lib/section-visibility.ts";
 import { SUBPATH_INBOX, SUBPATH_NEW } from "@/lib/session-routes.ts";
+import { useTicketActions } from "@/lib/ticket-actions.ts";
 import {
   acceptLabel,
   compareByUrgency,
@@ -28,7 +29,6 @@ import {
   STAGE_LABEL,
   stopLabel,
   useSessions,
-  useTicketActions,
   useTickets,
 } from "@/lib/tickets.ts";
 import {

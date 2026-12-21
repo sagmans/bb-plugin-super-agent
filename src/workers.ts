@@ -7,18 +7,15 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRequestRefused, isThreadGone, reasonOf } from "./bb-errors.ts";
-import {
-  ROLE_WORKER,
-  THREAD_STATUS_IDLE,
-  WORKER_MODE_SETTING_LABEL,
-  WORKSPACE_RESTORE_TIMEOUT_MS,
-} from "./constants.ts";
+import { ROLE_WORKER, THREAD_STATUS_IDLE } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { workerPrompt } from "./prompts.ts";
+import { WORKER_MODE_SETTING_LABEL } from "./settings-constants.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { type Ticket, workerThreadTitle } from "./ticket-model.ts";
 import type { Placed, Placement, TicketWorkspaces } from "./ticket-workspaces.ts";
+import { WORKSPACE_RESTORE_TIMEOUT_MS } from "./timing-constants.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 
 /** What the settings and the ticket's folder decide for one worker start. */

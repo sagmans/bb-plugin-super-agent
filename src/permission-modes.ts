@@ -9,8 +9,8 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRequestRefused, reasonOf } from "./bb-errors.ts";
-import { PERMISSION_MODES } from "./constants.ts";
 import { withFields } from "./log.ts";
+import { PERMISSION_MODES } from "./settings-constants.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 
 /** A bb permission mode a thread can start in. */

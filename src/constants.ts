@@ -17,119 +17,6 @@ export const ORCHESTRATOR_BOOT_PROMPT =
   "You are now running as the Super Agent. Reply with one short line that says you are ready for tasks.";
 
 /**
- * bb's permission modes, from the least access to the most; the order
- * is what "narrower" means. The two mode settings accept only these, and
- * every thread the plugin starts names its mode: a thread that names
- * none takes the mode its project last used, which can be `full`.
- */
-export const PERMISSION_MODES = ["accept-edits", "auto", "full"] as const;
-/**
- * The orchestrator only routes: it reads tickets and calls the plugin's
- * tools. It therefore starts in bb's most restricted mode: the agent
- * works inside its own workspace, and the user approves each step beyond
- * it. A provider that allows a plugin's tools in every mode routes
- * without a wait for an approval; a provider that asks for them is what
- * the setting is for.
- */
-export const DEFAULT_ORCHESTRATOR_PERMISSION_MODE = "accept-edits";
-/**
- * A worker runs with nobody watching, so it should not stop at each
- * step for an approval, and it must not leave its workspace unchecked
- * either: `auto` is bb's own default, with bb's reviewer in place of the
- * user. A provider without `auto` gets the narrower mode, never `full`.
- */
-export const DEFAULT_WORKER_PERMISSION_MODE = "auto";
-/**
- * The mode settings as the user sees them in bb. A refusal names the
- * setting by its label, so the user knows which value to change.
- */
-export const ORCHESTRATOR_MODE_SETTING_LABEL = "Super Agent permission mode";
-export const WORKER_MODE_SETTING_LABEL = "Worker permission mode";
-/**
- * The profile that new workers run on until the user names another. The
- * owner chose it: with no profile, a worker runs on whatever provider and
- * model bb last used, which nobody chose for this work.
- */
-export const DEFAULT_WORKER_PROVIDER = "claude-code";
-export const DEFAULT_WORKER_MODEL = "claude-opus-5-5";
-export const DEFAULT_WORKER_EFFORT = "medium";
-/**
- * Default provider for Super Agent orchestrator chats. Kept explicit so hidden
- * router sessions never silently inherit an unrelated project's default.
- */
-export const DEFAULT_ORCHESTRATOR_PROVIDER = DEFAULT_WORKER_PROVIDER;
-/**
- * Antigravity ACP provider prefixes whose model catalog in general ACP clients
- * is restricted to first-party Gemini models by Google ACP documentation.
- */
-export const ANTIGRAVITY_ACP_PROVIDER_PREFIXES = [
-  "agy",
-  "antigravity",
-  "acp-agy",
-  "acp-antigravity",
-] as const;
-/** Prefix identifying first-party Gemini models allowed on Antigravity ACP providers. */
-export const GEMINI_MODEL_ID_PREFIX = "gemini-" as const;
-/** Explicit Gemini default pinned when an Antigravity ACP profile omits a model. */
-export const DEFAULT_ANTIGRAVITY_GEMINI_MODEL = "gemini-4-neon" as const;
-/**
- * The worker profile settings as the user sees them in bb. A failure
- * names the setting by its label, for the same reason as the mode ones.
- */
-export const WORKER_PROVIDER_SETTING_LABEL = "Worker provider";
-export const WORKER_MODEL_SETTING_LABEL = "Worker model";
-export const WORKER_EFFORT_SETTING_LABEL = "Worker reasoning effort";
-/**
- * Orchestrator profile settings. An empty legacy provider falls back to the
- * configured worker provider rather than bb's personal project default.
- */
-export const ORCHESTRATOR_PROVIDER_SETTING_LABEL = "Super Agent provider";
-export const ORCHESTRATOR_MODEL_SETTING_LABEL = "Super Agent model";
-export const ORCHESTRATOR_EFFORT_SETTING_LABEL = "Super Agent reasoning effort";
-/**
- * How worker completions reach the Super Agent chat. `batched` sends an
- * immediate leading notice when idle and coalesces bursts into one digest;
- * `inbox-only` sends zero chat turns so reports live solely in the Triage
- * Inbox; `immediate` sends every notice one by one.
- */
-export const NOTICE_MODES = ["batched", "inbox-only", "immediate"] as const;
-export const DEFAULT_NOTICE_MODE = "batched";
-/**
- * Burst window for coalescing rapid worker completions into one digest.
- * Short enough that follow-on completions feel immediate, long enough to
- * fold a wave of parallel workers into a single orchestrator turn.
- */
-export const NOTICE_COALESCE_MS = 3000;
-/**
- * Automatic context hygiene for the idle orchestrator thread: compact keeps
- * recent conversational context in a summary, clear starts a clean window
- * backed by the live ticket index, and off leaves maintenance manual.
- */
-export const CONTEXT_POLICIES = ["compact", "clear", "off"] as const;
-export const DEFAULT_CONTEXT_POLICY = "compact";
-export const DEFAULT_CONTEXT_RESET_PERCENT = 50;
-export const MIN_CONTEXT_RESET_PERCENT = 20;
-export const MAX_CONTEXT_RESET_PERCENT = 85;
-/** Minimum gap between automatic context resets so a high fixed baseline cannot loop. */
-export const CONTEXT_MAINTENANCE_COOLDOWN_MS = 60_000;
-/** Bound context lookups so a slow provider snapshot never stalls idle handling. */
-export const CONTEXT_LOOKUP_TIMEOUT_MS = 5000;
-/**
- * The longest profile value the plugin sends to bb. Provider and model
- * ids are short names, so a longer value is a paste error, and it would
- * also flood the log line and the failure text that carry it.
- */
-export const WORKER_PROFILE_VALUE_MAX_LENGTH = 200;
-/**
- * A profile value holds no control, format, or unassigned character, and
- * no line or paragraph separator, which Unicode keeps in classes of their
- * own. The value goes into a bb request, a log line, and the failure text
- * that the orchestrator reads, and such a character there could forge a
- * line. bb decides which provider, model and effort exist, so nothing
- * else is checked here.
- */
-export const WORKER_PROFILE_VALUE_PATTERN = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
-/**
  * The Super Agent section in the sidebar footer. The icon matches the one
  * in package.json and must be a name in bb's own icon set: bb draws its
  * fallback icon for any other name.
@@ -196,92 +83,6 @@ export const ROLE_WORKER = "worker";
  * one bad git command in a worker changed the user's own checkout.
  */
 export const WORKSPACE_UNMANAGED = "unmanaged";
-
-/**
- * Worker clones. A ticket on a git project works in its own clone at
- * `<folder of the main clone>/.clones/<repo>/<ticket id>/`. It sits beside
- * the main clone so the user's path-scoped git identity and signing key
- * apply there too.
- */
-export const CLONES_DIRNAME = ".clones";
-/** History depth of a new clone: one commit, so a ticket starts fast on a large repository. */
-export const CLONE_DEPTH = 1;
-/** The remote that a worker clone copies from the main clone. */
-export const CLONE_REMOTE = "origin";
-/** Found on `PATH`, as for the user's own shell; no path is guessed. */
-export const GIT_BIN = "git";
-/** A clone talks to the network; a slow remote must not hold a worker slot forever. */
-export const GIT_CLONE_TIMEOUT_MS = 300_000;
-/** Every other git call reads or writes local files only. */
-export const GIT_LOCAL_TIMEOUT_MS = 30_000;
-export const GIT_MAX_BUFFER_BYTES = 1_048_576;
-/** The most of git's own words that a message or a log line carries. */
-export const GIT_ERROR_DETAIL_MAX_CHARS = 2000;
-/** The local config key that turns on a repository's own hooks. */
-export const GIT_HOOKS_PATH_KEY = "core.hooksPath";
-/** The file mode that git gives a submodule in the index. */
-export const GIT_SUBMODULE_MODE = "160000";
-/** Where a clone keeps the repositories of its submodules, inside `.git`. */
-export const GIT_SUBMODULES_DIR = ".git/modules";
-/** git's exit code for a config key that is not set. */
-export const GIT_CONFIG_UNSET_EXIT = 1;
-/**
- * Put before every git command that the plugin runs inside a ticket's
- * clone. The worker can write that clone's config, and git runs programs
- * that a config names (a file-system monitor, a hook). The plugin runs
- * outside the worker's permission mode, so it must run none of them.
- */
-export const GIT_IN_CLONE_ARGS = [
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "core.hooksPath=/dev/null",
-  "--no-optional-locks",
-] as const;
-/**
- * The local settings that a clone may hold when the plugin reads its
- * working tree: those of a new clone, and those of a normal commit, fetch
- * and push. Any other setting may name a program that git runs (a filter,
- * a diff or merge driver), so the plugin then keeps the clone unread.
- * An allowlist, because git keeps adding settings that run a program.
- */
-export const GIT_INERT_CONFIG_KEYS = [
-  /^core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|hookspath)$/u,
-  /^remote\..+\.(?:url|pushurl|fetch)$/u,
-  /^branch\..+\.(?:remote|merge|rebase|pushremote)$/u,
-  /^user\.(?:name|email|signingkey)$/u,
-  /^(?:commit|tag)\.gpgsign$/u,
-  /^gpg\.format$/u,
-  /^push\.(?:default|autosetupremote)$/u,
-  /^pull\.(?:rebase|ff)$/u,
-] as const;
-/** Sign-in data inside a URL (`https://user:token@host`); it must not reach a message or a log. */
-export const URL_CREDENTIALS_PATTERN = /(?<=:\/\/)[^/@\s]+@/gu;
-/** Stops git from waiting for a password on a terminal that the plugin does not have. */
-export const GIT_NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0" } as const;
-/**
- * The variables that point git at a repository (`git rev-parse
- * --local-env-vars`). The plugin's git calls never inherit them: a
- * leaked `GIT_DIR` makes git change another repository than the folder it
- * runs in. Variables for sign-in (`GIT_SSH_COMMAND`, `GIT_ASKPASS`) stay.
- */
-export const GIT_REPOSITORY_ENV_KEYS = [
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_CONFIG",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_DIR",
-  "GIT_GRAFT_FILE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_PREFIX",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_SHALLOW_FILE",
-  "GIT_WORK_TREE",
-] as const;
 
 /**
  * bb's mention syntax for a thread. bb renders it as a project-aware link,
@@ -384,45 +185,8 @@ export const MAX_ISSUES_PER_TICKET = 10;
 export const MAX_RELATED_THREADS_PER_TICKET = 20;
 /** Most thread ids bb takes in one `threadIds` lookup. */
 export const MAX_THREAD_IDS_PER_LOOKUP = 200;
-/** Team key form accepted when creating a Linear issue explicitly (e.g. `ASG`). */
-export const LINEAR_TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/u;
-/** Extracts the created Linear identifier from `bb linear create` output. */
-export const LINEAR_CREATED_ID_PATTERN = /\b(?<id>[A-Z][A-Z0-9]{0,9}-[0-9]{1,7})\b/u;
-/** Single-line safe text with no control or line-separator chars for CLI flags and log fields. */
-export const LINEAR_SINGLE_LINE_PATTERN = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
-/** Disallows leading hyphens so user or agent titles cannot be mistaken for CLI options. */
-export const LINEAR_NO_LEADING_DASH_PATTERN = /^[^-]/u;
 /** Safe identifier form for bb thread and project ids passed to `bb linear` flags. */
 export const BB_ENTITY_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/u;
-/** Local bb CLI configuration for delegating Linear writes without storing API keys in this plugin. */
-export const LINEAR_CLI_BIN_DEFAULT = "bb";
-export const LINEAR_CLI_ENV_KEY = "BB_CLI";
-export const BB_PROJECT_ID_ENV_KEY = "BB_PROJECT_ID";
-export const MACOS_BB_CLI_FALLBACK =
-  "/Applications/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/host-daemon/dist/bb";
-export const LINEAR_CLI_TIMEOUT_MS = 15_000;
-export const LINEAR_CLI_MAX_BUFFER_BYTES = 1_048_576;
-export const LINEAR_CREATE_TITLE_MAX_LENGTH = 200;
-export const LINEAR_CREATE_DESCRIPTION_MAX_LENGTH = 2000;
-export const LINEAR_PROJECT_NAME_MAX_LENGTH = 120;
-export const LINEAR_PRIORITY_MIN = 0;
-export const LINEAR_PRIORITY_MAX = 4;
-export const LINEAR_ASSIGNEE_SELF = "me";
-/** Where the free-text description starts in `bb linear issue` output. */
-export const LINEAR_ISSUE_DESCRIPTION_MARKER = "\nDescription:";
-export const LINEAR_STATE_NAME_MAX_LENGTH = 80;
-export const LINEAR_STATE_TYPE_MAX_LENGTH = 20;
-/**
- * Reads the workflow state line of `bb linear issue <ID>`, such as
- * `State: In Review (started)`. The type in brackets is Linear's own
- * category, which stays the same whatever a team names its columns.
- */
-export const LINEAR_ISSUE_STATE_PATTERN = new RegExp(
-  `^State: (?<name>[^\\n]{1,${LINEAR_STATE_NAME_MAX_LENGTH}}) \\((?<type>[a-z]{1,${LINEAR_STATE_TYPE_MAX_LENGTH}})\\)$`,
-  "mu",
-);
-/** Linear state types that end an issue; an accepted ticket closes only when every issue has one. */
-export const LINEAR_FINISHED_STATE_TYPES: ReadonlySet<string> = new Set(["completed", "canceled"]);
 /** A delivery is one reference (a URL, a branch or a path), never a report. */
 export const MAX_DELIVERY_LENGTH = 300;
 export const MAX_MESSAGE_LENGTH = 20_000;
@@ -514,19 +278,6 @@ export const TICKET_ID_PATTERN = new RegExp(`^${TICKET_ID_PREFIX}\\d{1,6}$`, "u"
 export const TICKET_REF_PATTERN = /^(?:T-\d{1,6}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,7})$/u;
 /** Shown to a worker whose ticket cannot be matched, so its instructions never carry unvalidated text. */
 export const UNKNOWN_TICKET_ID = "unknown";
-
-/** `bb super-agent` CLI surface; the usage text is shared so help and errors agree. */
-export const CLI_NAME = "super-agent";
-export const CLI_COMMAND_STATUS = "status";
-export const CLI_COMMAND_NEW = "new";
-export const CLI_COMMAND_ARCHIVE = "archive";
-export const CLI_COMMAND_UNARCHIVE = "unarchive";
-export const CLI_COMMAND_SHOW = "show";
-export const CLI_COMMAND_CLOSE = "close";
-export const CLI_COMMAND_RETRY = "retry";
-export const CLI_COMMAND_RESET_CONTEXT = "reset-context";
-export const CLI_JSON_FLAG = "--json";
-export const CLI_STATUS_USAGE = `bb ${CLI_NAME} ${CLI_COMMAND_STATUS} [${CLI_JSON_FLAG}]`;
 
 /**
  * Marks plugin notices in the orchestrator chat. The full tag carries a
@@ -630,48 +381,6 @@ export const ARCHIVE_THREAD_GONE_TEXT = "Not archived: bb no longer has this thr
  * log, and as the note of the notice when that was the thread's last one.
  */
 export const WORKER_ARCHIVED_REASON = "the user archived the worker thread";
-/**
- * How long bb lets the user undo an archive; a running turn keeps running
- * meanwhile. It is bb's own value (read from bb 0.49.0), which the SDK does
- * not export. An archive closes its ticket only after this time: a close
- * at once would stop a turn that Undo can still bring back, and Undo
- * would return the thread without its ticket.
- */
-export const ARCHIVE_UNDO_GRACE_MS = 30_000;
-/**
- * A worker that ends a turn with no report while threads it started still
- * run waits for them (see `WaitingWorkers`). When such a thread ends, the
- * worker usually starts its next turn within seconds; its ticket settles
- * only if the worker is still idle after this grace, so the user does not
- * get a "Ready for review" that the next turn takes back.
- */
-export const WAITING_WORKER_GRACE_MS = 60_000;
-/**
- * A waiting worker is looked at again after this long even when no
- * thread ended meanwhile: a thread it started can be archived or deleted,
- * which bb reports with no turn end. Ten minutes.
- */
-export const WAITING_WORKER_RECHECK_MS = 600_000;
-/**
- * The longest a worker may wait for threads it started. A thread can run
- * for good (a server or watcher thread) or stay stuck on an offline host;
- * past this, the turn settles as one with no report, so the user hears of
- * it. Twice the 45-minute wait that review rules give one reviewer, for
- * a second review round: two hours.
- */
-export const WAITING_WORKER_MAX_WAIT_MS = 7_200_000;
-/**
- * Notice delivery. A notice is the only way the user hears of a result, and
- * a send can fail in passing (bb restarts, the host is busy), so it is
- * tried a few times. The waits stay short: the turn end that sent the
- * notice frees its worker slot only afterwards.
- */
-export const NOTICE_SEND_ATTEMPTS = 3;
-export const NOTICE_RETRY_BASE_MS = 1000;
-/** Each wait between tries is this many times the one before it. */
-export const BACKOFF_FACTOR = 2;
-/** The share of each wait that is random, so callers that failed together do not retry together. */
-export const BACKOFF_JITTER_SHARE = 0.5;
 
 /** What a worker reads when the user asks to try its ticket again and no failed turn can be run again. */
 export const RETRY_MESSAGE =
@@ -708,12 +417,3 @@ export const RETRY_WAITING_CODE = "retry_already_queued";
 export const RERUN_QUEUED = "queued";
 /** Why a failed turn runs again; bb shows it on the queued turn. */
 export const RETRY_REASON = "Tried again from the Super Agent";
-
-/**
- * How long one ticket operation waits for the one before it (waking or
- * releasing the same worker). Longer than a workspace restore, so a resume
- * that is still restoring does not make the next caller give up.
- */
-export const WORKER_LOCK_WAIT_MS = 120_000;
-/** How long a resume waits for bb to restore the workspace of an archived worker. */
-export const WORKSPACE_RESTORE_TIMEOUT_MS = 60_000;

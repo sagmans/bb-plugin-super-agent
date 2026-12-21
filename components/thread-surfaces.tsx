@@ -57,8 +57,8 @@ function TicketRowMetadata({ thread, data }: ExperimentalThreadRowMetadataProps<
   );
 }
 
-/** Native context-card rows shown inside an open worker thread pane. */
-function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) {
+/** Shared worker-ticket lookup and inbox navigation for native worker thread surfaces. */
+function useWorkerTicketContext(threadId: string) {
   const { tickets } = useTickets();
   const navigate = useBbNavigate();
   const ticket = useMemo(
@@ -68,6 +68,55 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
   const openInbox = useCallback(() => {
     navigate.toPluginPanel(INBOX_PANEL_PATH);
   }, [navigate]);
+  return { ticket, navigate, openInbox };
+}
+
+function TicketContextDetails({
+  ticket,
+  onOpenSession,
+  onOpenDelivery,
+}: {
+  ticket: TicketView;
+  onOpenSession: () => void;
+  onOpenDelivery: () => void;
+}) {
+  const delivery = ticket.delivery?.trim() ?? null;
+  const deliveryClickable = delivery !== null && isHttpUrl(delivery);
+  const issuesText = ticket.issues.join(", ");
+  const issuesPrefix = ticket.issues.length === 1 ? "Issue" : "Issues";
+  return (
+    <>
+      {ticket.orchestratorThreadId === null ? null : (
+        <ThreadContextCardRow
+          icon={SESSION_ICON}
+          label="Super Agent thread"
+          trailing="Open"
+          title={`Open the originating Super Agent thread for ${ticket.displayKey}`}
+          onClick={onOpenSession}
+        />
+      )}
+      {ticket.issues.length === 0 ? null : (
+        <ThreadContextCardRow
+          icon={ISSUE_ICON}
+          label={`${issuesPrefix} ${issuesText}`}
+          title={`Tracked Linear ${issuesPrefix.toLowerCase()} for ${ticket.id}: ${issuesText}`}
+        />
+      )}
+      {delivery === null ? null : (
+        <ThreadContextCardRow
+          icon={DELIVERY_ICON}
+          label={delivery}
+          title={`Delivery: ${delivery}`}
+          onClick={deliveryClickable ? onOpenDelivery : undefined}
+        />
+      )}
+    </>
+  );
+}
+
+/** Native context-card rows shown inside an open worker thread pane. */
+function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) {
+  const { ticket, navigate, openInbox } = useWorkerTicketContext(threadId);
   const openSession = useCallback(() => {
     if (ticket?.orchestratorThreadId !== null && ticket?.orchestratorThreadId !== undefined) {
       navigate.toPluginPanel(INBOX_PANEL_PATH, {
@@ -84,10 +133,6 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
   if (ticket === undefined) {
     return null;
   }
-  const delivery = ticket.delivery?.trim() ?? null;
-  const deliveryClickable = delivery !== null && isHttpUrl(delivery);
-  const issuesText = ticket.issues.join(", ");
-  const issuesPrefix = ticket.issues.length === 1 ? "Issue" : "Issues";
   return (
     <div className="contents">
       <ThreadContextCardRow
@@ -97,45 +142,18 @@ function TicketContextCardRow({ threadId }: ExperimentalThreadContextCardProps) 
         title={`Open ${ticket.displayKey} (${ticket.id}) in Super Agent Triage Inbox`}
         onClick={openInbox}
       />
-      {ticket.orchestratorThreadId === null ? null : (
-        <ThreadContextCardRow
-          icon={SESSION_ICON}
-          label="Super Agent thread"
-          trailing="Open"
-          title={`Open the originating Super Agent thread for ${ticket.displayKey}`}
-          onClick={openSession}
-        />
-      )}
-      {ticket.issues.length === 0 ? null : (
-        <ThreadContextCardRow
-          icon={ISSUE_ICON}
-          label={`${issuesPrefix} ${issuesText}`}
-          title={`Tracked Linear ${issuesPrefix.toLowerCase()} for ${ticket.id}: ${issuesText}`}
-        />
-      )}
-      {delivery === null ? null : (
-        <ThreadContextCardRow
-          icon={DELIVERY_ICON}
-          label={delivery}
-          title={`Delivery: ${delivery}`}
-          onClick={deliveryClickable ? openDelivery : undefined}
-        />
-      )}
+      <TicketContextDetails
+        ticket={ticket}
+        onOpenSession={openSession}
+        onOpenDelivery={openDelivery}
+      />
     </div>
   );
 }
 
 /** Compact banner segment shown above the worker thread composer in default banner mode. */
 function TicketContextSegmentSummary({ threadId }: ExperimentalThreadContextSegmentProps) {
-  const { tickets } = useTickets();
-  const navigate = useBbNavigate();
-  const ticket = useMemo(
-    () => tickets?.find((candidate) => candidate.workerThreadId === threadId),
-    [tickets, threadId],
-  );
-  const openInbox = useCallback(() => {
-    navigate.toPluginPanel(INBOX_PANEL_PATH);
-  }, [navigate]);
+  const { ticket, openInbox } = useWorkerTicketContext(threadId);
   if (ticket === undefined) {
     return null;
   }

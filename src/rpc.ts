@@ -13,12 +13,12 @@ import { z } from "zod";
 import {
   BB_ENTITY_ID_PATTERN,
   MAX_MESSAGE_LENGTH,
-  NOTICE_MODES,
   RPC_REFUSAL_CODE,
   TICKET_REF_PATTERN,
 } from "./constants.ts";
 import type { Orchestrator } from "./orchestrator.ts";
 import { sessionAttachmentsSchema } from "./session-attachments.ts";
+import { NOTICE_MODES } from "./settings-constants.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import type { TicketStore } from "./tickets.ts";

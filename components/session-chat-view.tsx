@@ -15,7 +15,8 @@ import { Icon } from "@/components/ui/icon.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
 import { useArchiveShortcutTarget } from "@/lib/archive-session-command.ts";
 import { SUBPATH_INBOX, SUBPATH_NEW } from "@/lib/session-routes.ts";
-import { STAGE_LABEL, useInbox, useSessions, useTicketActions } from "@/lib/tickets.ts";
+import { useTicketActions } from "@/lib/ticket-actions.ts";
+import { STAGE_LABEL, useInbox, useSessions } from "@/lib/tickets.ts";
 import { INBOX_PANEL_PATH, TICKETS_CHANGED_CHANNEL } from "../src/constants.ts";
 import type { ContextAction } from "../src/orchestrator-context.ts";
 import type { OrchestratorContextViewDto, rpcContract } from "../src/rpc.ts";
@@ -221,13 +222,42 @@ function useSessionArchive(threadId: string, session: SessionView | undefined) {
   return { archiveBusy, handleToggleArchive, shortcutRootRef };
 }
 
-function SessionChatView({ threadId }: { threadId: string }) {
+function useSessionChatNavigation(threadId: string) {
   const navigate = useBbNavigate();
+  const { contextAction } = useTicketActions();
+  const [contextBusy, setContextBusy] = useState(false);
+  const { context, refreshContext } = useSessionContext(threadId);
+
+  const handleContextAction = useCallback(
+    (action: ContextAction) => {
+      setContextBusy(true);
+      contextAction(action, threadId).finally(() => {
+        setContextBusy(false);
+        refreshContext();
+      });
+    },
+    [contextAction, refreshContext, threadId],
+  );
+  const openWorker = useCallback(
+    (workerThreadId: string) => navigate.toThread(workerThreadId),
+    [navigate],
+  );
+  const openNewThread = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_NEW }),
+    [navigate],
+  );
+  const openInbox = useCallback(
+    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_INBOX }),
+    [navigate],
+  );
+  return { context, contextBusy, handleContextAction, openWorker, openNewThread, openInbox };
+}
+
+function SessionChatView({ threadId }: { threadId: string }) {
   const { inbox } = useInbox();
   const { sessions } = useSessions();
   const actionError = useActionError();
-  const { contextAction } = useTicketActions();
-  const [contextBusy, setContextBusy] = useState(false);
+  const nav = useSessionChatNavigation(threadId);
 
   const session = useMemo(
     () => sessions?.find((candidate) => candidate.threadId === threadId),
@@ -241,40 +271,13 @@ function SessionChatView({ threadId }: { threadId: string }) {
       (ticket) => ticket.orchestratorThreadId === threadId,
     );
   }, [inbox, threadId]);
-
-  const { context, refreshContext } = useSessionContext(threadId);
-
-  const handleContextAction = useCallback(
-    (action: ContextAction) => {
-      setContextBusy(true);
-      contextAction(action, threadId).finally(() => {
-        setContextBusy(false);
-        refreshContext();
-      });
-    },
-    [contextAction, refreshContext, threadId],
-  );
-
   const { archiveBusy, handleToggleArchive, shortcutRootRef } = useSessionArchive(
     threadId,
     session,
   );
 
-  const openWorker = useCallback(
-    (workerThreadId: string) => navigate.toThread(workerThreadId),
-    [navigate],
-  );
-  const openNewThread = useCallback(
-    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_NEW }),
-    [navigate],
-  );
-  const openInbox = useCallback(
-    () => navigate.toPluginPanel(INBOX_PANEL_PATH, { subPath: SUBPATH_INBOX }),
-    [navigate],
-  );
-
   if (inbox !== null && session === undefined) {
-    return <MissingSessionState onNewThread={openNewThread} onOpenInbox={openInbox} />;
+    return <MissingSessionState onNewThread={nav.openNewThread} onOpenInbox={nav.openInbox} />;
   }
 
   return (
@@ -283,12 +286,12 @@ function SessionChatView({ threadId }: { threadId: string }) {
         <SessionHeaderBar
           session={session}
           linkedTickets={linkedTickets}
-          context={context}
-          contextBusy={contextBusy}
+          context={nav.context}
+          contextBusy={nav.contextBusy}
           archiveBusy={archiveBusy}
-          onContextAction={handleContextAction}
+          onContextAction={nav.handleContextAction}
           onToggleArchive={handleToggleArchive}
-          onOpenWorker={openWorker}
+          onOpenWorker={nav.openWorker}
         />
       )}
       {actionError === null ? null : (

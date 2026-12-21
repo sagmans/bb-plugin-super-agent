@@ -7,22 +7,27 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  DEFAULT_MAX_WORKERS,
+  DEFAULT_PROJECT_ROOT_DIRNAME,
+  MAX_MAX_WORKERS,
+  MIN_MAX_WORKERS,
+} from "./constants.ts";
+import type { NoticeMode } from "./notice-outbox.ts";
+import type { ContextPolicy } from "./orchestrator-context.ts";
+import type { PermissionMode } from "./permission-modes.ts";
+import {
   CONTEXT_POLICIES,
   DEFAULT_CONTEXT_POLICY,
   DEFAULT_CONTEXT_RESET_PERCENT,
-  DEFAULT_MAX_WORKERS,
   DEFAULT_NOTICE_MODE,
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
   DEFAULT_ORCHESTRATOR_PROVIDER,
-  DEFAULT_PROJECT_ROOT_DIRNAME,
   DEFAULT_WORKER_EFFORT,
   DEFAULT_WORKER_MODEL,
   DEFAULT_WORKER_PERMISSION_MODE,
   DEFAULT_WORKER_PROVIDER,
   MAX_CONTEXT_RESET_PERCENT,
-  MAX_MAX_WORKERS,
   MIN_CONTEXT_RESET_PERCENT,
-  MIN_MAX_WORKERS,
   NOTICE_MODES,
   ORCHESTRATOR_EFFORT_SETTING_LABEL,
   ORCHESTRATOR_MODE_SETTING_LABEL,
@@ -33,10 +38,7 @@ import {
   WORKER_MODE_SETTING_LABEL,
   WORKER_MODEL_SETTING_LABEL,
   WORKER_PROVIDER_SETTING_LABEL,
-} from "./constants.ts";
-import type { NoticeMode } from "./notice-outbox.ts";
-import type { ContextPolicy } from "./orchestrator-context.ts";
-import type { PermissionMode } from "./permission-modes.ts";
+} from "./settings-constants.ts";
 import { orchestratorProfileOf, workerProfileOf } from "./worker-profile.ts";
 
 /**

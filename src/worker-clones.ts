@@ -17,6 +17,7 @@ import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { git, gitInClone, gitInCloneFinds, withoutCredentials } from "./clone-git.ts";
+import { TICKET_ID_PATTERN } from "./constants.ts";
 import {
   CLONE_DEPTH,
   CLONE_REMOTE,
@@ -27,8 +28,7 @@ import {
   GIT_INERT_CONFIG_KEYS,
   GIT_SUBMODULE_MODE,
   GIT_SUBMODULES_DIR,
-  TICKET_ID_PATTERN,
-} from "./constants.ts";
+} from "./git-constants.ts";
 import { WorkerCloneError } from "./worker-clone-error.ts";
 
 /** Which clone: the project's main clone, the host its worker runs on, and the ticket. */

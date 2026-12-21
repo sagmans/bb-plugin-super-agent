@@ -7,25 +7,24 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerCli } from "./src/cli.ts";
-import {
-  ARCHIVE_UNDO_GRACE_MS,
-  CONTEXT_MAINTENANCE_COOLDOWN_MS,
-  NOTICE_COALESCE_MS,
-  NOTICE_RETRY_BASE_MS,
-  NOTICE_SEND_ATTEMPTS,
-  TICKETS_CHANGED_CHANNEL,
-  WAITING_WORKER_GRACE_MS,
-  WAITING_WORKER_MAX_WAIT_MS,
-  WAITING_WORKER_RECHECK_MS,
-  WORKER_LOCK_WAIT_MS,
-} from "./src/constants.ts";
+import { TICKETS_CHANGED_CHANNEL } from "./src/constants.ts";
 import { CliLinearBridge, type LinearBridge } from "./src/linear-bridge.ts";
 import { withFields } from "./src/log.ts";
 import { Orchestrator } from "./src/orchestrator.ts";
 import { registerRpc } from "./src/rpc.ts";
 import { defineSettings, settingReaders } from "./src/settings.ts";
+import { CONTEXT_MAINTENANCE_COOLDOWN_MS, NOTICE_COALESCE_MS } from "./src/settings-constants.ts";
 import { Supervisor } from "./src/supervisor.ts";
 import { TicketStore } from "./src/tickets.ts";
+import {
+  ARCHIVE_UNDO_GRACE_MS,
+  NOTICE_RETRY_BASE_MS,
+  NOTICE_SEND_ATTEMPTS,
+  WAITING_WORKER_GRACE_MS,
+  WAITING_WORKER_MAX_WAIT_MS,
+  WAITING_WORKER_RECHECK_MS,
+  WORKER_LOCK_WAIT_MS,
+} from "./src/timing-constants.ts";
 import { registerTools } from "./src/tools.ts";
 import type { WaitTimings } from "./src/waiting-workers.ts";
 import { gitWorkerClones, type WorkerClones } from "./src/worker-clones.ts";

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gitEnv } from "../src/clone-git.ts";
-import { GIT_BIN } from "../src/constants.ts";
+import { GIT_BIN } from "../src/git-constants.ts";
 import { gitWorkerClones, type WorkerClones } from "../src/worker-clones.ts";
 
 const HOST_ID = "host_clones";

@@ -9,24 +9,23 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRetryWaiting, isThreadGone } from "./bb-errors.ts";
-import {
-  RERUN_QUEUED,
-  RETRY_MESSAGE,
-  RETRY_REASON,
-  THREAD_STATUS_FAILED,
-  WORKER_DELETED_SUMMARY,
-} from "./constants.ts";
+import { RETRY_MESSAGE } from "./constants.ts";
 import { KeyedLock } from "./keyed-lock.ts";
 import { LockTimeoutError } from "./lock-timeout-error.ts";
 import { withFields } from "./log.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { type Claim, canRetry } from "./ticket-claims.ts";
 import type { Ticket } from "./ticket-model.ts";
-import { isOpen } from "./ticket-transitions.ts";
 import type { Placement, TicketWorkspaces } from "./ticket-workspaces.ts";
 import type { TicketStore } from "./tickets.ts";
-import { WorkerCloneError } from "./worker-clone-error.ts";
-import { releaseWorker, reviveWorker } from "./workers.ts";
+import {
+  didWorkerTurnFail,
+  releaseTicketResources,
+  rerunWorkerTurn,
+  sendWorkerText,
+  wakeReleasedWorker,
+  workerGoneError,
+} from "./worker-wake.ts";
 
 /** Sets a claimed worker to work: the user's words, a retry message, or a rerun of its failed turn. */
 type Send = (workerThreadId: string) => Promise<unknown>;
@@ -208,9 +207,11 @@ class WorkerControl {
     // nothing.
     const workerThreadId = ticket !== undefined && canRetry(ticket) ? ticket.workerThreadId : null;
     // Read before the claim, so only a failed send has a claim to undo.
-    const rerun = workerThreadId !== null && (await this.turnFailed(workerThreadId, ticketId));
+    const rerun =
+      workerThreadId !== null &&
+      (await didWorkerTurnFail(this.bb, this.store, workerThreadId, ticketId));
     const send: Send = rerun
-      ? (threadId) => this.rerunTurn(threadId, ticketId)
+      ? (threadId) => rerunWorkerTurn(this.bb, threadId, ticketId)
       : (threadId) => this.sendText(threadId, RETRY_MESSAGE);
     const limit = readLimit();
     const claim = await this.store.retry(ticketId, limit);
@@ -225,48 +226,6 @@ class WorkerControl {
       );
     }
     return this.setToWork(ticketId, claim, send);
-  }
-
-  /**
-   * Runs a worker's failed turn again. bb may hold the rerun in its own
-   * queue (the host is offline, the thread is busy); the ticket then
-   * shows `working` before a turn runs, so the wait is logged for whoever
-   * asks why.
-   */
-  private async rerunTurn(threadId: string, ticketId: string): Promise<void> {
-    const rerun = await this.bb.sdk.threads.retry({ threadId, reason: RETRY_REASON });
-    if (rerun.delivery === RERUN_QUEUED) {
-      this.bb.log.warn(
-        withFields("worker rerun waits in bb's queue", {
-          ticketId,
-          threadId,
-          waitingOn: rerun.waitingOn.kind,
-        }),
-      );
-    }
-  }
-
-  /**
-   * Whether the worker's last turn failed in bb, which is when bb can run
-   * that turn again with the input it already has. A worker that is gone
-   * is forgotten, so the claim that follows queues the ticket for a new one.
-   */
-  private async turnFailed(threadId: string, ticketId: string): Promise<boolean> {
-    try {
-      const thread = await this.bb.sdk.threads.get({ threadId });
-      if (thread.deletedAt === null) {
-        return thread.status === THREAD_STATUS_FAILED;
-      }
-    } catch (cause) {
-      if (!isThreadGone(cause)) {
-        throw new SupervisorError(
-          `Could not look up the worker of ticket ${ticketId}. Try again in a moment.`,
-          { cause },
-        );
-      }
-    }
-    await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
-    return false;
   }
 
   /** Turns a claim into an action or a refusal; `send` sets the worker the claim names to work. */
@@ -289,46 +248,11 @@ class WorkerControl {
 
   /** The user's words, or the plugin's retry message, as a message to a worker. */
   private sendText(threadId: string, text: string): Promise<unknown> {
-    return this.bb.sdk.threads.send({
-      threadId,
-      mode: "auto",
-      input: [{ type: "text", text, mentions: [] }],
-    });
+    return sendWorkerText(this.bb, threadId, text);
   }
 
-  /**
-   * Wakes the released worker of a closed ticket; returns its thread id, or
-   * null when no worker was woken.
-   * It runs before the ticket is claimed: while the ticket is still closed,
-   * the events that the wake itself causes in bb cannot settle it. A worker
-   * that can never run again is forgotten, so the claim that follows
-   * queues the ticket for a new one.
-   */
-  private async wake(ticket: Ticket | undefined): Promise<string | null> {
-    if (ticket === undefined || isOpen(ticket) || ticket.workerThreadId === null) {
-      return null;
-    }
-    let revived: boolean;
-    try {
-      revived = await reviveWorker(this.bb, this.workspaces, ticket, ticket.workerThreadId);
-    } catch (cause) {
-      // The wake may have unarchived the worker before it failed.
-      await this.releaseClosedTicket(ticket.id);
-      if (cause instanceof WorkerCloneError) {
-        // Not a passing failure: the same message would fail the same
-        // way, so the user gets the reason, not a request to send again.
-        throw cause;
-      }
-      throw new SupervisorError(
-        `Could not wake the worker of ticket ${ticket.id}. Send the message again.`,
-        { cause },
-      );
-    }
-    if (!revived) {
-      await this.store.loseWorker(ticket.workerThreadId, WORKER_DELETED_SUMMARY);
-      return null;
-    }
-    return ticket.workerThreadId;
+  private wake(ticket: Ticket | undefined): Promise<string | null> {
+    return wakeReleasedWorker(this.bb, this.store, this.workspaces, ticket);
   }
 
   /** Sets the worker of a claimed ticket to work; a failed send puts the ticket back as it was. */
@@ -341,7 +265,7 @@ class WorkerControl {
     } catch (cause) {
       await this.store.revertClaim(ticket.id, applied.undo);
       if (isThreadGone(cause)) {
-        throw await this.workerGoneOnSend(ticket.id, workerThreadId, cause);
+        throw await workerGoneError(this.store, ticket.id, workerThreadId, cause);
       }
       if (isRetryWaiting(cause)) {
         // bb's provider-retry plugin queued its own rerun of the failed
@@ -356,23 +280,8 @@ class WorkerControl {
     }
   }
 
-  /**
-   * A closed ticket holds no agent process and no clone it does not
-   * need: its worker, if it still has one, is released, and then its
-   * clone is removed when nothing in it is unpushed. The ticket is read
-   * now, never taken from an earlier snapshot, so a ticket the user
-   * resumed meanwhile keeps its worker and its clone. Call it only inside
-   * the ticket's lock: a resume makes the clone again under the same lock.
-   */
-  private async releaseClosedTicket(ticketId: string): Promise<void> {
-    const ticket = this.store.ticket(ticketId);
-    if (ticket === undefined || isOpen(ticket)) {
-      return;
-    }
-    if (ticket.workerThreadId !== null) {
-      await releaseWorker(this.bb, ticket.workerThreadId, ticket.id);
-    }
-    await this.workspaces.release(ticket);
+  private releaseClosedTicket(ticketId: string): Promise<void> {
+    return releaseTicketResources(this.bb, this.store, this.workspaces, ticketId);
   }
 
   /**
@@ -382,26 +291,6 @@ class WorkerControl {
    */
   isBusy(ticketId: string): boolean {
     return this.lock.isHeld(ticketId);
-  }
-
-  /**
-   * A send found the worker deleted. A ticket that waits on the user gets
-   * no status lookup, so this may be the first sign of it. The tool error
-   * already tells the orchestrator, so no notice is sent as well. The
-   * supervisor drains the queue for the slot this frees.
-   */
-  private async workerGoneOnSend(
-    ticketId: string,
-    threadId: string,
-    cause: unknown,
-  ): Promise<SupervisorError> {
-    const lost = await this.store.loseWorker(threadId, WORKER_DELETED_SUMMARY);
-    // A closed ticket only forgets its worker; an open one fails as well.
-    const failed = lost?.result === true ? ", so the ticket failed" : "";
-    return new SupervisorError(
-      `The worker of ticket ${ticketId} is gone${failed}. Ask again to restart it with a new worker.`,
-      { cause },
-    );
   }
 }
 

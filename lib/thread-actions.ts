@@ -15,14 +15,8 @@ import {
   THREAD_ACTION_RETRY_ID,
 } from "../src/constants.ts";
 import type { TicketView } from "../src/views.ts";
-import {
-  acceptLabel,
-  retryLabel,
-  stopLabel,
-  type TicketActions,
-  useTicketActions,
-  useTickets,
-} from "./tickets.ts";
+import { type TicketActions, useTicketActions } from "./ticket-actions.ts";
+import { acceptLabel, retryLabel, stopLabel, useTickets } from "./tickets.ts";
 
 /** The open tickets by worker thread, with the calls a button runs. */
 interface WorkerTickets extends TicketActions {

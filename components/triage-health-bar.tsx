@@ -63,6 +63,16 @@ interface TriageHealthBarProps {
   onContextAction: (action: ContextAction) => Promise<boolean>;
 }
 
+function emptyContextSummary(archivedThreads: number, activeThreads: number): string {
+  if (archivedThreads > 0) {
+    return `${archivedThreads} archived`;
+  }
+  if (activeThreads === 0) {
+    return "No Super Agent threads yet";
+  }
+  return "Context meter inside each thread";
+}
+
 function TriageHealthBar({ inbox, onContextAction }: TriageHealthBarProps) {
   const [busy, setBusy] = useState(false);
   const queued = inbox.open.filter((ticket) => ticket.stage === "queued").length;
@@ -92,11 +102,7 @@ function TriageHealthBar({ inbox, onContextAction }: TriageHealthBarProps) {
       </div>
       {inbox.context === null ? (
         <span className="text-xs text-muted-foreground">
-          {archivedThreads > 0
-            ? `${archivedThreads} archived`
-            : activeThreads === 0
-              ? "No Super Agent threads yet"
-              : "Context meter inside each thread"}
+          {emptyContextSummary(archivedThreads, activeThreads)}
         </span>
       ) : (
         <ContextMeter context={inbox.context} busy={busy} onAction={handleAction} />

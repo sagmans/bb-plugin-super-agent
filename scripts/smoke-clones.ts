@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { CLONE_DEPTH, CLONES_DIRNAME, TICKET_ID_PREFIX } from "../src/constants.ts";
+import { TICKET_ID_PREFIX } from "../src/constants.ts";
+import { CLONE_DEPTH, CLONES_DIRNAME } from "../src/git-constants.ts";
 import { WorkerCloneError } from "../src/worker-clone-error.ts";
 import { gitWorkerClones } from "../src/worker-clones.ts";
 import {
@@ -37,6 +38,7 @@ import { runSteps, type Step } from "./smoke-support.ts";
 /** A shallow clone after one commit fetched from the remote and one of its own. */
 const COMMITS_AFTER_REBASE = CLONE_DEPTH + 2;
 const DEEPEN_BY = 1;
+const ERROR_PREVIEW_CHARS = 300;
 const TICKET_A = `${TICKET_ID_PREFIX}1`;
 const TICKET_B = `${TICKET_ID_PREFIX}2`;
 const TICKET_LEAK = `${TICKET_ID_PREFIX}3`;
@@ -232,7 +234,7 @@ async function largeCloneIsRemoved(): Promise<void> {
   run(path, "commit", "--quiet", "-m", "add many files");
   run(path, "push", "--quiet", "origin", `HEAD:${BRANCH}`);
   const retired = await retire(sandbox, TICKET_A);
-  assert.equal(retired.kind, "removed", JSON.stringify(retired).slice(0, 300));
+  assert.equal(retired.kind, "removed", JSON.stringify(retired).slice(0, ERROR_PREVIEW_CHARS));
 }
 
 /** A tag that only the clone has is work, like a commit on no remote branch. */

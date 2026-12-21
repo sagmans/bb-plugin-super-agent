@@ -3,6 +3,7 @@
  * settings section and card components so UI files export only components.
  */
 
+import type { PermissionMode } from "../src/permission-modes.ts";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSION_MODE,
   DEFAULT_ORCHESTRATOR_PROVIDER,
@@ -11,8 +12,7 @@ import {
   DEFAULT_WORKER_PERMISSION_MODE,
   DEFAULT_WORKER_PROVIDER,
   PERMISSION_MODES,
-} from "../src/constants.ts";
-import type { PermissionMode } from "../src/permission-modes.ts";
+} from "../src/settings-constants.ts";
 import { isThirdPartyAntigravityModel } from "../src/worker-profile.ts";
 
 interface ProfileKeySpec {

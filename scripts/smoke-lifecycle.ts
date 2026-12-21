@@ -19,8 +19,8 @@ import {
   WORKER_TOOLS,
   WORKSPACE_UNMANAGED,
 } from "../src/constants.ts";
+import { clonePath } from "./smoke-race-fakes.ts";
 import {
-  clonePath,
   disposeRaces,
   endTurn,
   GONE_STATUS,

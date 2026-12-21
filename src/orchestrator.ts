@@ -6,18 +6,8 @@
 
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { RetryPolicy } from "./backoff.ts";
-import { isThreadGone, reasonOf } from "./bb-errors.ts";
-import {
-  ARCHIVE_NOT_ACTIVE_TEXT,
-  ARCHIVE_THREAD_GONE_TEXT,
-  archiveRefusedText,
-  archiveRevertFailedText,
-  LEGACY_CONCEAL_CHECKED_LOG,
-  MAX_MESSAGE_LENGTH,
-  ORCHESTRATOR_BOOT_PROMPT,
-  ORCHESTRATOR_TITLE,
-  SESSION_VISIBILITY_HIDDEN,
-} from "./constants.ts";
+import { reasonOf } from "./bb-errors.ts";
+import { MAX_MESSAGE_LENGTH } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type NoticeMode, NoticeOutbox } from "./notice-outbox.ts";
 import {
@@ -26,19 +16,25 @@ import {
   OrchestratorContext,
   type OrchestratorContextView,
 } from "./orchestrator-context.ts";
-import { SpawnGate, spawnHiddenSession } from "./orchestrator-spawn.ts";
+import {
+  archiveOwnOrchestratorSession,
+  archiveSessionInBb,
+  concealLegacyOrchestratorSession,
+  findOrCreateSession,
+  type OrchestratorLifecycleDeps,
+  personalProjectIdOf,
+  spawnAndRegisterSession,
+  unarchiveSessionInBb,
+} from "./orchestrator-lifecycle.ts";
+import { SpawnGate } from "./orchestrator-spawn.ts";
 import type { PermissionMode } from "./permission-modes.ts";
-import { personalProjectOf } from "./personal-project.ts";
 import { type SessionAttachment, withoutKeyInLabels } from "./session-attachments.ts";
 import { deriveSessionTitle, type SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
-import { type Ticket, ticketLabel } from "./ticket-model.ts";
+import type { Ticket } from "./ticket-model.ts";
 import type { TicketStore } from "./tickets.ts";
 import { withoutKey } from "./untrusted.ts";
 import type { WorkerProfile } from "./worker-profile.ts";
-
-/** A thread as bb's SDK returns it; the SDK does not export this type by name. */
-type BbThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
 
 /** What the plugin entry decides for the orchestrator. */
 interface OrchestratorSettings {
@@ -152,8 +148,8 @@ class Orchestrator {
     }
     const prompt = withoutKey(trimmed, this.store.noticeKey);
     const title = deriveSessionTitle(prompt);
-    const projectId = await this.personalProjectId();
-    const session = await this.spawnAndRegister({
+    const projectId = await personalProjectIdOf(this.bb);
+    const session = await spawnAndRegisterSession(this.lifecycleDeps(), {
       projectId,
       title,
       prompt,
@@ -173,7 +169,7 @@ class Orchestrator {
    * Agent thread, spawning one hidden session only when none survives.
    */
   ensure(): Promise<string> {
-    this.ensuring ??= this.findOrCreate().finally(() => {
+    this.ensuring ??= findOrCreateSession(this.lifecycleDeps()).finally(() => {
       this.ensuring = null;
     });
     return this.ensuring;
@@ -181,28 +177,7 @@ class Orchestrator {
 
   /** Manually archives a Super Agent thread in bb first so transient errors keep notices intact. */
   async archiveSession(threadId: string): Promise<void> {
-    await this.archiveInBb(threadId);
-  }
-
-  /** `archiveSession`, and whether bb still had the thread; a gone thread loses its session instead. */
-  private async archiveInBb(threadId: string): Promise<"archived" | "gone"> {
-    if (this.store.session(threadId) === undefined) {
-      throw new SupervisorError("Super Agent thread not found.");
-    }
-    try {
-      await this.bb.sdk.threads.archive({ threadId });
-    } catch (cause) {
-      if (isThreadGone(cause)) {
-        await this.onDeleted(threadId);
-        return "gone";
-      }
-      throw new SupervisorError(`Could not archive Super Agent thread: ${reasonOf(cause)}`, {
-        cause,
-      });
-    }
-    await this.onArchived(threadId);
-    this.bb.log.info(withFields("super agent session archived", { threadId }));
-    return "archived";
+    await archiveSessionInBb(this.lifecycleDeps(), threadId);
   }
 
   /**
@@ -214,24 +189,8 @@ class Orchestrator {
    * no thread can archive another. The user's own archive (button,
    * shortcut, CLI) does not come through here and keeps its free choice.
    */
-  async archiveOwnSession(threadId: string): Promise<void> {
-    if (!this.store.isActiveSession(threadId)) {
-      throw new SupervisorError(ARCHIVE_NOT_ACTIVE_TEXT);
-    }
-    this.refuseArchiveWithOpenTickets(threadId, "before");
-    if ((await this.archiveInBb(threadId)) === "gone") {
-      throw new SupervisorError(ARCHIVE_THREAD_GONE_TEXT);
-    }
-    try {
-      // bb's archive takes time, and a ticket can open in it (a resume
-      // from the inbox, a dispatch in the same turn). One that opens
-      // later brings the thread back itself, through `reviveSession`.
-      this.refuseArchiveWithOpenTickets(threadId, "after");
-    } catch (refusal) {
-      await this.revertOwnArchive(threadId);
-      throw refusal;
-    }
-    this.bb.log.info(withFields("super agent session archived itself", { threadId }));
+  archiveOwnSession(threadId: string): Promise<void> {
+    return archiveOwnOrchestratorSession(this.lifecycleDeps(), threadId);
   }
 
   /**
@@ -259,23 +218,8 @@ class Orchestrator {
   }
 
   /** Restores an archived Super Agent thread in bb and returns it to the Active list. */
-  async unarchiveSession(threadId: string): Promise<void> {
-    if (this.store.session(threadId) === undefined) {
-      throw new SupervisorError("Super Agent thread not found.");
-    }
-    try {
-      await this.bb.sdk.threads.unarchive({ threadId });
-    } catch (cause) {
-      if (isThreadGone(cause)) {
-        await this.onDeleted(threadId);
-        throw new SupervisorError("That Super Agent thread was deleted.", { cause });
-      }
-      throw new SupervisorError(`Could not unarchive Super Agent thread: ${reasonOf(cause)}`, {
-        cause,
-      });
-    }
-    await this.onUnarchived(threadId);
-    this.bb.log.info(withFields("super agent session unarchived", { threadId }));
+  unarchiveSession(threadId: string): Promise<void> {
+    return unarchiveSessionInBb(this.lifecycleDeps(), threadId);
   }
 
   /**
@@ -285,34 +229,8 @@ class Orchestrator {
    * start hidden and unpinned, so only the legacy one can need it. Runs on
    * load; a failure is logged and retried on the next load.
    */
-  async concealLegacySession(): Promise<void> {
-    const threadId = this.store.legacySessionId();
-    if (threadId === null) {
-      return;
-    }
-    try {
-      const thread = await this.liveThreadOrDrop(threadId);
-      if (thread === null) {
-        return;
-      }
-      const wasVisible = thread.visibility !== SESSION_VISIBILITY_HIDDEN;
-      const wasPinned = thread.pinnedAt !== null;
-      if (wasPinned) {
-        await this.bb.sdk.threads.unpin({ threadId });
-      }
-      if (wasVisible) {
-        await this.bb.sdk.threads.update({ threadId, visibility: SESSION_VISIBILITY_HIDDEN });
-      }
-      // Logged even with nothing to change: one line per load is the record that the check ran.
-      this.bb.log.info(withFields(LEGACY_CONCEAL_CHECKED_LOG, { threadId, wasVisible, wasPinned }));
-    } catch (cause) {
-      this.bb.log.warn(
-        withFields("legacy super agent session conceal failed", {
-          threadId,
-          cause: reasonOf(cause),
-        }),
-      );
-    }
+  concealLegacySession(): Promise<void> {
+    return concealLegacyOrchestratorSession(this.lifecycleDeps());
   }
 
   /** Tracks when a Super Agent thread begins a turn and bumps its recency (auto-unarchiving on follow-up). */
@@ -405,157 +323,17 @@ class Orchestrator {
     return targetId;
   }
 
-  /**
-   * Takes back a self-archive that a newly opened ticket made wrong. When
-   * bb refuses, the thread stays archived with an open ticket, the one
-   * state the safety rule exists to prevent; nothing here can repair it,
-   * so the failure names that state for the log and for the user.
-   */
-  private async revertOwnArchive(threadId: string): Promise<void> {
-    try {
-      await this.unarchiveSession(threadId);
-    } catch (cause) {
-      const open = this.store.openTicketsOwnedBy(threadId);
-      this.bb.log.error(
-        withFields("super agent self-archive not reverted", {
-          threadId,
-          open: open.map((ticket) => ticket.id).join(","),
-          cause: reasonOf(cause),
-        }),
-      );
-      throw new SupervisorError(
-        archiveRevertFailedText(open.map(ticketLabel).join(", "), reasonOf(cause)),
-        { cause },
-      );
-    }
-  }
-
-  /** The safety check of `archiveOwnSession`; `phase` tells the two checks apart in the log. */
-  private refuseArchiveWithOpenTickets(threadId: string, phase: "before" | "after"): void {
-    const open = this.store.openTicketsOwnedBy(threadId);
-    if (open.length === 0) {
-      return;
-    }
-    this.bb.log.warn(
-      withFields("super agent self-archive refused: open tickets", {
-        threadId,
-        phase,
-        open: open.map((ticket) => ticket.id).join(","),
-      }),
-    );
-    throw new SupervisorError(archiveRefusedText(open.map(ticketLabel).join(", ")));
-  }
-
-  private async personalProjectId(): Promise<string> {
-    const projects = await this.bb.sdk.projects.list({ includePersonal: true });
-    const personal = personalProjectOf(projects);
-    if (personal === undefined) {
-      throw new SupervisorError("bb has no personal project to hold the Super Agent thread.");
-    }
-    return personal;
-  }
-
-  /** Walks surviving active sessions before spawning a fallback hidden orchestrator thread. */
-  private async findOrCreate(): Promise<string> {
-    const visited = new Set<string>();
-    let candidate = this.store.orchestratorThreadId;
-    while (candidate !== null && !visited.has(candidate)) {
-      visited.add(candidate);
-      // biome-ignore lint/performance/noAwaitInLoops: probe active candidates sequentially so a live session returns immediately.
-      if (await this.syncLiveCandidate(candidate)) {
-        return candidate;
-      }
-      candidate = this.store.orchestratorThreadId;
-    }
-    const projectId = await this.personalProjectId();
-    const session = await this.spawnAndRegister({
-      projectId,
-      title: ORCHESTRATOR_TITLE,
-      prompt: ORCHESTRATOR_BOOT_PROMPT,
-      attachments: [],
-    });
-    this.bb.log.info(withFields("orchestrator created", { threadId: session.threadId }));
-    return session.threadId;
-  }
-
-  /** Verifies one stored active session against bb, reconciling archived or deleted drift. */
-  private async syncLiveCandidate(threadId: string): Promise<boolean> {
-    try {
-      const thread = await this.liveThreadOrDrop(threadId);
-      if (thread === null) {
-        return false;
-      }
-      if (thread.archivedAt === null) {
-        return true;
-      }
-      await this.onArchived(threadId);
-      return false;
-    } catch (cause) {
-      // A refusal lets the caller retry; a failed lookup or reconcile write never orphans history.
-      throw new SupervisorError("Could not look up the Super Agent thread. Try again.", { cause });
-    }
-  }
-
-  /**
-   * Reads a stored session's bb thread, dropping the session when bb deleted
-   * it or no longer has it. Returns null in that case. Other failures throw so
-   * a transient error never orphans history.
-   */
-  private async liveThreadOrDrop(threadId: string): Promise<BbThread | null> {
-    try {
-      const thread = await this.bb.sdk.threads.get({ threadId });
-      if (thread.deletedAt === null) {
-        return thread;
-      }
-    } catch (cause) {
-      if (!isThreadGone(cause)) {
-        throw cause;
-      }
-      this.bb.log.warn(withFields("super agent thread is gone; dropping it", { threadId }));
-    }
-    await this.onDeleted(threadId);
-    return null;
-  }
-
-  /**
-   * Spawns a hidden Super Agent thread under a fresh per-spawn nonce, keeps
-   * the lease alive across registration so first-turn tool calls never race,
-   * and refuses to register any thread revoked while starting.
-   */
-  private async spawnAndRegister(args: {
-    projectId: string;
-    title: string;
-    prompt: string;
-    attachments: readonly SessionAttachment[];
-  }): Promise<SuperAgentSession> {
-    const nonce = this.spawnGate.begin();
-    let resolvedThreadId: string | undefined;
-    try {
-      const threadId = await spawnHiddenSession({
-        bb: this.bb,
-        projectId: args.projectId,
-        title: args.title,
-        prompt: args.prompt,
-        attachments: args.attachments,
-        spawnNonce: nonce,
-        ceiling: this.permissionCeiling(),
-        profile: this.profile(),
-      });
-      resolvedThreadId = threadId;
-      const revoked = () => this.spawnGate.isRevoked(nonce, threadId);
-      const session = await this.store.registerSession({ threadId, title: args.title }, revoked);
-      if (session === undefined) {
-        throw new SupervisorError("Super Agent thread was deleted while starting.");
-      }
-      // Re-check after KV persistence in case `thread.deleted` arrived mid-write.
-      if (revoked()) {
-        await this.store.removeSession(threadId);
-        throw new SupervisorError("Super Agent thread was deleted while starting.");
-      }
-      return session;
-    } finally {
-      this.spawnGate.finish(nonce, resolvedThreadId);
-    }
+  private lifecycleDeps(): OrchestratorLifecycleDeps {
+    return {
+      bb: this.bb,
+      store: this.store,
+      spawnGate: this.spawnGate,
+      permissionCeiling: this.permissionCeiling,
+      profile: this.profile,
+      onArchived: (threadId) => this.onArchived(threadId),
+      onUnarchived: (threadId) => this.onUnarchived(threadId),
+      onDeleted: (threadId) => this.onDeleted(threadId),
+    };
   }
 }
 

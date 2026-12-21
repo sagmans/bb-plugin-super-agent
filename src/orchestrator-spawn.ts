@@ -13,15 +13,11 @@
 import { randomBytes } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { isRequestRefused, reasonOf } from "./bb-errors.ts";
-import {
-  ORCHESTRATOR_MODE_SETTING_LABEL,
-  ROLE_ORCHESTRATOR,
-  SESSION_VISIBILITY_HIDDEN,
-  SPAWN_NONCE_BYTES,
-} from "./constants.ts";
+import { ROLE_ORCHESTRATOR, SESSION_VISIBILITY_HIDDEN, SPAWN_NONCE_BYTES } from "./constants.ts";
 import { withFields } from "./log.ts";
 import { type PermissionMode, startWithin } from "./permission-modes.ts";
 import { openingMessage, type SessionAttachment } from "./session-attachments.ts";
+import { ORCHESTRATOR_MODE_SETTING_LABEL } from "./settings-constants.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 import { describeProfile, type WorkerProfile } from "./worker-profile.ts";
 

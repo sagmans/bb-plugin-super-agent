@@ -5,8 +5,9 @@
  * accepted ticket closes only once the worker finished its issues.
  */
 
-import { LINEAR_FINISHED_STATE_TYPES } from "./constants.ts";
-import type { CreateLinearIssueInput, LinearBridge } from "./linear-bridge.ts";
+import type { LinearBridge } from "./linear-bridge.ts";
+import type { CreateLinearIssueInput } from "./linear-cli.ts";
+import { LINEAR_FINISHED_STATE_TYPES } from "./linear-constants.ts";
 import { normalizeIssues, type Ticket, type UnfinishedIssue } from "./ticket-model.ts";
 import { isOpen } from "./ticket-transitions.ts";
 

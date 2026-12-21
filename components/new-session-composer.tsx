@@ -25,7 +25,7 @@ import { useAttachmentIntake } from "@/lib/attachment-intake.ts";
 import { useAttachmentUploads } from "@/lib/attachment-uploads.ts";
 import { isSendShortcut, sendShortcutLabel } from "@/lib/composer-keys.ts";
 import { sessionSubPath } from "@/lib/session-routes.ts";
-import { useTicketActions } from "@/lib/tickets.ts";
+import { useTicketActions } from "@/lib/ticket-actions.ts";
 import { INBOX_PANEL_PATH, MAX_MESSAGE_LENGTH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
 
 const COMPOSER_TEXTAREA_ID = "super-agent-new-session-prompt";
@@ -139,32 +139,29 @@ function useSendShortcut(formRef: RefObject<HTMLFormElement | null>, canSend: bo
   return { onCompositionEnd, onKeyDown };
 }
 
-function NewSessionComposer() {
+function useNewSessionForm() {
   const navigate = useBbNavigate();
   const { createSession } = useTicketActions();
-  const actionError = useActionError();
   const [prompt, setPrompt] = useState("");
   const [voiceActive, setVoiceActive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const attachments = useAttachmentUploads();
-  const intake = useAttachmentIntake(attachments.addFiles, submitting);
+  const intake = useAttachmentIntake(formRef, attachments.addFiles, submitting);
 
   const canSubmit =
     !(submitting || voiceActive || attachments.uploading || attachments.failed) &&
     prompt.trim() !== "";
-
   const sendKeys = useSendShortcut(formRef, canSubmit && !voiceActive);
 
   const handleSubmit = useCallback(
     async (event: FormSubmitEvent) => {
       event.preventDefault();
-      const text = prompt.trim();
       if (!canSubmit) {
         return;
       }
       setSubmitting(true);
-      const created = await createSession(text, attachments.ready);
+      const created = await createSession(prompt.trim(), attachments.ready);
       setSubmitting(false);
       if (created === null) {
         return;
@@ -179,19 +176,35 @@ function NewSessionComposer() {
     [prompt, canSubmit, createSession, attachments, navigate],
   );
 
+  return {
+    formRef,
+    prompt,
+    setPrompt,
+    voiceActive,
+    setVoiceActive,
+    submitting,
+    canSubmit,
+    attachments,
+    intake,
+    sendKeys,
+    handleSubmit,
+  };
+}
+
+function NewSessionComposer() {
+  const actionError = useActionError();
+  const form = useNewSessionForm();
+
   return (
     <div className="flex h-full flex-col justify-center overflow-y-auto p-4 md:p-6">
       <div className="flex w-full flex-col gap-4">
         <ComposerIntro actionError={actionError} />
 
         <form
-          ref={formRef}
-          onSubmit={handleSubmit}
-          onDragOver={intake.onDragOver}
-          onDragLeave={intake.onDragLeave}
-          onDrop={intake.onDrop}
+          ref={form.formRef}
+          onSubmit={form.handleSubmit}
           className={`flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-sm focus-within:ring-1 focus-within:ring-ring ${
-            intake.dragging ? "border-ring border-dashed" : "border-border"
+            form.intake.dragging ? "border-ring border-dashed" : "border-border"
           }`}
         >
           <label htmlFor={COMPOSER_TEXTAREA_ID} className="sr-only">
@@ -200,30 +213,30 @@ function NewSessionComposer() {
           <VoiceInputTextarea
             id={COMPOSER_TEXTAREA_ID}
             autoFocus={true}
-            value={prompt}
-            onValueChange={setPrompt}
-            onVoiceInputActiveChange={setVoiceActive}
-            onCompositionEnd={sendKeys.onCompositionEnd}
-            onKeyDown={sendKeys.onKeyDown}
-            onPaste={intake.onPaste}
+            value={form.prompt}
+            onValueChange={form.setPrompt}
+            onVoiceInputActiveChange={form.setVoiceActive}
+            onCompositionEnd={form.sendKeys.onCompositionEnd}
+            onKeyDown={form.sendKeys.onKeyDown}
+            onPaste={form.intake.onPaste}
             rows={COMPOSER_ROWS}
             maxLength={MAX_MESSAGE_LENGTH}
-            disabled={submitting}
+            disabled={form.submitting}
             aria-describedby={COMPOSER_HINT_ID}
             placeholder="Describe the task you want Super Agent to route…"
             className="min-h-24 w-full resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
           />
           <AttachmentList
-            uploads={attachments.uploads}
-            limitError={attachments.limitError}
-            disabled={submitting}
-            onRemove={attachments.remove}
+            uploads={form.attachments.uploads}
+            limitError={form.attachments.limitError}
+            disabled={form.submitting}
+            onRemove={form.attachments.remove}
           />
           <ComposerFooter
-            hint={footerHint(voiceActive, attachments.uploading, attachments.failed)}
-            submitting={submitting}
-            canSubmit={canSubmit}
-            onFiles={attachments.addFiles}
+            hint={footerHint(form.voiceActive, form.attachments.uploading, form.attachments.failed)}
+            submitting={form.submitting}
+            canSubmit={form.canSubmit}
+            onFiles={form.attachments.addFiles}
           />
         </form>
       </div>

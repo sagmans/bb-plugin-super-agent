@@ -83,15 +83,15 @@ function sessionInput(prompt: string, attachments: readonly SessionAttachment[])
   for (const attachment of attachments) {
     if (attachment.type === "localImage") {
       parts.push({ type: "localImage", path: attachment.path });
-      continue;
+    } else {
+      parts.push({
+        type: "localFile",
+        path: attachment.path,
+        name: attachment.name,
+        sizeBytes: attachment.sizeBytes,
+        ...(attachment.mimeType === undefined ? {} : { mimeType: attachment.mimeType }),
+      });
     }
-    parts.push({
-      type: "localFile",
-      path: attachment.path,
-      name: attachment.name,
-      sizeBytes: attachment.sizeBytes,
-      ...(attachment.mimeType === undefined ? {} : { mimeType: attachment.mimeType }),
-    });
   }
   return parts;
 }
