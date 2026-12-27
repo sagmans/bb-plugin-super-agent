@@ -141,7 +141,7 @@ function resolveDispatchProject(
   newProjectName: string | undefined,
 ): Promise<ResolvedProject> {
   if (projectId !== undefined && newProjectName === undefined) {
-    return resolveExistingProject(bb.sdk, projectId);
+    return resolveExistingProject(bb.sdk, newProjectSettings().chatProjectId, projectId);
   }
   if (newProjectName !== undefined && projectId === undefined) {
     return createOrReuseNewProject(bb.sdk, newProjectName, newProjectSettings());

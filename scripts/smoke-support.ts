@@ -77,6 +77,7 @@ interface SpawnEnvironment {
 
 /** A thread start as the fake hosts record it: the fields that the smoke steps read back. */
 interface SpawnArgs extends SpawnRole, SpawnProfile {
+  projectId?: string;
   environment?: SpawnEnvironment;
   visibility?: string;
   title?: string;

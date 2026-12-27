@@ -260,23 +260,24 @@ in a worker can change your own checkout.
 
 ## Settings
 
-| Setting                           | Default                  | Purpose                                                                                      |
-| --------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------- |
-| `maxConcurrentWorkers`            | `8`                      | Workers that run at the same time (1–32). Extra tickets wait in a queue.                     |
-| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                              |
-| `workerProvider`                  | `claude-code`            | Explicit bb provider of a new worker (required; never inherits bb's project default).        |
-| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: the provider's default model.                                  |
-| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: the provider's default.                             |
-| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                                    |
-| `orchestratorProvider`            | `claude-code`            | Explicit bb provider for a new Super Agent chat. Empty legacy installs fall back to workers. |
-| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.                    |
-| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: the provider's default.         |
-| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                             |
-| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.                |
-| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                               |
-| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                            |
-| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.                     |
-| `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking.            |
+| Setting                           | Default                  | Purpose                                                                                                                                                                                        |
+| --------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxConcurrentWorkers`            | `8`                      | Workers that run at the same time (1–32). Extra tickets wait in a queue.                                                                                                                       |
+| `workerPermissionMode`            | `auto`                   | Most access of a new worker: `accept-edits`, `auto`, or `full`.                                                                                                                                |
+| `workerProvider`                  | `claude-code`            | Explicit bb provider of a new worker (required; never inherits bb's project default).                                                                                                          |
+| `workerModel`                     | `claude-opus-5-5`        | Model of a new worker. Empty: the provider's default model.                                                                                                                                    |
+| `workerReasoningEffort`           | `medium`                 | Reasoning effort of a new worker. Empty: the provider's default.                                                                                                                               |
+| `orchestratorPermissionMode`      | `accept-edits`           | Most access of a new Super Agent chat. Same three values.                                                                                                                                      |
+| `orchestratorProvider`            | `claude-code`            | Explicit bb provider for a new Super Agent chat. Empty legacy installs fall back to workers.                                                                                                   |
+| `orchestratorModel`               | empty                    | Optional model for a new Super Agent chat. Pick a fast model for routing.                                                                                                                      |
+| `orchestratorReasoningEffort`     | empty                    | Optional reasoning effort for a new Super Agent chat. Empty: the provider's default.                                                                                                           |
+| `orchestratorNoticeMode`          | `batched`                | Worker notices to chat: `batched`, `inbox-only`, or `immediate`.                                                                                                                               |
+| `orchestratorContextPolicy`       | `compact`                | Idle router hygiene when context passes threshold: `compact`, `clear`, `off`.                                                                                                                  |
+| `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                                                                                                                                 |
+| `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                                                                                                                              |
+| `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.                                                                                                                       |
+| `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking.                                                                                                              |
+| `orchestratorProjectId`           | empty                    | Project new Super Agent chats start in. The provider's own files in its folder (Claude Code: `CLAUDE.md`, `.claude/settings.json`) then apply to these chats. Empty or gone: personal project. |
 
 ```sh
 bb plugin config super-agent set maxConcurrentWorkers 5

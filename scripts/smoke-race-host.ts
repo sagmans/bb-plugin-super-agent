@@ -221,6 +221,7 @@ export {
   PROJECT_HOST_ID,
   PROJECT_ID,
   PROJECT_NAME,
+  PROJECT_PATH,
   type Race,
   type RaceSpawned as Spawned,
   REPLACEMENT_ORCHESTRATOR_ID,

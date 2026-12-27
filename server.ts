@@ -182,6 +182,7 @@ async function startPlugin(bb: BbPluginApi, options: PluginOptions = {}) {
     noticeCoalesceMs: options.noticeCoalesceMs ?? NOTICE_COALESCE_MS,
     noticeMode: readers.noticeMode,
     permissionCeiling: readers.orchestratorPermissionMode,
+    projectId: readers.orchestratorProjectId,
     profile: readers.orchestratorProfile,
     contextPolicy: readers.contextPolicy,
     contextResetPercent: readers.contextResetPercent,

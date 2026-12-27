@@ -12,11 +12,14 @@ import {
   NOTICE_TAG_LABEL,
   ORCHESTRATOR_BOOT_PROMPT,
   SESSION_VISIBILITY_HIDDEN,
+  TOOL_PROJECTS,
 } from "../src/constants.ts";
 import type { InboxState } from "../src/rpc.ts";
 import {
   disposeRaces,
   ORCHESTRATOR_ID,
+  PROJECT_ID,
+  PROJECT_PATH,
   type Race,
   REPLACEMENT_ORCHESTRATOR_ID,
   SPARE_SLOTS,
@@ -29,6 +32,8 @@ const ROUTER_PROVIDER = "router-provider";
 const ROUTER_MODEL = "router-model";
 const ROUTER_EFFORT = "low";
 const EXPECTED_TWO_SESSIONS = 2;
+const CHAT_PROJECT_ID = "proj_router";
+const CHAT_PROJECT_REFUSED = /project that holds Super Agent chats/u;
 
 async function createSessionSpawnsHiddenUnpinnedWithPrompt(): Promise<void> {
   const race = await startRace({
@@ -57,6 +62,45 @@ async function createSessionSpawnsHiddenUnpinnedWithPrompt(): Promise<void> {
   const inbox = (await race.harness.callRpc("inbox_state", null)) as InboxState;
   assert.equal(inbox.sessions.length, EXPECTED_TWO_SESSIONS);
   assert.ok(inbox.sessions.some((session) => session.threadId === created.threadId));
+}
+
+async function chatStartsInTheConfiguredProject(): Promise<void> {
+  const projectWith = async (orchestratorProjectId: string) => {
+    const race = await startRace({
+      maxWorkers: SPARE_SLOTS,
+      settings: { orchestratorProjectId },
+      extraProjects: [{ id: CHAT_PROJECT_ID, name: "Router", path: "/tmp/router" }],
+    });
+    await race.harness.callRpc("session_create", { prompt: "Hello" });
+    return race.orchestratorSpawns().at(-1)?.projectId;
+  };
+  const personal = await projectWith("");
+  assert.notEqual(personal, CHAT_PROJECT_ID);
+  assert.equal(await projectWith(CHAT_PROJECT_ID), CHAT_PROJECT_ID);
+  assert.equal(await projectWith("proj_deleted"), personal);
+}
+
+async function workersStayOutOfTheChatProject(): Promise<void> {
+  const outcomeWith = async (orchestratorProjectId: string) => {
+    const race = await startRace({
+      maxWorkers: SPARE_SLOTS,
+      settings: { orchestratorProjectId },
+      extraProjects: [{ id: CHAT_PROJECT_ID, name: "Router", path: PROJECT_PATH }],
+    });
+    const listed = String(
+      await race.harness.callAgentTool(TOOL_PROJECTS, {}, { threadId: ORCHESTRATOR_ID }),
+    );
+    const reply = await race.dispatch("Edit the router").then(JSON.stringify, String);
+    return { listed, reply, workers: race.workerSpawns().length };
+  };
+  for (const chatProject of [PROJECT_ID, CHAT_PROJECT_ID]) {
+    // biome-ignore lint/performance/noAwaitInLoops: independent hosts, read one by one for a readable failure.
+    const { listed, reply, workers } = await outcomeWith(chatProject);
+    assert.match(reply, CHAT_PROJECT_REFUSED);
+    assert.equal(workers, 0);
+    assert.ok(!(listed.includes(PROJECT_ID) || listed.includes(CHAT_PROJECT_ID)));
+  }
+  assert.doesNotMatch((await outcomeWith("")).reply, CHAT_PROJECT_REFUSED);
 }
 
 /** An uploaded image and an uploaded text file, as the composer sends them. */
@@ -180,6 +224,11 @@ const STEPS: readonly Step[] = [
     "session_create spawns hidden unpinned thread directly with user prompt and profile",
     createSessionSpawnsHiddenUnpinnedWithPrompt,
   ],
+  [
+    "a chat starts in the configured project, or in the personal one",
+    chatStartsInTheConfiguredProject,
+  ],
+  ["no worker runs in the project that holds the chats", workersStayOutOfTheChatProject],
   ["session_create sends attached files as structured input", createSessionSendsAttachmentsAsInput],
   [
     "session_create refuses unsafe attachment paths, names and counts",

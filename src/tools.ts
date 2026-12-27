@@ -57,7 +57,12 @@ interface ToolContext extends ToolSettings {
   supervisor: Supervisor;
 }
 
-function registerProjectsTool({ bb, store, orchestrator }: ToolContext): PluginAgentToolSelection {
+function registerProjectsTool({
+  bb,
+  store,
+  orchestrator,
+  newProjectSettings,
+}: ToolContext): PluginAgentToolSelection {
   return registerOrchestratorTool(bb, orchestrator, {
     name: TOOL_PROJECTS,
     description:
@@ -68,7 +73,7 @@ function registerProjectsTool({ bb, store, orchestrator }: ToolContext): PluginA
       limit: z.number().int().min(1).max(MAX_PROJECTS_LISTED).optional(),
     }),
     async run({ query, limit }) {
-      const { projects, total } = await listProjects(bb.sdk, {
+      const { projects, total } = await listProjects(bb.sdk, newProjectSettings().chatProjectId, {
         query,
         limit: limit ?? DEFAULT_PROJECTS_LISTED,
       });

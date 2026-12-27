@@ -18,7 +18,7 @@ import {
 import { withFields } from "./log.ts";
 import { type SpawnGate, spawnHiddenSession } from "./orchestrator-spawn.ts";
 import type { PermissionMode } from "./permission-modes.ts";
-import { personalProjectOf } from "./personal-project.ts";
+import { chatProjectOf } from "./personal-project.ts";
 import type { SessionAttachment } from "./session-attachments.ts";
 import type { SuperAgentSession } from "./session-model.ts";
 import { SupervisorError } from "./supervisor-error.ts";
@@ -35,18 +35,20 @@ interface OrchestratorLifecycleDeps {
   spawnGate: SpawnGate;
   permissionCeiling: () => PermissionMode;
   profile: () => WorkerProfile;
+  /** Project new chats start in; empty for the personal one. */
+  projectId: () => string;
   onArchived: (threadId: string) => Promise<void>;
   onUnarchived: (threadId: string) => Promise<void>;
   onDeleted: (threadId: string) => Promise<void>;
 }
 
-async function personalProjectIdOf(bb: BbPluginApi): Promise<string> {
-  const projects = await bb.sdk.projects.list({ includePersonal: true });
-  const personal = personalProjectOf(projects);
-  if (personal === undefined) {
+async function chatProjectIdOf(deps: OrchestratorLifecycleDeps): Promise<string> {
+  const projects = await deps.bb.sdk.projects.list({ includePersonal: true });
+  const projectId = chatProjectOf(projects, deps.projectId());
+  if (projectId === undefined) {
     throw new SupervisorError("bb has no personal project to hold the Super Agent thread.");
   }
-  return personal;
+  return projectId;
 }
 
 /**
@@ -149,7 +151,7 @@ async function findOrCreateSession(deps: OrchestratorLifecycleDeps): Promise<str
     }
     candidate = deps.store.orchestratorThreadId;
   }
-  const projectId = await personalProjectIdOf(deps.bb);
+  const projectId = await chatProjectIdOf(deps);
   const session = await spawnAndRegisterSession(deps, {
     projectId,
     title: ORCHESTRATOR_TITLE,
@@ -298,10 +300,10 @@ async function concealLegacyOrchestratorSession(deps: OrchestratorLifecycleDeps)
 export {
   archiveOwnOrchestratorSession,
   archiveSessionInBb,
+  chatProjectIdOf,
   concealLegacyOrchestratorSession,
   findOrCreateSession,
   type OrchestratorLifecycleDeps,
-  personalProjectIdOf,
   spawnAndRegisterSession,
   unarchiveSessionInBb,
 };

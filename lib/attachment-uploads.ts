@@ -1,17 +1,17 @@
 /**
  * Upload state for files attached in the new Super Agent thread composer.
  *
- * Files go to bb's personal project, because every Super Agent thread lives
- * there and bb resolves an attachment path against the thread's project. The
- * composer sends only the finished uploads' metadata to `session_create`;
+ * Files go to the project that new Super Agent threads start in, because bb
+ * resolves an attachment path against the thread's project. The composer
+ * sends only the finished uploads' metadata to `session_create`;
  * the server checks it again (see `src/session-attachments.ts`).
  */
 
-import { useSdk } from "@get-bb/plugin-sdk/app";
+import { useSdk, useSettings } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useMemo, useRef, useState } from "react";
 import { MAX_SESSION_ATTACHMENTS } from "../src/constants.ts";
-import { personalProjectOf } from "../src/personal-project.ts";
+import { chatProjectOf } from "../src/personal-project.ts";
 import type { SessionAttachment } from "../src/session-attachments.ts";
 import { messageOf } from "./action-errors.ts";
 
@@ -45,13 +45,13 @@ class AttachmentUploadError extends Error {
 
 type BrowserSdk = ReturnType<typeof useSdk>;
 
-async function personalProjectId(sdk: BrowserSdk): Promise<string> {
+async function chatProjectId(sdk: BrowserSdk, configuredId: string): Promise<string> {
   const projects = await sdk.projects.list({ includePersonal: true });
-  const personal = personalProjectOf(projects);
-  if (personal === undefined) {
+  const projectId = chatProjectOf(projects, configuredId);
+  if (projectId === undefined) {
     throw new AttachmentUploadError("bb has no personal project to hold Super Agent attachments.");
   }
-  return personal;
+  return projectId;
 }
 
 /** Keeps only the fields `session_create` accepts; the destination project is the source. */
@@ -67,11 +67,12 @@ function toSessionAttachment(
   };
 }
 
-function resolvePersonalProjectId(
+function resolveChatProjectId(
   sdk: BrowserSdk,
+  configuredId: string,
   projectIdRef: { current: Promise<string> | null },
 ): Promise<string> {
-  projectIdRef.current ??= personalProjectId(sdk).catch((cause: unknown) => {
+  projectIdRef.current ??= chatProjectId(sdk, configuredId).catch((cause: unknown) => {
     projectIdRef.current = null;
     throw cause;
   });
@@ -80,12 +81,12 @@ function resolvePersonalProjectId(
 
 async function uploadAttachmentFile(
   sdk: BrowserSdk,
-  projectIdRef: { current: Promise<string> | null },
+  projectIdOf: () => Promise<string>,
   id: string,
   file: File,
 ): Promise<AttachmentUpload> {
   try {
-    const projectId = await resolvePersonalProjectId(sdk, projectIdRef);
+    const projectId = await projectIdOf();
     const uploaded = await sdk.projects.attachments.upload({
       projectId,
       clientFile: file,
@@ -158,6 +159,8 @@ function useUploadCollection() {
 
 function useAttachmentUploads(): AttachmentUploads {
   const sdk = useSdk();
+  const stored = useSettings().values?.["orchestratorProjectId"];
+  const configuredId = typeof stored === "string" ? stored.trim() : "";
   const projectIdRef = useRef<Promise<string> | null>(null);
   const nextIdRef = useRef(0);
   const state = useUploadCollection();
@@ -177,11 +180,12 @@ function useAttachmentUploads(): AttachmentUploads {
         ...state.uploadsRef.current,
         ...added.map(({ id, file }) => ({ id, name: file.name, status: "uploading" as const })),
       ]);
+      const projectIdOf = () => resolveChatProjectId(sdk, configuredId, projectIdRef);
       for (const { id, file } of added) {
-        uploadAttachmentFile(sdk, projectIdRef, id, file).then(state.settle);
+        uploadAttachmentFile(sdk, projectIdOf, id, file).then(state.settle);
       }
     },
-    [sdk, state],
+    [sdk, configuredId, state],
   );
   const ready = useMemo(
     () => state.uploads.flatMap((item) => (item.status === "ready" ? [item.attachment] : [])),

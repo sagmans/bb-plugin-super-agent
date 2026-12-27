@@ -165,6 +165,13 @@ function defineSettings(bb: BbPluginApi) {
         "bb host id to register new projects on. It must be the bb server's own machine. Empty means bb finds the server's machine itself.",
       default: "",
     },
+    orchestratorProjectId: {
+      type: "string",
+      label: "Project of new Super Agent chats",
+      description:
+        "Id of the bb project that new Super Agent chats start in. The provider's own files in its folder (for Claude Code: CLAUDE.md and .claude/settings.json) then apply to these chats, for example to start with fewer tools. Empty, or a project that is gone: the personal project.",
+      default: "",
+    },
     linearTracking: {
       type: "boolean",
       label: "Track tickets in Linear",
@@ -242,6 +249,7 @@ function settingReaders(stored: () => StoredSettings) {
         reasoningLevel: stored().workerReasoningEffort,
       }),
     orchestratorPermissionMode: () => orchestratorModeOf(stored().orchestratorPermissionMode),
+    orchestratorProjectId: () => stored().orchestratorProjectId.trim(),
     /** Throws for a stored value that cannot be used; see `orchestratorProfileOf`. */
     orchestratorProfile: () =>
       orchestratorProfileOf(
@@ -260,6 +268,7 @@ function settingReaders(stored: () => StoredSettings) {
       newProjectSettings: () => ({
         root: stored().newProjectRoot,
         hostId: stored().newProjectHostId,
+        chatProjectId: stored().orchestratorProjectId.trim(),
       }),
       // Only a stored `true` turns the tracking on; a damaged value leaves it off.
       linearTracking: () => stored().linearTracking === true,

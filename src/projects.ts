@@ -22,6 +22,7 @@ import {
   MAX_PROJECTS_LISTED,
   PROJECT_NAME_PATTERN,
 } from "./constants.ts";
+import { holdsChats } from "./personal-project.ts";
 import { SupervisorError } from "./supervisor-error.ts";
 
 /**
@@ -58,6 +59,8 @@ interface NewProjectSettings {
   root: string;
   /** Host to register new projects on; empty means probe for the server's own machine. */
   hostId: string;
+  /** Project that holds Super Agent chats; empty for the personal one. */
+  chatProjectId: string;
 }
 
 type Project = Awaited<ReturnType<Sdk["projects"]["get"]>>;
@@ -99,13 +102,21 @@ function matchesQuery(project: ProjectSummary, needle: string): boolean {
   );
 }
 
-/** Ordinary projects only: the personal project is where the orchestrator lives, not a work target. */
+function refuseChatProject(): never {
+  throw new ProjectResolutionError(
+    "Workers cannot run in the project that holds Super Agent chats. Pick another project or a new project name.",
+  );
+}
+
+/** Work targets only: neither the personal project nor the one that holds Super Agent chats. */
 async function listProjects(
   sdk: Sdk,
+  chatProjectId: string,
   { query, limit = DEFAULT_PROJECTS_LISTED }: ListProjectsOptions = {},
 ): Promise<ProjectListResult> {
-  const all = (await sdk.projects.list())
-    .filter((project) => project.kind === "standard")
+  const listed = await sdk.projects.list();
+  const all = listed
+    .filter((project) => project.kind === "standard" && !holdsChats(project, listed, chatProjectId))
     .map((project) => ({
       id: project.id,
       name: project.name ?? "",
@@ -118,7 +129,11 @@ async function listProjects(
   return { projects: filtered.slice(0, cap), total: filtered.length };
 }
 
-async function resolveExistingProject(sdk: Sdk, projectId: string): Promise<ResolvedProject> {
+async function resolveExistingProject(
+  sdk: Sdk,
+  chatProjectId: string,
+  projectId: string,
+): Promise<ResolvedProject> {
   let project: Project;
   try {
     project = await sdk.projects.get({ projectId });
@@ -132,6 +147,9 @@ async function resolveExistingProject(sdk: Sdk, projectId: string): Promise<Reso
     throw new ProjectResolutionError(
       "Workers cannot run in the personal project. Pick a standard project or a new project name.",
     );
+  }
+  if (holdsChats(project, await sdk.projects.list(), chatProjectId)) {
+    refuseChatProject();
   }
   return toResolved(project, false);
 }
@@ -157,10 +175,14 @@ async function createOrReuseNewProject(
 
   // A project already registered at this path is reused, so a repeated
   // dispatch for the same new project does not create duplicates.
-  const existing = (await sdk.projects.list()).find((candidate) =>
+  const listed = await sdk.projects.list();
+  const existing = listed.find((candidate) =>
     candidate.sources.some((source) => source.path === path),
   );
   if (existing !== undefined) {
+    if (holdsChats(existing, listed, settings.chatProjectId)) {
+      refuseChatProject();
+    }
     return toResolved(existing, false);
   }
 

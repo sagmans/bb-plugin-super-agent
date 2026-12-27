@@ -19,10 +19,10 @@ import {
 import {
   archiveOwnOrchestratorSession,
   archiveSessionInBb,
+  chatProjectIdOf,
   concealLegacyOrchestratorSession,
   findOrCreateSession,
   type OrchestratorLifecycleDeps,
-  personalProjectIdOf,
   spawnAndRegisterSession,
   unarchiveSessionInBb,
 } from "./orchestrator-lifecycle.ts";
@@ -46,6 +46,7 @@ interface OrchestratorSettings {
   noticeMode: () => NoticeMode;
   /** Maximum permission mode a new Super Agent thread may start with; read per spawn. */
   permissionCeiling: () => PermissionMode;
+  projectId: () => string;
   /** Validated execution profile carrying an explicit provider for new Super Agent threads. */
   profile: () => WorkerProfile;
   /** Automatic idle context maintenance settings. */
@@ -58,6 +59,7 @@ class Orchestrator {
   private readonly bb: BbPluginApi;
   private readonly store: TicketStore;
   private readonly permissionCeiling: () => PermissionMode;
+  private readonly projectId: () => string;
   private readonly profile: () => WorkerProfile;
   private readonly noticeMode: () => NoticeMode;
   private readonly outbox: NoticeOutbox;
@@ -71,6 +73,7 @@ class Orchestrator {
     this.bb = bb;
     this.store = store;
     this.permissionCeiling = settings.permissionCeiling;
+    this.projectId = settings.projectId;
     this.profile = settings.profile;
     this.noticeMode = settings.noticeMode;
     this.outbox = new NoticeOutbox(bb, store, {
@@ -148,7 +151,7 @@ class Orchestrator {
     }
     const prompt = withoutKey(trimmed, this.store.noticeKey);
     const title = deriveSessionTitle(prompt);
-    const projectId = await personalProjectIdOf(this.bb);
+    const projectId = await chatProjectIdOf(this.lifecycleDeps());
     const session = await spawnAndRegisterSession(this.lifecycleDeps(), {
       projectId,
       title,
@@ -329,6 +332,7 @@ class Orchestrator {
       store: this.store,
       spawnGate: this.spawnGate,
       permissionCeiling: this.permissionCeiling,
+      projectId: this.projectId,
       profile: this.profile,
       onArchived: (threadId) => this.onArchived(threadId),
       onUnarchived: (threadId) => this.onUnarchived(threadId),
