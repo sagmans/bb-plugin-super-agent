@@ -47,6 +47,8 @@ interface ToolSettings {
   newProjectSettings: () => NewProjectSettings;
   /** Whether Linear-first dispatch and worker tracking are active. */
   linearTracking: () => boolean;
+  /** Requests go to the thread that already holds their topic; see the `reuseThreads` setting. */
+  reuseThreads: () => boolean;
 }
 
 /** What every tool needs, bundled so each registration stays a small function. */
@@ -184,7 +186,7 @@ interface RoleSelections {
  * orchestrator tools or the secret notice key.
  */
 function registerToolSelection(
-  { bb, store, orchestrator, linearTracking }: ToolContext,
+  { bb, store, orchestrator, linearTracking, reuseThreads }: ToolContext,
   selections: RoleSelections,
 ): void {
   bb.agents.configure((context) => {
@@ -197,6 +199,7 @@ function registerToolSelection(
           openTickets: store.openTickets(),
           noticeKey: store.noticeKey,
           linearTracking: linearTracking(),
+          reuseThreads: reuseThreads(),
           sessionTickets: store.ticketsForSession(context.thread.id),
         }),
       };

@@ -276,6 +276,7 @@ in a worker can change your own checkout.
 | `orchestratorContextResetPercent` | `50`                     | Context percent (20–85) at which idle router hygiene triggers.                               |
 | `newProjectRoot`                  | `~/super-agent-projects` | Absolute folder for new projects.                                                            |
 | `newProjectHostId`                | empty                    | bb host for new projects. Empty: uses bb's primary host or probes hosts.                     |
+| `reuseThreads`                    | `false`                  | Pass a request to the bb thread that already holds its topic, before starting a worker.      |
 | `linearTracking`                  | `false`                  | Linear-first dispatch, multi-issue keys, and thread binding. See Linear tracking.            |
 
 ```sh

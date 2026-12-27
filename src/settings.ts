@@ -165,6 +165,13 @@ function defineSettings(bb: BbPluginApi) {
         "bb host id to register new projects on. It must be the bb server's own machine. Empty means bb finds the server's machine itself.",
       default: "",
     },
+    reuseThreads: {
+      type: "boolean",
+      label: "Look for an existing thread first",
+      description:
+        "Super Agent searches bb's active and archived threads for the topic of a request and passes it on there; it starts a worker only when none fits. The search needs a Super Agent permission mode that lets it run bb commands, such as auto. Off: every new request starts a worker.",
+      default: false,
+    },
     linearTracking: {
       type: "boolean",
       label: "Track tickets in Linear",
@@ -263,6 +270,7 @@ function settingReaders(stored: () => StoredSettings) {
       }),
       // Only a stored `true` turns the tracking on; a damaged value leaves it off.
       linearTracking: () => stored().linearTracking === true,
+      reuseThreads: () => stored().reuseThreads === true,
     },
   };
 }
