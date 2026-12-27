@@ -33,13 +33,13 @@ import {
 import { TriageHeaderActions, TriageInbox } from "@/components/triage-inbox.tsx";
 import { currentActionError, subscribeActionError } from "@/lib/action-errors.ts";
 import { archiveSessionCommand } from "@/lib/archive-session-command.ts";
-import { installSendKeys } from "@/lib/composer-keys.ts";
 import {
   NAVIGATOR_BRIDGE_OVERLAY_ID,
   NavigatorBridge,
   newThreadCommand,
 } from "@/lib/new-thread-command.ts";
 import { isSectionHidden } from "@/lib/section-visibility.ts";
+import { SEND_KEYS_OVERLAY_ID, SendKeysOverlay } from "@/lib/send-keys-overlay.ts";
 import { closeTicketAction, retryTicketAction } from "@/lib/thread-actions.ts";
 import {
   useSuperAgentPageTitle,
@@ -53,7 +53,6 @@ import {
   INBOX_PANEL_PATH,
   INBOX_PANEL_TITLE,
   ORCHESTRATOR_TITLE,
-  SEND_KEYS_CONTENT_SCRIPT_ID,
   SETTINGS_SECTION_PROFILES_ID,
   SIDEBAR_SECTION_ICON,
   SIDEBAR_SECTION_ID,
@@ -133,11 +132,8 @@ const pluginApp = definePluginApp((app) => {
   app.commands.register(newThreadCommand);
   app.commands.register(archiveSessionCommand);
 
-  // Every composer in bb, not only Super Agent chats, follows the same send keys.
-  app.contentScripts.register({
-    id: SEND_KEYS_CONTENT_SCRIPT_ID,
-    mount: () => installSendKeys(document),
-  });
+  // Every composer in bb, not only Super Agent chats, follows the same send keys, unless the user turned them off.
+  app.slots.experimental_appOverlay({ id: SEND_KEYS_OVERLAY_ID, component: SendKeysOverlay });
 
   registerThreadSurfaces(app);
 

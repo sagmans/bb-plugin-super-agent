@@ -23,7 +23,8 @@ import { Icon } from "@/components/ui/icon.tsx";
 import { useActionError } from "@/lib/action-errors.ts";
 import { useAttachmentIntake } from "@/lib/attachment-intake.ts";
 import { useAttachmentUploads } from "@/lib/attachment-uploads.ts";
-import { isSendShortcut, sendShortcutLabel } from "@/lib/composer-keys.ts";
+import { ownComposerAction, sendShortcutLabel } from "@/lib/composer-keys.ts";
+import { useAppWideSendKeys } from "@/lib/send-keys-overlay.ts";
 import { sessionSubPath } from "@/lib/session-routes.ts";
 import { useTicketActions } from "@/lib/ticket-actions.ts";
 import { INBOX_PANEL_PATH, MAX_MESSAGE_LENGTH, SIDEBAR_SECTION_ICON } from "../src/constants.ts";
@@ -38,7 +39,12 @@ type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
 type TextareaKeyEvent = KeyboardEvent<HTMLTextAreaElement>;
 
 /** What the footer hint says; uploads and voice input explain why Send waits. */
-function footerHint(voiceActive: boolean, uploading: boolean, uploadFailed: boolean): string {
+function footerHint(
+  voiceActive: boolean,
+  uploading: boolean,
+  uploadFailed: boolean,
+  usesPluginKeys: boolean,
+): string {
   if (voiceActive) {
     return "Listening for voice input…";
   }
@@ -48,7 +54,9 @@ function footerHint(voiceActive: boolean, uploading: boolean, uploadFailed: bool
   if (uploadFailed) {
     return "Remove failed attachments to send";
   }
-  return `${sendShortcutLabel()} to send · Enter for newline`;
+  return usesPluginKeys
+    ? `${sendShortcutLabel()} to send · Enter for newline`
+    : `Enter to send · ${sendShortcutLabel()} for newline`;
 }
 
 /** Title, defaults note, and the last action error above the composer form. */
@@ -111,7 +119,12 @@ function ComposerFooter({
  * press: a chord that arrives during one, or just after, confirms a word and
  * must not send.
  */
-function useSendShortcut(formRef: RefObject<HTMLFormElement | null>, canSend: boolean) {
+function useSendShortcut(
+  formRef: RefObject<HTMLFormElement | null>,
+  canSend: boolean,
+  addLine: (field: HTMLTextAreaElement) => void,
+) {
+  const usesPluginKeys = useAppWideSendKeys();
   const compositionEndAtRef = useRef(0);
 
   const onCompositionEnd = useCallback(() => {
@@ -120,7 +133,8 @@ function useSendShortcut(formRef: RefObject<HTMLFormElement | null>, canSend: bo
 
   const onKeyDown = useCallback(
     (event: TextareaKeyEvent) => {
-      if (!isSendShortcut(event)) {
+      const action = ownComposerAction(event, usesPluginKeys);
+      if (action === null) {
         return;
       }
       const recentlyComposed =
@@ -129,14 +143,16 @@ function useSendShortcut(formRef: RefObject<HTMLFormElement | null>, canSend: bo
         return;
       }
       event.preventDefault();
-      if (canSend) {
+      if (action === "newline") {
+        addLine(event.currentTarget);
+      } else if (canSend) {
         formRef.current?.requestSubmit();
       }
     },
-    [formRef, canSend],
+    [formRef, canSend, usesPluginKeys, addLine],
   );
 
-  return { onCompositionEnd, onKeyDown };
+  return { onCompositionEnd, onKeyDown, usesPluginKeys };
 }
 
 function useNewSessionForm() {
@@ -152,7 +168,11 @@ function useNewSessionForm() {
   const canSubmit =
     !(submitting || voiceActive || attachments.uploading || attachments.failed) &&
     prompt.trim() !== "";
-  const sendKeys = useSendShortcut(formRef, canSubmit && !voiceActive);
+  const addLine = useCallback((field: HTMLTextAreaElement) => {
+    field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+    setPrompt(field.value);
+  }, []);
+  const sendKeys = useSendShortcut(formRef, canSubmit && !voiceActive, addLine);
 
   const handleSubmit = useCallback(
     async (event: FormSubmitEvent) => {
@@ -233,7 +253,12 @@ function NewSessionComposer() {
             onRemove={form.attachments.remove}
           />
           <ComposerFooter
-            hint={footerHint(form.voiceActive, form.attachments.uploading, form.attachments.failed)}
+            hint={footerHint(
+              form.voiceActive,
+              form.attachments.uploading,
+              form.attachments.failed,
+              form.sendKeys.usesPluginKeys,
+            )}
             submitting={form.submitting}
             canSubmit={form.canSubmit}
             onFiles={form.attachments.addFiles}

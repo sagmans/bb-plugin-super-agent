@@ -165,6 +165,13 @@ function defineSettings(bb: BbPluginApi) {
         "bb host id to register new projects on. It must be the bb server's own machine. Empty means bb finds the server's machine itself.",
       default: "",
     },
+    appWideSendKeys: {
+      type: "boolean",
+      label: "Send keys in every composer",
+      description:
+        "Enter adds a newline and Cmd/Ctrl+Enter or Cmd/Ctrl+S sends in every bb composer. Off: bb's own send keys stay as they are, and in the Super Agent composer Enter sends and Cmd/Ctrl/Shift+Enter adds a newline.",
+      default: true,
+    },
     linearTracking: {
       type: "boolean",
       label: "Track tickets in Linear",

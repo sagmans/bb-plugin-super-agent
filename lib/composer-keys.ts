@@ -112,6 +112,21 @@ function hostModifiersFor(event: KeyPress): HostModifiers | null {
   return null;
 }
 
+/** With the plugin's send keys off, its own composer follows bb: Enter sends, Enter with a modifier adds a line. */
+type OwnComposerAction = "send" | "newline" | null;
+
+/** What a key press does in the plugin's own composer; null leaves it to the text area. */
+function ownComposerAction(event: KeyPress, usesPluginKeys: boolean): OwnComposerAction {
+  if (usesPluginKeys) {
+    return isSendShortcut(event) ? "send" : null;
+  }
+  if (isPlainEnter(event)) {
+    return "send";
+  }
+  // Shift+Enter adds a line by itself; a text area ignores the other chords.
+  return event.key === ENTER_KEY && !event.shiftKey ? "newline" : null;
+}
+
 /** The send shortcut as the user's keyboard labels it, for hints and button titles. */
 function sendShortcutLabel(): string {
   const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
@@ -180,4 +195,4 @@ function installSendKeys(root: Document): () => void {
   return () => root.removeEventListener(KEY_DOWN, onKeyDown, { capture: true });
 }
 
-export { installSendKeys, isSendShortcut, sendShortcutLabel };
+export { installSendKeys, ownComposerAction, sendShortcutLabel };
