@@ -6,6 +6,7 @@
 
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useState } from "react";
+import { CacheSign } from "@/components/cache-sign.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
 import { Input } from "@/components/ui/input.tsx";
@@ -58,6 +59,7 @@ function SessionRow({
         }`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
+          <CacheSign threadId={session.threadId} />
           <span className="truncate text-sm font-medium">{session.title}</span>
           {session.legacy ? (
             <span className="shrink-0 rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">

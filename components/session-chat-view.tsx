@@ -9,6 +9,7 @@
 import { ThreadChat, useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 // biome-ignore lint/correctness/noUndeclaredDependencies: bb's plugin host provides react at runtime; package.json deliberately lists only @types/react.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CacheSign } from "@/components/cache-sign.tsx";
 import { ContextMeter } from "@/components/triage-health-bar.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Icon } from "@/components/ui/icon.tsx";
@@ -123,6 +124,7 @@ function SessionHeaderBar({
     <div className="flex flex-col gap-2 border-b border-border bg-card/50 px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
+          <CacheSign threadId={session.threadId} />
           <h2 className="truncate text-sm font-medium text-foreground">{session.title}</h2>
           {archived ? (
             <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
