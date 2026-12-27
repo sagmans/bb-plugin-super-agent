@@ -28,10 +28,13 @@ function ContextMeter({
   context,
   busy,
   onAction,
+  sharesPhoneRow = false,
 }: {
   context: OrchestratorContextViewDto;
   busy: boolean;
   onAction: (action: ContextAction) => void;
+  /** On a phone, put the buttons in the parent's row, with the usage on a line of its own above. */
+  sharesPhoneRow?: boolean;
 }) {
   const ceiling = context.autoCompactAtTokens ?? context.contextWindowTokens;
   const toneClass =
@@ -41,8 +44,8 @@ function ContextMeter({
   const handleCompact = useCallback(() => onAction("compact"), [onAction]);
   const handleClear = useCallback(() => onAction("clear"), [onAction]);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className={`text-xs ${toneClass}`}>
+    <div className={`flex flex-wrap items-center gap-2 ${sharesPhoneRow ? "max-md:contents" : ""}`}>
+      <span className={`text-xs ${toneClass} ${sharesPhoneRow ? "max-md:w-full" : ""}`}>
         Router context: {context.percentUsed}% ({formatTokens(context.usedTokens)} /{" "}
         {formatTokens(ceiling)})
       </span>

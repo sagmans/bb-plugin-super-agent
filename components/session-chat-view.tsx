@@ -137,7 +137,12 @@ function SessionHeaderBar({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {context === null ? null : (
-            <ContextMeter context={context} busy={contextBusy} onAction={onContextAction} />
+            <ContextMeter
+              context={context}
+              busy={contextBusy}
+              onAction={onContextAction}
+              sharesPhoneRow={true}
+            />
           )}
           <Button size="sm" variant="outline" disabled={archiveBusy} onClick={onToggleArchive}>
             <Icon name={archived ? RESTORE_ICON : ARCHIVE_ICON} className="size-3.5" />
