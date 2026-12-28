@@ -37,6 +37,13 @@ const SEND_ICON = "Send";
 type FormSubmitEvent = SubmitEvent<HTMLFormElement>;
 type TextareaKeyEvent = KeyboardEvent<HTMLTextAreaElement>;
 
+/**
+ * bb 0.52 wraps the voice input's stop square in a span that carries the fill,
+ * while the icon inside keeps `fill="none"` and has no stroke, so the button
+ * looks empty while recording. This passes the fill on to the icon.
+ */
+const STOP_ICON_FIX = "[&_.fill-current>svg]:fill-current";
+
 /** What the footer hint says; uploads and voice input explain why Send waits. */
 function footerHint(voiceActive: boolean, uploading: boolean, uploadFailed: boolean): string {
   if (voiceActive) {
@@ -203,7 +210,7 @@ function NewSessionComposer() {
         <form
           ref={form.formRef}
           onSubmit={form.handleSubmit}
-          className={`flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-sm focus-within:ring-1 focus-within:ring-ring ${
+          className={`${STOP_ICON_FIX} flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-sm focus-within:ring-1 focus-within:ring-ring ${
             form.intake.dragging ? "border-ring border-dashed" : "border-border"
           }`}
         >
